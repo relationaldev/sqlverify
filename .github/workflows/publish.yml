@@ -1,0 +1,89 @@
+name: publish
+
+# Publishes a new version to PyPI when the version in pyproject.toml changes on main.
+# No token is stored anywhere: PyPI trusts this workflow of this repository (trusted publishing),
+# and GitHub proves which workflow is running. A push that leaves the version unchanged, or a version
+# that PyPI already holds, publishes nothing.
+
+on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Is this version new to PyPI?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      new: ${{ steps.check.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - id: check
+        run: |
+          python - <<'EOF'
+          import os, tomllib, urllib.error, urllib.request
+          with open("pyproject.toml", "rb") as f:
+              project = tomllib.load(f)["project"]
+          name, version = project["name"], project["version"]
+          try:
+              urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30)
+              new = "false"
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+              new = "true"
+          print(f"{name} {version}: new to PyPI = {new}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={version}\nnew={new}\n")
+          EOF
+
+  tests:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    needs: [version, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build the wheel and the source archive, and check them
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish ${{ needs.version.outputs.version }} to PyPI
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sqlverify/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
