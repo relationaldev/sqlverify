@@ -32,8 +32,8 @@ jobs:
       SQLVERIFY_TEST_PG: postgresql://postgres@127.0.0.1:5432/postgres
       SQLVERIFY_TEST_PG_PASSWORD: sqlverify-ci
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: zsh, for the README's shell checks
