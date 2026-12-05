@@ -342,8 +342,13 @@ overturned by any of the three checkers, and no view reported SAME was found to 
   `--copy-rows`.
 - Db2 was tested as a source only on a small example of its own, not on an estate. PostgreSQL as a source, and Oracle
   or SQL Server as a target, are implemented but were not run on any estate or example.
-- The Anthropic API proposer has never run against the real API. It was tested against a stand-in client, and with
-  the real SDK only for the check of a missing key. Every model-mode figure above comes from the file exchange, with
-  AI agents running `claude-opus-5-5` as the proposers.
+- The Anthropic API proposer has run against the real API once, on a small sample, and no independent checker
+  examined that run. On 2026-12-05, sqlverify 0.1.0 installed from PyPI was run with the Anthropic API proposer
+  (model `claude-opus-5-5`) on five ADempiere functions that had shown no difference in the ordinary run. The model
+  proposed 282 calls; 271 were made and 11 refused (8 dates that did not parse, 3 repeats). All five functions gained
+  at least one differing call, 60 calls in all: 38 with a date before 15 October 1582, 5 with a number that needs
+  more than 38 digits, 5 with a date in December 9999, 9 in the digits of a division, and 3 with no date, whose result
+  depends on the day of the run and whose cause was not traced. Every other model-mode figure above comes from the
+  file exchange, with AI agents running `claude-opus-5-5` as the proposers.
 - Every figure in this document comes from three estates. They are open-source applications with demonstration
   data, not production systems.

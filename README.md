@@ -535,8 +535,8 @@ two estates that have functions (ADempiere and Openbravo, Oracle to PostgreSQL),
 difference), and 3 under the looser rule.
 
 How the mode was measured: the measurements were made with AI agents running `claude-opus-5-5` acting as the
-proposers through the file exchange. The built-in Anthropic API proposer was tested against a stand-in and has not
-been run against the real API.
+proposers through the file exchange. The built-in Anthropic API proposer was tested against a stand-in, and was run
+once against the real API on a small sample (see Known limits).
 
 The limit of that figure: of the 50 functions, the checker's calls exercised 24; 12 return NULL for every call because
 the tables they read are empty in the demonstration data, 10 return one constant, and 4 have no parameters. For the
@@ -663,9 +663,17 @@ reasons, and those that found a difference, in the section Model mode of `report
   function changes data or runs dynamic SQL is read from its source text by rules, not by running it.
 - **Procedures and triggers are not examined.** Their texts are read only to find calls of functions and to decide
   whether a function calls code that changes data, runs dynamic SQL or reads a catalog.
-- **The Anthropic API proposer has not been run against the real API.** It was tested against a stand-in client in
-  the package's tests, and with the real SDK only for the check of a missing key. The figures in Model mode come from
-  the file exchange, with AI agents as the proposers (see How the mode was measured, in Model mode).
+- **The Anthropic API proposer was run against the real API once, on a small sample.** On 2026-12-05, sqlverify
+  0.1.0 installed from PyPI was run with `--model-mode --proposer anthropic` (model `claude-opus-5-5`) on five
+  ADempiere functions that had shown no difference in the ordinary run (Oracle to PostgreSQL). The model proposed 282
+  calls; 271 were made and 11 refused (8 dates that did not parse, 3 repeats of a call already made). The five
+  requests took 90 seconds and used 70,018 input and 33,800 output tokens. All five functions gained at least one
+  differing call: 60 of the 271 proposed calls differed. Of the 60, 38 pass a date before 15 October 1582, 5 pass or
+  produce a number that needs more than 38 digits, 5 pass a date in December 9999 (an error on Oracle, a year 10000 on
+  PostgreSQL), 9 differ in the digits of a division, and 3 pass no date, so the result depends on the day of the run;
+  the cause of those 3 was not traced. So 48 of the 60 come from values a business application is unlikely to pass.
+  This run was not examined by an independent checker. The other figures in Model mode come from the file exchange,
+  with AI agents as the proposers (see How the mode was measured, in Model mode).
 - **Numbers carried to different lengths differ.** Exact numbers are compared to every digit (see What the
   comparison does, exactly), so a result that agrees to 15 or more significant digits and differs beyond is
   reported as `DIFFERENT`.
