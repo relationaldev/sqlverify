@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sqlverify"
+version = "0.1.0"
+description = "Verify a database migration by running its views and functions on both engines over the same rows."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Relational Development LLC" }]
+requires-python = ">=3.12"
+keywords = ["database migration", "oracle", "postgresql", "sql server", "db2", "verification", "views", "stored functions"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = ["sqlglot>=30,<31"]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+oracle = ["oracledb>=2.0"]
+mssql = ["pymssql>=2.3"]
+db2 = ["ibm_db>=3.2"]
+model = ["anthropic>=2.17"]
+all = ["psycopg[binary]>=3.2", "oracledb>=2.0", "pymssql>=2.3"]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/relationaldev/sqlverify"
+Repository = "https://github.com/relationaldev/sqlverify"
+Issues = "https://github.com/relationaldev/sqlverify/issues"
+Changelog = "https://github.com/relationaldev/sqlverify/blob/main/CHANGELOG.md"
+
+[project.scripts]
+sqlverify = "sqlverify.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sqlverify = ["data/*.json", "data/*.md"]

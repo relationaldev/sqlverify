@@ -1,0 +1,6 @@
+include README.md CHANGELOG.md CONTRIBUTING.md LICENSE NOTICE pyproject.toml
+graft docs
+graft tests
+graft examples
+graft scripts
+global-exclude __pycache__ *.py[cod] .DS_Store

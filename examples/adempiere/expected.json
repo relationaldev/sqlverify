@@ -1,0 +1,1528 @@
+{
+ "about": "The verdicts of examples/adempiere/run_example.py: object names, verdicts and cause ids only (no source text, no data rows).",
+ "adempiere_commit": "a38062c9319707c826518040104c9a438e364e91",
+ "source": "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free Version 23.26.4.0.0; NLS_CHARACTERSET AL32UTF8, NLS_DATE_FORMAT DD-MON-RR, NLS_LENGTH_SEMANTICS BYTE",
+ "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation C",
+ "sqlverify": "0.1.0",
+ "summary": {
+  "views": {
+   "SAME ON n": 104,
+   "SHAPE": 4,
+   "DIFFERENT": 19,
+   "CANNOT TELL": 46,
+   "UNDEFINED ON THIS DATA": 5
+  },
+  "functions": {
+   "NO DIFFERENCE IN n CALLS": 29,
+   "DIFFERENT": 17,
+   "UNDEFINED ON THIS DATA": 1
+  },
+  "views_compared": 178,
+  "views_cannot_tell": 46,
+  "views_with_rows": 132,
+  "views_that_differ": 23,
+  "functions_compared": 47,
+  "functions_that_differ": 17,
+  "left_out": {
+   "view": 9,
+   "function": 7
+  },
+  "tables_held_identically": 988,
+  "rows_held_identically": 2103091,
+  "sqlverify_seconds": 190.8
+ },
+ "objects": [
+  {
+   "kind": "function",
+   "name": "acctbalance",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "adddays",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "hand-function-date-fraction-dropped"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "addweeks",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "hand-function-date-fraction-dropped",
+    "oracle-julian-calendar-before-1582"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "addyears",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "hand-function-date-fraction-dropped"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "bompricelimit",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bompricelist",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bompricestd",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyavailable",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyavailableasi",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyonhand",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-select-into-no-row"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyonhandasi",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-select-into-no-row"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyordered",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyorderedasi",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyreserved",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bomqtyreservedasi",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "bpartnerremitlocation",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "charat",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "pg-integer-parameter-refuses-decimal",
+    "plsql-empty-string-is-null"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "currencyconvert",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "currencyrate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "currencyround",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "dailysalary",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "dailysalarytodate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "dailysalarytodatebyhrprocess",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "daysbetween",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-julian-calendar-before-1582"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "documentno",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-empty-string-is-null"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "financialratetodate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "firstof",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-firstof-null-date-part",
+    "oracle-julian-calendar-before-1582"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "get_sysconfig",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-empty-string-is-null"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "getdate",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "function-result-changes-between-calls",
+    "view-reads-time-of-day"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "invoicediscount",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-select-into-no-row"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "invoiceopen",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-select-into-no-row"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "invoiceopentodate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "invoicepaid",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "invoicepaidtodate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "maxpaydate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "monthlysalary",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "monthlysalarytodate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "nextbusinessday",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "paymentallocated",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "paymentavailable",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-select-into-no-row"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "paymenttermdiscount",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "paymenttermduedate",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "paymenttermduedays",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-julian-calendar-before-1582"
+   ]
+  },
+  {
+   "kind": "function",
+   "name": "processreportsource",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "prodqtyordered",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "prodqtyreserved",
+   "verdict": "NO DIFFERENCE IN n CALLS",
+   "causes": []
+  },
+  {
+   "kind": "function",
+   "name": "productattribute",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "plsql-empty-string-is-null"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "ad_changelog_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_field_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_field_vt",
+   "verdict": "SHAPE",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_org_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_tab_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_tab_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_user_roles_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "ad_window_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_dunning_header_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_dunning_header_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_dunning_line_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_dunning_line_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_candidate_ship_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_candidate_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_header_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_header_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_linetax_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-number-division-digits"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_linetax_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-number-division-digits"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_invoice_v1",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_invoiceline_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_order_header_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_order_header_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_order_linetax_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-number-division-digits"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_order_linetax_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-number-division-digits"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "c_payment_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_payselection_check_v",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_payselection_check_vt",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_payselection_remittance_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_payselection_remittance_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_project_details_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_project_details_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_project_header_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_project_header_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponse_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponse_vt",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponseline_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponseline_vt",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponselineqty_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "c_rfqresponselineqty_vt",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "dd_order_header_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "dd_order_header_vt",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "gl_journalline_acct_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_candidate_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_candidatedetail_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_header_v",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_header_vt",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-concat-null-as-empty"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_line_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_line_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_lineconfirm_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inout_lineconfirm_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inoutconfirm_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inoutconfirm_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inoutlinema_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_inoutlinema_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_movement_candidate_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_movementlinema_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_movementlinema_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_product_stock_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_product_substituterelated_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "m_transaction_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pos_orderline_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_bom_header_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_bom_header_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_bomline_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_bomline_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_header_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_header_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_node_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_node_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_workflow_header_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_order_workflow_header_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_product_bomline_v",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "pp_product_bomline_vt",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "r_request_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_allocation",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_asset_customer",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_asset_delivery",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_asset_summonth",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_bpartner",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_bpartneropen",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_bankaccount",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "nondeterministic-function"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_bankstatement",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_customerprodqtr",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_customervendqtr",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_day",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_month",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_prodmonth",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_productmonth",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_productqtr",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_prodweek",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_vendormonth",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoice_week",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoiceline",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-empty-string-null-function-result"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_invoicetax",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_payselectiondetail",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_rfq_unanswered",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_rfqresponse",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_c_salesdashboard",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_cash_detail",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_click_month",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_click_unprocessed",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_commissionrun",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_commissionrundetail",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_copyprocess_para",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_cost",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_costdetail",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_costsummary",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "nondeterministic-function"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_dd_orderdetail",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fact_acct",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fact_acct_balance",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fact_acct_day",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fact_acct_period",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fm_loanamortization",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_fm_openloan",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_processdetail",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_shiftschedule",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_inout_createfrom",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_inoutconfirm",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_inoutdetails",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-empty-string-null-function-result"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_inoutlineconfirm",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_inoutrma_createfrom",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_invoice_createfrom",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_forecast",
+   "verdict": "SHAPE",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_forecast_period",
+   "verdict": "SHAPE",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_replenish",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_replenishplan_production",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_replenishplan_requisition",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_requisition",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_slowmovingwarehouseinventory",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "nondeterministic-function"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_transaction",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_transaction_costing",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_transaction_sum",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_openitem",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_openitemtodate",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_orderdetail",
+   "verdict": "DIFFERENT",
+   "causes": [
+    "oracle-empty-string-null-function-result"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_orderline_storage",
+   "verdict": "SHAPE",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_orderrma_createfrom",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_orderrma_createorder",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_payment",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_forecastrun",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_mrp",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_mrp_demand",
+   "verdict": "DIFFERENT",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_mrp_detail_demand",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_mrp_detail_supply",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_mrp_supply",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_operation_activity",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_bomline",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_cost",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_costdetail",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_receipt_issue",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_storage",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_transactions",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_order_workflow",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_product_bomline",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_product_bomline_storage",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_pp_product_costing",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_printformatdetail",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_product_costing",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_productionline",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_projectcycle",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_projectlineissue",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_reconciliation",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_requestupdates",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_requestupdates_only",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "nondeterministic-function"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_requestupdates_v",
+   "verdict": "UNDEFINED ON THIS DATA",
+   "causes": [
+    "nondeterministic-function"
+   ]
+  },
+  {
+   "kind": "view",
+   "name": "rv_storage",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_storage_per_product",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_transaction",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_unposted",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_unprocessed",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_warehouseprice",
+   "verdict": "SAME ON n",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_wm_inoutbounddetail",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "rv_wm_inoutboundline",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "t_invoicegl_v",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "name": "t_invoicegl_vt",
+   "verdict": "CANNOT TELL",
+   "causes": []
+  }
+ ],
+ "left_out": [
+  {
+   "kind": "function",
+   "name": "currencybase"
+  },
+  {
+   "kind": "function",
+   "name": "dba_constraintcmd"
+  },
+  {
+   "kind": "function",
+   "name": "dba_displaytype"
+  },
+  {
+   "kind": "function",
+   "name": "getuuid"
+  },
+  {
+   "kind": "function",
+   "name": "linenetamtrealinvoiceline"
+  },
+  {
+   "kind": "function",
+   "name": "linenetamtrealorderline"
+  },
+  {
+   "kind": "function",
+   "name": "nextidfunc"
+  },
+  {
+   "kind": "view",
+   "name": "pp_product_bom_header_v"
+  },
+  {
+   "kind": "view",
+   "name": "pp_product_bom_header_vt"
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_employee"
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_employeebankaccount"
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_employeedependent"
+  },
+  {
+   "kind": "view",
+   "name": "rv_hr_employeesalarychange"
+  },
+  {
+   "kind": "view",
+   "name": "rv_m_slowmovinginventory"
+  },
+  {
+   "kind": "view",
+   "name": "rv_t_bomline_costs"
+  },
+  {
+   "kind": "view",
+   "name": "t_bomline_costs"
+  }
+ ]
+}

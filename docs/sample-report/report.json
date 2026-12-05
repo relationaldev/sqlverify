@@ -1,0 +1,6068 @@
+{
+ "tool": {
+  "name": "sqlverify",
+  "version": "0.1.0"
+ },
+ "started": "2026-12-05 09:41:00 UTC",
+ "settings": {
+  "objects": [
+   "views",
+   "functions"
+  ],
+  "copy_rows": true,
+  "only": [],
+  "exclude": [],
+  "call_timeout_s": 30,
+  "statement_timeout_s": 120
+ },
+ "objects": [
+  {
+   "kind": "view",
+   "source": "HumanResources.vEmployee",
+   "target": "humanresources.vemployee",
+   "ways": [],
+   "rows": [
+    290,
+    290
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vEmployee]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vemployee\"",
+   "n": 290,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 290",
+   "reason": "",
+   "seconds": 0.04,
+   "name": "humanresources.vemployee"
+  },
+  {
+   "kind": "view",
+   "source": "HumanResources.vEmployeeDepartment",
+   "target": "humanresources.vemployeedepartment",
+   "ways": [],
+   "rows": [
+    290,
+    290
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vEmployeeDepartment]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vemployeedepartment\"",
+   "n": 290,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 290",
+   "reason": "",
+   "seconds": 0.02,
+   "name": "humanresources.vemployeedepartment"
+  },
+  {
+   "kind": "view",
+   "source": "HumanResources.vEmployeeDepartmentHistory",
+   "target": "humanresources.vemployeedepartmenthistory",
+   "ways": [],
+   "rows": [
+    296,
+    296
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vEmployeeDepartmentHistory]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vemployeedepartmenthistory\"",
+   "n": 296,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 296",
+   "reason": "",
+   "seconds": 0.02,
+   "name": "humanresources.vemployeedepartmenthistory"
+  },
+  {
+   "kind": "view",
+   "source": "HumanResources.vJobCandidate",
+   "target": "humanresources.vjobcandidate",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in Name.Prefix, Name.Middle, Name.Suffix, Skills, Addr.Type, Addr.Loc.CountryRegion, Addr.Loc.State, Addr.Loc.City"
+    }
+   ],
+   "rows": [
+    13,
+    13
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vJobCandidate]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vjobcandidate\"",
+   "evidence": {
+    "differing_rows": [
+     13,
+     13
+    ],
+    "differing_columns": [
+     "Name.Prefix",
+     "Name.Middle",
+     "Name.Suffix",
+     "Skills",
+     "Addr.Type",
+     "Addr.Loc.CountryRegion",
+     "Addr.Loc.State",
+     "Addr.Loc.City",
+     "Addr.PostalCode",
+     "EMail",
+     "WebSite"
+    ],
+    "columns": [
+     [
+      "JobCandidateID",
+      "int"
+     ],
+     [
+      "BusinessEntityID",
+      "int"
+     ],
+     [
+      "Name.Prefix",
+      "nvarchar(30)"
+     ],
+     [
+      "Name.First",
+      "nvarchar(30)"
+     ],
+     [
+      "Name.Middle",
+      "nvarchar(30)"
+     ],
+     [
+      "Name.Last",
+      "nvarchar(30)"
+     ],
+     [
+      "Name.Suffix",
+      "nvarchar(30)"
+     ],
+     [
+      "Skills",
+      "nvarchar(max)"
+     ],
+     [
+      "Addr.Type",
+      "nvarchar(30)"
+     ],
+     [
+      "Addr.Loc.CountryRegion",
+      "nvarchar(100)"
+     ],
+     [
+      "Addr.Loc.State",
+      "nvarchar(100)"
+     ],
+     [
+      "Addr.Loc.City",
+      "nvarchar(100)"
+     ],
+     [
+      "Addr.PostalCode",
+      "nvarchar(20)"
+     ],
+     [
+      "EMail",
+      "nvarchar(max)"
+     ],
+     [
+      "WebSite",
+      "nvarchar(max)"
+     ],
+     [
+      "ModifiedDate",
+      "datetime"
+     ]
+    ],
+    "target_columns": [
+     [
+      "jobcandidateid",
+      "int4"
+     ],
+     [
+      "businessentityid",
+      "int4"
+     ],
+     [
+      "Name.Prefix",
+      "varchar(30)"
+     ],
+     [
+      "Name.First",
+      "varchar(30)"
+     ],
+     [
+      "Name.Middle",
+      "varchar(30)"
+     ],
+     [
+      "Name.Last",
+      "varchar(30)"
+     ],
+     [
+      "Name.Suffix",
+      "varchar(30)"
+     ],
+     [
+      "Skills",
+      "varchar"
+     ],
+     [
+      "Addr.Type",
+      "varchar(30)"
+     ],
+     [
+      "Addr.Loc.CountryRegion",
+      "varchar(100)"
+     ],
+     [
+      "Addr.Loc.State",
+      "varchar(100)"
+     ],
+     [
+      "Addr.Loc.City",
+      "varchar(100)"
+     ],
+     [
+      "Addr.PostalCode",
+      "varchar(20)"
+     ],
+     [
+      "EMail",
+      "varchar"
+     ],
+     [
+      "WebSite",
+      "varchar"
+     ],
+     [
+      "modifieddate",
+      "timestamp"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "1"
+      },
+      null,
+      "",
+      "Shai",
+      "",
+      "Bassli",
+      "",
+      "\nI am an experienced and versatile machinist who can operate a range of machinery personally as well as supervise the work of other machinists. I specialize in diagnostics and precision inspection, have expertise in reading blueprints, and am able to call on strong interpersonal and communication skills to guide the work of other production machinists whose work I am called upon to inspect. \nMy degree in mechanical engineering affords me a better theoretical understanding and mathematical background than many other candidates in the machinist trade.\n    ",
+      "Home",
+      "US ",
+      "MI ",
+      "Saginaw",
+      "53900",
+      "[email removed]",
+      "",
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      null,
+      "",
+      "Tai",
+      "",
+      "Yee",
+      "",
+      "我是一名经验丰富的机械师，技术全面，不仅单独操作各种机械设备，还管理其他机械师的工作。我专攻诊断和精度检测，可以读懂设计图，能够妥善处理各方面的人际关系并具备良好的沟通能力来指导我管辖的机械师的工作. 与其他候选者相比，我拥有的机械工程学位使我对机械师行业在理论方面具有更深刻的了解，数学背景知识也更深厚.\n    ",
+      "家庭",
+      "US ",
+      "CO ",
+      "Denver",
+      "80521",
+      "[email removed]",
+      "",
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "11"
+      },
+      null,
+      "นาย",
+      "สุทัศน",
+      "",
+      "คณาพล",
+      "",
+      "มีความชำนาญในสายงานขายอย่างมาก  ประสบความสำเร็จตลอด 13 ปีในการเพิ่มรายได้ให้กับองค์กร มีประสบการณ์ในการวางแผนงานขาย และการประมาณการ การพัฒนาธุรกิจ และเทคนิคการขายหลากหลายประเภท \nประสบการณ์ 5 ปีในการบริหารงานขาย รวมถึงการสร้างโอกาสทางการขาย การนำทีมขาย และการจัดการพื้นที่  นำวิธีบริหารและความรู้ด้านเทคนิคมาใช้ในการจัดการและการสื่อสารกับทีมขายทั่วพื้นที่ ซึ่งประกอบด้วยตัวแทนขายในพื้นที่ ผู้สาธิตผลิตภัณฑ์ และผู้ขายได้อย่างมีประสิทธิภาพ \nมีทักษะในการสื่อสารและการนำเสนอเป็นเลิศ \n    ",
+      "บ้าน ",
+      "ประเทศไทย ",
+      "กรุงเทพมหานคร ",
+      "ราชเทว",
+      "10400",
+      "",
+      "",
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "12"
+      },
+      null,
+      "นาย ",
+      "สามารถ",
+      "",
+      "เบญจศร",
+      "",
+      "ประสบการณ์ล่าสุดกว่า 3 ปีในตำแหน่งผู้จัดการสายการผลิตรถโกคาร์ท  ความรับผิดชอบ ประกอบด้วยการวางแผนงบประมาณของสายการผลิต การสั่งซื้ออะไหล่ และควบคุมกระบวนการประกันคุณภาพ \nก่อนรับตำแหน่งบริหารการผลิต ได้ทำงานในสายการผลิตรถโกคาร์ทกว่า 5 ปี (3 ปีขณะศึกษา และ 2 ปี หลังจบการศึกษา) โดยมีความรับผิดชอบเพิ่มขึ้นตามลำดับ  เริ่มต้นจากการรับผิดชอบงานประกอบขั้นพื้นฐาน และต่อมาเป็นผู้นำกระบวนการประกันคุณภาพสำหรับระบบเบรค \nเป็นผู้นำการรับรองตามมาตรฐาน ISO 9000 \nผ่านการสอบประเมินผลด้านความปลอดภัยทางเคมีและอุตสาหกรรม จากกระทรวงอุตสาหกรรม  ได้รับใบประกาศนียบัตรด้านการปฐมพยาบาลจากกระทรวงแรงงานและสวัสดิการสังคม \nเป็นนักปั่นจักรยาน อยู่ในห้าอันดับแรกของการแข่งในกรุงเทพมหานครสองครั้ง  \n    ",
+      "บ้าน ",
+      "ประเทศไทย ",
+      "กรุงเทพมหานคร",
+      "ดุสิต ",
+      "10300",
+      "",
+      "",
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "13"
+      },
+      null,
+      "",
+      "ชาย ",
+      "",
+      "บางสุขศรี ",
+      "",
+      "",
+      "บ้าน ",
+      "ประเทศไทย ",
+      "กรุงเทพมหานคร",
+      "ตลิ่งชัน ",
+      "10170",
+      "",
+      "",
+      "TS:2007-06-23 00:00:00"
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "1"
+      },
+      null,
+      null,
+      "Shai",
+      null,
+      "Bassli",
+      null,
+      "\nI am an experienced and versatile machinist who can operate a range of machinery personally as well as supervise the work of other machinists. I specialize in diagnostics and precision inspection, have expertise in reading blueprints, and am able to call on strong interpersonal and communication skills to guide the work of other production machinists whose work I am called upon to inspect. \nMy degree in mechanical engineering affords me a better theoretical understanding and mathematical background than many other candidates in the machinist trade.\n    ",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "[email removed]",
+      null,
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      null,
+      null,
+      "Tai",
+      null,
+      "Yee",
+      null,
+      "我是一名经验丰富的机械师，技术全面，不仅单独操作各种机械设备，还管理其他机械师的工作。我专攻诊断和精度检测，可以读懂设计图，能够妥善处理各方面的人际关系并具备良好的沟通能力来指导我管辖的机械师的工作. 与其他候选者相比，我拥有的机械工程学位使我对机械师行业在理论方面具有更深刻的了解，数学背景知识也更深厚.\n    ",
+      null,
+      null,
+      null,
+      null,
+      null,
+      "[email removed]",
+      null,
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "11"
+      },
+      null,
+      "นาย",
+      "สุทัศน",
+      null,
+      "คณาพล",
+      null,
+      "มีความชำนาญในสายงานขายอย่างมาก  ประสบความสำเร็จตลอด 13 ปีในการเพิ่มรายได้ให้กับองค์กร มีประสบการณ์ในการวางแผนงานขาย และการประมาณการ การพัฒนาธุรกิจ และเทคนิคการขายหลากหลายประเภท \nประสบการณ์ 5 ปีในการบริหารงานขาย รวมถึงการสร้างโอกาสทางการขาย การนำทีมขาย และการจัดการพื้นที่  นำวิธีบริหารและความรู้ด้านเทคนิคมาใช้ในการจัดการและการสื่อสารกับทีมขายทั่วพื้นที่ ซึ่งประกอบด้วยตัวแทนขายในพื้นที่ ผู้สาธิตผลิตภัณฑ์ และผู้ขายได้อย่างมีประสิทธิภาพ \nมีทักษะในการสื่อสารและการนำเสนอเป็นเลิศ \n    ",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "12"
+      },
+      null,
+      "นาย ",
+      "สามารถ",
+      null,
+      "เบญจศร",
+      null,
+      "ประสบการณ์ล่าสุดกว่า 3 ปีในตำแหน่งผู้จัดการสายการผลิตรถโกคาร์ท  ความรับผิดชอบ ประกอบด้วยการวางแผนงบประมาณของสายการผลิต การสั่งซื้ออะไหล่ และควบคุมกระบวนการประกันคุณภาพ \nก่อนรับตำแหน่งบริหารการผลิต ได้ทำงานในสายการผลิตรถโกคาร์ทกว่า 5 ปี (3 ปีขณะศึกษา และ 2 ปี หลังจบการศึกษา) โดยมีความรับผิดชอบเพิ่มขึ้นตามลำดับ  เริ่มต้นจากการรับผิดชอบงานประกอบขั้นพื้นฐาน และต่อมาเป็นผู้นำกระบวนการประกันคุณภาพสำหรับระบบเบรค \nเป็นผู้นำการรับรองตามมาตรฐาน ISO 9000 \nผ่านการสอบประเมินผลด้านความปลอดภัยทางเคมีและอุตสาหกรรม จากกระทรวงอุตสาหกรรม  ได้รับใบประกาศนียบัตรด้านการปฐมพยาบาลจากกระทรวงแรงงานและสวัสดิการสังคม \nเป็นนักปั่นจักรยาน อยู่ในห้าอันดับแรกของการแข่งในกรุงเทพมหานครสองครั้ง  \n    ",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "TS:2007-06-23 00:00:00"
+     ],
+     [
+      {
+       "dec": "13"
+      },
+      null,
+      null,
+      "ชาย ",
+      null,
+      "บางสุขศรี ",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "TS:2007-06-23 00:00:00"
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "1"
+       },
+       null,
+       "",
+       "Shai",
+       "",
+       "Bassli",
+       "",
+       "\nI am an experienced and versatile machinist who can operate a range of machinery personally as well as supervise the work of other machinists. I specialize in diagnostics and precision inspection, have expertise in reading blueprints, and am able to call on strong interpersonal and communication skills to guide the work of other production machinists whose work I am called upon to inspect. \nMy degree in mechanical engineering affords me a better theoretical understanding and mathematical background than many other candidates in the machinist trade.\n    ",
+       "Home",
+       "US ",
+       "MI ",
+       "Saginaw",
+       "53900",
+       "[email removed]",
+       "",
+       "TS:2007-06-23 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "1"
+       },
+       null,
+       null,
+       "Shai",
+       null,
+       "Bassli",
+       null,
+       "\nI am an experienced and versatile machinist who can operate a range of machinery personally as well as supervise the work of other machinists. I specialize in diagnostics and precision inspection, have expertise in reading blueprints, and am able to call on strong interpersonal and communication skills to guide the work of other production machinists whose work I am called upon to inspect. \nMy degree in mechanical engineering affords me a better theoretical understanding and mathematical background than many other candidates in the machinist trade.\n    ",
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       null,
+       "TS:2007-06-23 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "2"
+       },
+       null,
+       "Mr.",
+       "Max",
+       "",
+       "Benson",
+       "",
+       "3 years recent experience as a go-cart production line manager. Responsibilities included planning the production line budget, ordering parts, and overseeing all quality assurance procedures.\nPrior to production management, worked 5 years on go-cart production lines (3 years while in college and for 2 years after), with increasing responsibilities over time. Responsibilities started with basic assembly and grew to quality assurance lead for brake systems.\nLed an ISO 9000 certification process. Passed state exams for chemical and industrial safety. Recently recertified in basic first aid.\nAvid cycler, placing in the top five in two Orlando-area races.\n    ",
+       "Home",
+       "US ",
+       "FL ",
+       "Orlando",
+       "37811",
+       "[email removed]",
+       "http://www.Wingtiptoys.com",
+       "TS:2007-06-23 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "2"
+       },
+       null,
+       "Mr.",
+       "Max",
+       null,
+       "Benson",
+       null,
+       "3 years recent experience as a go-cart production line manager. Responsibilities included planning the production line budget, ordering parts, and overseeing all quality assurance procedures.\nPrior to production management, worked 5 years on go-cart production lines (3 years while in college and for 2 years after), with increasing responsibilities over time. Responsibilities started with basic assembly and grew to quality assurance lead for brake systems.\nLed an ISO 9000 certification process. Passed state exams for chemical and industrial safety. Recently recertified in basic first aid.\nAvid cycler, placing in the top five in two Orlando-area races.\n    ",
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       "http://www.Wingtiptoys.com",
+       "TS:2007-06-23 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "3"
+       },
+       null,
+       "Mr.",
+       "Krishna",
+       "",
+       "Sunkammurali",
+       "",
+       " Expert in C# and Visual Basic 6.0. 7 years experience in object-oriented programming. Familiar with ASP.Net and the .NET Framework. Design experience with both Windows and Web user interfaces.\n5 years experience in programming against MS SQL Server 7.0 and 2000. Familiar with ODBC, OLE DB, ADO, and ADO.NET. Conversant with T-SQL, skilled at writing stored procedures.\nExcellent organizational, interpersonal, written and verbal communication skills.\n    ",
+       "Home",
+       "US ",
+       "WA ",
+       "Issaquah",
+       "89027",
+       "[email removed]",
+       "http://www.TreyResearch.net",
+       "TS:2007-06-23 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "3"
+       },
+       null,
+       "Mr.",
+       "Krishna",
+       null,
+       "Sunkammurali",
+       null,
+       " Expert in C# and Visual Basic 6.0. 7 years experience in object-oriented programming. Familiar with ASP.Net and the .NET Framework. Design experience with both Windows and Web user interfaces.\n5 years experience in programming against MS SQL Server 7.0 and 2000. Familiar with ODBC, OLE DB, ADO, and ADO.NET. Conversant with T-SQL, skilled at writing stored procedures.\nExcellent organizational, interpersonal, written and verbal communication skills.\n    ",
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       "http://www.TreyResearch.net",
+       "TS:2007-06-23 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "4"
+       },
+       {
+        "dec": "274"
+       },
+       "Mr.",
+       "Stephen",
+       "Y ",
+       "Jiang",
+       "",
+       " Considerable expertise in all areas of the sales cycle. 13 years of achievement in increasing organization revenue. Experience in sales planning and forecasting, customer development, and multiple selling techniques. 5 years of experience in sales management, including lead generation, sales force leadership, and territory management. Leverage management style and technical ability to effectively manage and communicate with a distributed sales force composed of field representatives, product demonstrators, and vendors.\nExcellent communication and presentation skills.\n    ",
+       "Home",
+       "US ",
+       "WA ",
+       "Redmond",
+       "98052",
+       "[email removed]",
+       "",
+       "TS:2013-12-22 18:32:21.313"
+      ],
+      "target": [
+       {
+        "dec": "4"
+       },
+       {
+        "dec": "274"
+       },
+       "Mr.",
+       "Stephen",
+       "Y ",
+       "Jiang",
+       null,
+       " Considerable expertise in all areas of the sales cycle. 13 years of achievement in increasing organization revenue. Experience in sales planning and forecasting, customer development, and multiple selling techniques. 5 years of experience in sales management, including lead generation, sales force leadership, and territory management. Leverage management style and technical ability to effectively manage and communicate with a distributed sales force composed of field representatives, product demonstrators, and vendors.\nExcellent communication and presentation skills.\n    ",
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       null,
+       "TS:2013-12-22 18:32:21.313"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "5"
+       },
+       null,
+       "M.",
+       "Thierry",
+       "",
+       "D'Hers",
+       "",
+       "Connaissances approfondies de tous les secteurs du cycle des ventes. 13 années d'expérience consacrées à l'augmentation du chiffre d'affaires de différentes entreprises. Expérience en planification et en prévision des ventes, en développement de la clientèle et en diverses techniques de vente. 5 années d'expérience en gestion des ventes, notamment en génération de prospects, direction de l'équipe de vente et gestion de zones géographiques. Style de gestion avec effet de levier et aptitude technique à gérer et à communiquer efficacement avec une équipe de vente répartie dans plusieurs agences et composée de représentants commerciaux, de démonstrateurs de produits et de vendeurs.\nExcellentes compétences en matière de communication et de présentation.\n    ",
+       "Home",
+       "France",
+       "Bouches-du-Rhône",
+       "Marseille",
+       "13000",
+       "",
+       "",
+       "TS:2007-06-23 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "5"
+       },
+       null,
+       "M.",
+       "Thierry",
+       null,
+       "D'Hers",
+       null,
+       "Connaissances approfondies de tous les secteurs du cycle des ventes. 13 années d'expérience consacrées à l'augmentation du chiffre d'affaires de différentes entreprises. Expérience en planification et en prévision des ventes, en développement de la clientèle et en diverses techniques de vente. 5 années d'expérience en gestion des ventes, notamment en génération de prospects, direction de l'équipe de vente et gestion de zones géographiques. Style de gestion avec effet de levier et aptitude technique à gérer et à communiquer efficacement avec une équipe de vente répartie dans plusieurs agences et composée de représentants commerciaux, de démonstrateurs de produits et de vendeurs.\nExcellentes compétences en matière de communication et de présentation.\n    ",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "TS:2007-06-23 00:00:00"
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "13 rows differ (13 on the source only, 13 on the target only)",
+   "seconds": 1.37,
+   "name": "humanresources.vjobcandidate",
+   "causes": [
+    {
+     "id": "xml-empty-element-null-vs-empty",
+     "name": "an empty XML element: SQL Server's value() gives '', PostgreSQL's xpath(.../text()) NULL",
+     "rule": "xml_empty_element",
+     "matched_because": "'' on the source, NULL on the target, and the target reads XML with xpath()"
+    },
+    {
+     "id": "port-xpath-below-root",
+     "name": "the migrated XPath starts below the root element, so PostgreSQL selects nothing",
+     "rule": "xpath_below_root",
+     "matched_because": "the target's xpath() paths start without '/' and select nothing"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "HumanResources.vJobCandidateEducation",
+   "target": "humanresources.vjobcandidateeducation",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in Edu.Level, Edu.StartDate, Edu.EndDate, Edu.Degree, Edu.Major, Edu.Minor, Edu.GPA, Edu.GPAScale"
+    }
+   ],
+   "rows": [
+    16,
+    16
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vJobCandidateEducation]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vjobcandidateeducation\"",
+   "type_changes": [
+    {
+     "column": "Edu.StartDate",
+     "source": "datetime",
+     "target": "date"
+    },
+    {
+     "column": "Edu.EndDate",
+     "source": "datetime",
+     "target": "date"
+    }
+   ],
+   "evidence": {
+    "differing_rows": [
+     16,
+     16
+    ],
+    "differing_columns": [
+     "Edu.Level",
+     "Edu.StartDate",
+     "Edu.EndDate",
+     "Edu.Degree",
+     "Edu.Major",
+     "Edu.Minor",
+     "Edu.GPA",
+     "Edu.GPAScale",
+     "Edu.School",
+     "Edu.Loc.CountryRegion",
+     "Edu.Loc.State",
+     "Edu.Loc.City"
+    ],
+    "columns": [
+     [
+      "JobCandidateID",
+      "int"
+     ],
+     [
+      "Edu.Level",
+      "nvarchar(max)"
+     ],
+     [
+      "Edu.StartDate",
+      "datetime"
+     ],
+     [
+      "Edu.EndDate",
+      "datetime"
+     ],
+     [
+      "Edu.Degree",
+      "nvarchar(50)"
+     ],
+     [
+      "Edu.Major",
+      "nvarchar(50)"
+     ],
+     [
+      "Edu.Minor",
+      "nvarchar(50)"
+     ],
+     [
+      "Edu.GPA",
+      "nvarchar(5)"
+     ],
+     [
+      "Edu.GPAScale",
+      "nvarchar(5)"
+     ],
+     [
+      "Edu.School",
+      "nvarchar(100)"
+     ],
+     [
+      "Edu.Loc.CountryRegion",
+      "nvarchar(100)"
+     ],
+     [
+      "Edu.Loc.State",
+      "nvarchar(100)"
+     ],
+     [
+      "Edu.Loc.City",
+      "nvarchar(100)"
+     ]
+    ],
+    "target_columns": [
+     [
+      "jobcandidateid",
+      "int4"
+     ],
+     [
+      "Edu.Level",
+      "varchar(50)"
+     ],
+     [
+      "Edu.StartDate",
+      "date"
+     ],
+     [
+      "Edu.EndDate",
+      "date"
+     ],
+     [
+      "Edu.Degree",
+      "varchar(50)"
+     ],
+     [
+      "Edu.Major",
+      "varchar(50)"
+     ],
+     [
+      "Edu.Minor",
+      "varchar(50)"
+     ],
+     [
+      "Edu.GPA",
+      "varchar(5)"
+     ],
+     [
+      "Edu.GPAScale",
+      "varchar(5)"
+     ],
+     [
+      "Edu.School",
+      "varchar(100)"
+     ],
+     [
+      "Edu.Loc.CountryRegion",
+      "varchar(100)"
+     ],
+     [
+      "Edu.Loc.State",
+      "varchar(100)"
+     ],
+     [
+      "Edu.Loc.City",
+      "varchar(100)"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "1"
+      },
+      "Bachelor",
+      "TS:1990-09-15 00:00:00",
+      "TS:1994-05-10 00:00:00",
+      "Bachelor of Science",
+      "Mechanical Engineering",
+      "",
+      "3.2",
+      "4",
+      "Midwest State University",
+      "US ",
+      "IA ",
+      "Ames"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "学士",
+      "TS:1990-09-05 00:00:00",
+      "TS:1994-05-22 00:00:00",
+      "理学士",
+      "机械工程",
+      "",
+      "3.2",
+      "4",
+      "Midwest State University",
+      "US ",
+      "IA ",
+      "Des Moines"
+     ],
+     [
+      {
+       "dec": "11"
+      },
+      "ปริญญาตร",
+      "TS:1986-09-03 00:00:00",
+      "TS:1990-05-10 00:00:00",
+      "บธบ",
+      "บริหารธุรกิจ ",
+      "",
+      "3.6",
+      "4",
+      "มหาวิทยาลัยรามคำแหง",
+      "ประเทศไทย ",
+      "กรุงเทพมหานคร",
+      "รามคำแหง"
+     ],
+     [
+      {
+       "dec": "12"
+      },
+      "ปริญญาตรี ",
+      "TS:1989-09-01 00:00:00",
+      "TS:1994-06-01 00:00:00",
+      "วิทยาศาสตรบัณฑิต ",
+      "วิศวกรรมอุตสาหการ",
+      "",
+      "3.4",
+      "4",
+      "มหาวิทยาลัยมหิดล ",
+      "ประเทศไทย",
+      "นครปฐม  ",
+      "สามพราน "
+     ],
+     [
+      {
+       "dec": "13"
+      },
+      "ปริญญาตรี ",
+      "TS:1992-09-09 00:00:00",
+      "TS:1994-05-06 00:00:00",
+      "วิทยาศาสตรบัณฑิต",
+      "Iวิศวกรรมเครื่องกล",
+      "",
+      "3.2",
+      "4",
+      "มหาวิทยาลัยสากล ",
+      "ประเทศไท",
+      "ปทุมธานี  ",
+      "รังสิต"
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "1"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "11"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "12"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "13"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "1"
+       },
+       "Bachelor",
+       "TS:1990-09-15 00:00:00",
+       "TS:1994-05-10 00:00:00",
+       "Bachelor of Science",
+       "Mechanical Engineering",
+       "",
+       "3.2",
+       "4",
+       "Midwest State University",
+       "US ",
+       "IA ",
+       "Ames"
+      ],
+      "target": [
+       {
+        "dec": "1"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "2"
+       },
+       "Bachelor",
+       "TS:1993-09-04 00:00:00",
+       "TS:1997-06-03 00:00:00",
+       "Bachelor of Science",
+       "Industrial Engineering",
+       "",
+       "3.4",
+       "4",
+       "Everglades State College",
+       "US ",
+       "FL ",
+       "Tampa Bay"
+      ],
+      "target": [
+       {
+        "dec": "2"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "2"
+       },
+       "High School",
+       "TS:1989-08-27 00:00:00",
+       "TS:1993-06-12 00:00:00",
+       "Diploma",
+       "",
+       "",
+       "3.8",
+       "4",
+       "Evergreen High School",
+       "US ",
+       "FL ",
+       "Orlando"
+      ],
+      "target": [
+       {
+        "dec": "2"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "3"
+       },
+       "Bachelor",
+       "TS:1989-09-15 00:00:00",
+       "TS:1993-06-10 00:00:00",
+       "Bachelor of Science",
+       "Business",
+       "",
+       "3.6",
+       "4",
+       "Western University",
+       "US ",
+       "WA ",
+       "Seattle"
+      ],
+      "target": [
+       {
+        "dec": "3"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "4"
+       },
+       "Bachelor",
+       "TS:1986-09-15 00:00:00",
+       "TS:1990-05-20 00:00:00",
+       "Bachelor of Arts and Science",
+       "Business",
+       "",
+       "3.3",
+       "4",
+       "Louisiana Business College of New Orleans",
+       "US ",
+       "LA",
+       "New Orleans"
+      ],
+      "target": [
+       {
+        "dec": "4"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "16 rows differ (16 on the source only, 16 on the target only)",
+   "seconds": 1.34,
+   "name": "humanresources.vjobcandidateeducation",
+   "causes": [
+    {
+     "id": "xml-empty-element-null-vs-empty",
+     "name": "an empty XML element: SQL Server's value() gives '', PostgreSQL's xpath(.../text()) NULL",
+     "rule": "xml_empty_element",
+     "matched_because": "'' on the source, NULL on the target, and the target reads XML with xpath()"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "HumanResources.vJobCandidateEmployment",
+   "target": "humanresources.vjobcandidateemployment",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in "
+    }
+   ],
+   "rows": [
+    30,
+    30
+   ],
+   "source_sql": "SELECT * FROM [HumanResources].[vJobCandidateEmployment]",
+   "target_sql": "SELECT * FROM \"humanresources\".\"vjobcandidateemployment\"",
+   "type_changes": [
+    {
+     "column": "Emp.StartDate",
+     "source": "datetime",
+     "target": "date"
+    },
+    {
+     "column": "Emp.EndDate",
+     "source": "datetime",
+     "target": "date"
+    }
+   ],
+   "evidence": {
+    "differing_rows": [
+     6,
+     6
+    ],
+    "differing_columns": [],
+    "columns": [
+     [
+      "JobCandidateID",
+      "int"
+     ],
+     [
+      "Emp.StartDate",
+      "datetime"
+     ],
+     [
+      "Emp.EndDate",
+      "datetime"
+     ],
+     [
+      "Emp.OrgName",
+      "nvarchar(100)"
+     ],
+     [
+      "Emp.JobTitle",
+      "nvarchar(100)"
+     ],
+     [
+      "Emp.Responsibility",
+      "nvarchar(max)"
+     ],
+     [
+      "Emp.FunctionCategory",
+      "nvarchar(max)"
+     ],
+     [
+      "Emp.IndustryCategory",
+      "nvarchar(max)"
+     ],
+     [
+      "Emp.Loc.CountryRegion",
+      "nvarchar(max)"
+     ],
+     [
+      "Emp.Loc.State",
+      "nvarchar(max)"
+     ],
+     [
+      "Emp.Loc.City",
+      "nvarchar(max)"
+     ]
+    ],
+    "target_columns": [
+     [
+      "jobcandidateid",
+      "int4"
+     ],
+     [
+      "Emp.StartDate",
+      "date"
+     ],
+     [
+      "Emp.EndDate",
+      "date"
+     ],
+     [
+      "Emp.OrgName",
+      "varchar(100)"
+     ],
+     [
+      "Emp.JobTitle",
+      "varchar(100)"
+     ],
+     [
+      "Emp.Responsibility",
+      "varchar"
+     ],
+     [
+      "Emp.FunctionCategory",
+      "varchar"
+     ],
+     [
+      "Emp.IndustryCategory",
+      "varchar"
+     ],
+     [
+      "Emp.Loc.CountryRegion",
+      "varchar"
+     ],
+     [
+      "Emp.Loc.State",
+      "varchar"
+     ],
+     [
+      "Emp.Loc.City",
+      "varchar"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1990-06-10 00:00:00",
+      "TS:1992-03-31 00:00:00",
+      "Café Plus",
+      "Ingénieur commercial",
+      "Vente de produits aux supermarchés et aux cafés. Utilisation intensive de techniques à valeur ajoutée destinées à augmenter le volume des ventes et à proposer des produits secondaires.\nExpérience de l'augmentation des commandes. Observation et établissement de relations avec les acheteurs dans le but d'identifier les opportunités d'augmentation des ventes.\n        ",
+      "Ventes",
+      "Agro-alimentaire",
+      "France",
+      "Bouches-du-Rhône",
+      "Aix-en-Provence"
+     ],
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1992-03-15 00:00:00",
+      "TS:1998-03-31 00:00:00",
+      "Producteurs Associés",
+      "Ingénieur commercial senior",
+      "Vente de produits aux détaillants et aux restaurants. Collaboration étroite avec les acheteurs pour développer les relations. Principal responsable commercial au sein de l'entreprise entre 1996 et 1998.\nIntroduction de la commercialisation croisée de produits associés. Notre campagne de collaboration menée avec une société locale de chocolats fut l'une des plus réussies de l'histoire de l'entreprise. L'augmentation du chiffre d'affaires attribué à la campagne fut de 18 %.\n        ",
+      "Ventes",
+      "Agro-alimentaire",
+      "France",
+      "Bouches-du-Rhône",
+      "Aubagne"
+     ],
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1998-03-31 00:00:00",
+      null,
+      "Importations Internationales",
+      "Directeur commercial",
+      "Gestion d'une équipe de vente composée de 20 représentants et de 5 assistants répartis dans cinq départements. Gestion des relations avec les vendeurs dans l'optique de la génération de prospects.\nOptimisation du système informatique dans le but d'améliorer les communications avec les représentants sur le terrain. Amélioration de 15 % du cycle prospect-contact.\nRéalisation de toutes les opérations de planification et de prévision. Redéfinition des affectations géographiques afin d'optimiser la productivité de l'équipe de vente. Collaboration avec le service Marketing pour faire correspondre le positionnement des produits avec la stratégie et les objectifs de ventes. \nSous ma direction, les ventes ont augmenté de 10 % par an au minimum.\n        ",
+      "Ventes",
+      "Import/Export",
+      "France",
+      "Bouches-du-Rhône",
+      "Martigues"
+     ],
+     [
+      {
+       "dec": "8"
+      },
+      "TS:1990-06-10 00:00:00",
+      "TS:1992-03-31 00:00:00",
+      "Fourth Coffee",
+      "销售助理",
+      "向超市和咖啡馆推销产品。主要使用增值法来提高销量，为副产品创造市场. 擅长拉订单。与客户保持良好关系，善于判断并把握机会来提高销量\n        ",
+      "销售",
+      "食品和饮料",
+      "US ",
+      "WA ",
+      "Kent"
+     ],
+     [
+      {
+       "dec": "8"
+      },
+      "TS:1992-03-15 00:00:00",
+      "TS:1998-03-31 00:00:00",
+      "Coho Winery",
+      "高级销售助理",
+      "向零售商和饭店推销产品。与客户密切联系以拓展业务。1996 至 1998 年间任公司销售主管. 首创产品搭卖方案。与当地巧克力公司联手举办的活动是公司历史上最成功的促销活动。该活动使公司收入增加 18%.\n        ",
+      "销售",
+      "食品和饮料",
+      "US ",
+      "WA ",
+      "Bellevue"
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1990-06-10 00:00:00",
+      null,
+      "Café Plus",
+      "Ingénieur commercial",
+      "Vente de produits aux supermarchés et aux cafés. Utilisation intensive de techniques à valeur ajoutée destinées à augmenter le volume des ventes et à proposer des produits secondaires.\nExpérience de l'augmentation des commandes. Observation et établissement de relations avec les acheteurs dans le but d'identifier les opportunités d'augmentation des ventes.\n        ",
+      "Ventes",
+      "Agro-alimentaire",
+      "France",
+      "Bouches-du-Rhône",
+      "Aix-en-Provence"
+     ],
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1992-03-15 00:00:00",
+      "TS:1992-03-31 00:00:00",
+      "Producteurs Associés",
+      "Ingénieur commercial senior",
+      "Vente de produits aux détaillants et aux restaurants. Collaboration étroite avec les acheteurs pour développer les relations. Principal responsable commercial au sein de l'entreprise entre 1996 et 1998.\nIntroduction de la commercialisation croisée de produits associés. Notre campagne de collaboration menée avec une société locale de chocolats fut l'une des plus réussies de l'histoire de l'entreprise. L'augmentation du chiffre d'affaires attribué à la campagne fut de 18 %.\n        ",
+      "Ventes",
+      "Agro-alimentaire",
+      "France",
+      "Bouches-du-Rhône",
+      "Aubagne"
+     ],
+     [
+      {
+       "dec": "5"
+      },
+      "TS:1998-03-31 00:00:00",
+      "TS:1998-03-31 00:00:00",
+      "Importations Internationales",
+      "Directeur commercial",
+      "Gestion d'une équipe de vente composée de 20 représentants et de 5 assistants répartis dans cinq départements. Gestion des relations avec les vendeurs dans l'optique de la génération de prospects.\nOptimisation du système informatique dans le but d'améliorer les communications avec les représentants sur le terrain. Amélioration de 15 % du cycle prospect-contact.\nRéalisation de toutes les opérations de planification et de prévision. Redéfinition des affectations géographiques afin d'optimiser la productivité de l'équipe de vente. Collaboration avec le service Marketing pour faire correspondre le positionnement des produits avec la stratégie et les objectifs de ventes. \nSous ma direction, les ventes ont augmenté de 10 % par an au minimum.\n        ",
+      "Ventes",
+      "Import/Export",
+      "France",
+      "Bouches-du-Rhône",
+      "Martigues"
+     ],
+     [
+      {
+       "dec": "8"
+      },
+      "TS:1990-06-10 00:00:00",
+      null,
+      "Fourth Coffee",
+      "销售助理",
+      "向超市和咖啡馆推销产品。主要使用增值法来提高销量，为副产品创造市场. 擅长拉订单。与客户保持良好关系，善于判断并把握机会来提高销量\n        ",
+      "销售",
+      "食品和饮料",
+      "US ",
+      "WA ",
+      "Kent"
+     ],
+     [
+      {
+       "dec": "8"
+      },
+      "TS:1992-03-15 00:00:00",
+      "TS:1992-03-31 00:00:00",
+      "Coho Winery",
+      "高级销售助理",
+      "向零售商和饭店推销产品。与客户密切联系以拓展业务。1996 至 1998 年间任公司销售主管. 首创产品搭卖方案。与当地巧克力公司联手举办的活动是公司历史上最成功的促销活动。该活动使公司收入增加 18%.\n        ",
+      "销售",
+      "食品和饮料",
+      "US ",
+      "WA ",
+      "Bellevue"
+     ]
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "6 rows differ (6 on the source only, 6 on the target only)",
+   "seconds": 1.32,
+   "name": "humanresources.vjobcandidateemployment",
+   "causes": [
+    {
+     "id": "port-parallel-unnest",
+     "name": "several UNNEST(xpath(...)) in one select list are paired by position",
+     "rule": "parallel_unnest",
+     "matched_because": "the target has several UNNEST(xpath(...)) in one select list"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "Person.vAdditionalContactInfo",
+   "target": "person.vadditionalcontactinfo",
+   "ways": [
+    {
+     "way": "row count",
+     "detail": "rows: source 10, target 19972"
+    },
+    {
+     "way": "changed value",
+     "detail": "values differ in BusinessEntityID, FirstName, MiddleName, LastName, TelephoneNumber, TelephoneSpecialInstructions, Street, City"
+    }
+   ],
+   "rows": [
+    10,
+    19972
+   ],
+   "source_sql": "SELECT * FROM [Person].[vAdditionalContactInfo]",
+   "target_sql": "SELECT * FROM \"person\".\"vadditionalcontactinfo\"",
+   "evidence": {
+    "differing_rows": [
+     7,
+     19969
+    ],
+    "differing_columns": [
+     "BusinessEntityID",
+     "FirstName",
+     "MiddleName",
+     "LastName",
+     "TelephoneNumber",
+     "TelephoneSpecialInstructions",
+     "Street",
+     "City",
+     "StateProvince",
+     "PostalCode",
+     "CountryRegion",
+     "HomeAddressSpecialInstructions",
+     "EMailAddress",
+     "EMailSpecialInstructions",
+     "EMailTelephoneNumber",
+     "rowguid",
+     "ModifiedDate"
+    ],
+    "columns": [
+     [
+      "BusinessEntityID",
+      "int"
+     ],
+     [
+      "FirstName",
+      "nvarchar(50)"
+     ],
+     [
+      "MiddleName",
+      "nvarchar(50)"
+     ],
+     [
+      "LastName",
+      "nvarchar(50)"
+     ],
+     [
+      "TelephoneNumber",
+      "nvarchar(50)"
+     ],
+     [
+      "TelephoneSpecialInstructions",
+      "nvarchar(max)"
+     ],
+     [
+      "Street",
+      "nvarchar(50)"
+     ],
+     [
+      "City",
+      "nvarchar(50)"
+     ],
+     [
+      "StateProvince",
+      "nvarchar(50)"
+     ],
+     [
+      "PostalCode",
+      "nvarchar(50)"
+     ],
+     [
+      "CountryRegion",
+      "nvarchar(50)"
+     ],
+     [
+      "HomeAddressSpecialInstructions",
+      "nvarchar(max)"
+     ],
+     [
+      "EMailAddress",
+      "nvarchar(128)"
+     ],
+     [
+      "EMailSpecialInstructions",
+      "nvarchar(max)"
+     ],
+     [
+      "EMailTelephoneNumber",
+      "nvarchar(50)"
+     ],
+     [
+      "rowguid",
+      "uniqueidentifier"
+     ],
+     [
+      "ModifiedDate",
+      "datetime"
+     ]
+    ],
+    "target_columns": [
+     [
+      "businessentityid",
+      "int4"
+     ],
+     [
+      "firstname",
+      "varchar(50)"
+     ],
+     [
+      "middlename",
+      "varchar(50)"
+     ],
+     [
+      "lastname",
+      "varchar(50)"
+     ],
+     [
+      "telephonenumber",
+      "xml"
+     ],
+     [
+      "telephonespecialinstructions",
+      "text"
+     ],
+     [
+      "street",
+      "xml"
+     ],
+     [
+      "city",
+      "xml"
+     ],
+     [
+      "stateprovince",
+      "xml"
+     ],
+     [
+      "postalcode",
+      "xml"
+     ],
+     [
+      "countryregion",
+      "xml"
+     ],
+     [
+      "homeaddressspecialinstructions",
+      "xml"
+     ],
+     [
+      "emailaddress",
+      "xml"
+     ],
+     [
+      "emailspecialinstructions",
+      "text"
+     ],
+     [
+      "emailtelephonenumber",
+      "xml"
+     ],
+     [
+      "rowguid",
+      "uuid"
+     ],
+     [
+      "modifieddate",
+      "timestamp"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "291"
+      },
+      "Gustavo",
+      null,
+      "Achong",
+      "425-555-1112",
+      "Call only after 5:00 p.m.",
+      "123 Oak",
+      "Seattle",
+      "WA",
+      "98001",
+      "USA",
+      "If correspondence to the primary address fails, try this one.",
+      "[email removed]",
+      "For urgent issues, do not send e-mail. Instead use this emergency contact phone",
+      "425-555-1111",
+      "d4c132d3-fcb5-4231-9dd5-888a54bec693",
+      "TS:2015-04-15 16:33:33.06"
+     ],
+     [
+      {
+       "dec": "293"
+      },
+      "Catherine",
+      "R.",
+      "Abel",
+      "206-555-2222",
+      "On weekends, contact the manager at this number.",
+      "P.O Box 5",
+      "Edmonds",
+      "WA",
+      "98431",
+      "USA",
+      "This is an alternative address for billing only.",
+      "[email removed]",
+      "Do not send e-mail for urgent issues. Use telephone instead.",
+      null,
+      "d54e0552-c226-4c22-af3b-762ca854cdd3",
+      "TS:2015-04-15 16:33:33.077"
+     ],
+     [
+      {
+       "dec": "295"
+      },
+      "Kim",
+      null,
+      "Abercrombie",
+      "605-555-9877",
+      null,
+      "990 5th Avenue",
+      "Redmond",
+      "WA",
+      "98052",
+      "USA",
+      "Use this address for billing only.",
+      "[email removed]",
+      "Do not send e-mails for urgent issues. Use telephone instead.",
+      null,
+      "f7cbdb48-0b44-470e-9f37-7060446fbfb9",
+      "TS:2015-04-15 16:33:33.077"
+     ],
+     [
+      {
+       "dec": "297"
+      },
+      "Humberto",
+      null,
+      "Acevedo",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "[email removed]",
+      "This is secondary email address.",
+      null,
+      "5a41d336-84cf-44d7-b12b-83b64b511f7e",
+      "TS:2015-04-15 16:33:33.09"
+     ],
+     [
+      {
+       "dec": "301"
+      },
+      "Frances",
+      "B.",
+      "Adams",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "[email removed]",
+      null,
+      null,
+      "66980082-c186-40ae-972a-74560e78c1af",
+      "TS:2015-04-15 16:33:33.09"
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "1"
+      },
+      "Ken",
+      "J",
+      "Sánchez",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "92c4279f-1207-48a3-8448-4636514eb7e2",
+      "TS:2009-01-07 00:00:00"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "Michael",
+      null,
+      "Raheem",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "ca2c740e-75b2-420c-9d4b-e3cbc6609604",
+      "TS:2009-04-26 00:00:00"
+     ],
+     [
+      {
+       "dec": "100"
+      },
+      "Lolan",
+      "B",
+      "Song",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "dcd41870-a67b-4d7f-b874-92c6854e1d0d",
+      "TS:2009-01-05 00:00:00"
+     ],
+     [
+      {
+       "dec": "10000"
+      },
+      "Haley",
+      "C",
+      "Mitchell",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "a7469560-cd18-460d-bfc1-5e8a2e854967",
+      "TS:2013-11-09 00:00:00"
+     ],
+     [
+      {
+       "dec": "10001"
+      },
+      "Carolyn",
+      null,
+      "Alonso",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "1296bdb7-7e93-4bb5-9cd5-29595fcc164e",
+      "TS:2013-12-30 00:00:00"
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "291"
+       },
+       "Gustavo",
+       null,
+       "Achong",
+       "425-555-1112",
+       "Call only after 5:00 p.m.",
+       "123 Oak",
+       "Seattle",
+       "WA",
+       "98001",
+       "USA",
+       "If correspondence to the primary address fails, try this one.",
+       "[email removed]",
+       "For urgent issues, do not send e-mail. Instead use this emergency contact phone",
+       "425-555-1111",
+       "d4c132d3-fcb5-4231-9dd5-888a54bec693",
+       "TS:2015-04-15 16:33:33.06"
+      ],
+      "target": [
+       {
+        "dec": "20777"
+       },
+       "Crystal",
+       null,
+       "Hu",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "1773c8f3-2cc7-4826-a7f5-30d3f36543cd",
+       "TS:2013-10-16 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "293"
+       },
+       "Catherine",
+       "R.",
+       "Abel",
+       "206-555-2222",
+       "On weekends, contact the manager at this number.",
+       "P.O Box 5",
+       "Edmonds",
+       "WA",
+       "98431",
+       "USA",
+       "This is an alternative address for billing only.",
+       "[email removed]",
+       "Do not send e-mail for urgent issues. Use telephone instead.",
+       null,
+       "d54e0552-c226-4c22-af3b-762ca854cdd3",
+       "TS:2015-04-15 16:33:33.077"
+      ],
+      "target": [
+       {
+        "dec": "20776"
+       },
+       "Crystal",
+       null,
+       "Zheng",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "386e35e8-97b3-43e4-9b5f-9594c2ff5cea",
+       "TS:2014-01-14 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "295"
+       },
+       "Kim",
+       null,
+       "Abercrombie",
+       "605-555-9877",
+       null,
+       "990 5th Avenue",
+       "Redmond",
+       "WA",
+       "98052",
+       "USA",
+       "Use this address for billing only.",
+       "[email removed]",
+       "Do not send e-mails for urgent issues. Use telephone instead.",
+       null,
+       "f7cbdb48-0b44-470e-9f37-7060446fbfb9",
+       "TS:2015-04-15 16:33:33.077"
+      ],
+      "target": [
+       {
+        "dec": "20775"
+       },
+       "Crystal",
+       "S",
+       "He",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "cd0b82d0-3409-4497-a65f-a68e75ee26cb",
+       "TS:2014-03-12 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "297"
+       },
+       "Humberto",
+       null,
+       "Acevedo",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       "This is secondary email address.",
+       null,
+       "5a41d336-84cf-44d7-b12b-83b64b511f7e",
+       "TS:2015-04-15 16:33:33.09"
+      ],
+      "target": [
+       {
+        "dec": "20774"
+       },
+       "Isabella",
+       "F",
+       "Richardson",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "a4f7f248-82f3-43d5-b5a3-8bd1cb610254",
+       "TS:2013-07-29 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "301"
+       },
+       "Frances",
+       "B.",
+       "Adams",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "[email removed]",
+       null,
+       null,
+       "66980082-c186-40ae-972a-74560e78c1af",
+       "TS:2015-04-15 16:33:33.09"
+      ],
+      "target": [
+       {
+        "dec": "20773"
+       },
+       "Crystal",
+       null,
+       "Guo",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       "d0a499a2-c258-43e9-ab06-f61543a71134",
+       "TS:2014-03-19 00:00:00"
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "SHAPE",
+   "verdict_text": "SHAPE",
+   "reason": "rows: source 10, target 19972; values differ in BusinessEntityID, FirstName, MiddleName, LastName, TelephoneNumber, TelephoneSpecialInstructions, Street, City",
+   "seconds": 1.81,
+   "name": "person.vadditionalcontactinfo",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "source": "Person.vStateProvinceCountryRegion",
+   "target": "person.vstateprovincecountryregion",
+   "ways": [],
+   "rows": [
+    181,
+    181
+   ],
+   "source_sql": "SELECT * FROM [Person].[vStateProvinceCountryRegion]",
+   "target_sql": "SELECT * FROM \"person\".\"vstateprovincecountryregion\"",
+   "n": 181,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 181",
+   "reason": "",
+   "seconds": 0.02,
+   "name": "person.vstateprovincecountryregion"
+  },
+  {
+   "kind": "view",
+   "source": "Production.vProductAndDescription",
+   "target": "production.vproductanddescription",
+   "ways": [],
+   "rows": [
+    1764,
+    1764
+   ],
+   "source_sql": "SELECT * FROM [Production].[vProductAndDescription]",
+   "target_sql": "SELECT * FROM \"production\".\"vproductanddescription\"",
+   "n": 1764,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 1764",
+   "reason": "",
+   "seconds": 0.03,
+   "name": "production.vproductanddescription"
+  },
+  {
+   "kind": "view",
+   "source": "Production.vProductModelCatalogDescription",
+   "target": "production.vproductmodelcatalogdescription",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in Saddle, Pedal, BikeFrame"
+    }
+   ],
+   "rows": [
+    6,
+    6
+   ],
+   "source_sql": "SELECT * FROM [Production].[vProductModelCatalogDescription]",
+   "target_sql": "SELECT * FROM \"production\".\"vproductmodelcatalogdescription\"",
+   "evidence": {
+    "differing_rows": [
+     6,
+     6
+    ],
+    "differing_columns": [
+     "Saddle",
+     "Pedal",
+     "BikeFrame"
+    ],
+    "columns": [
+     [
+      "ProductModelID",
+      "int"
+     ],
+     [
+      "Name",
+      "nvarchar(50)"
+     ],
+     [
+      "Summary",
+      "nvarchar(max)"
+     ],
+     [
+      "Manufacturer",
+      "nvarchar(max)"
+     ],
+     [
+      "Copyright",
+      "nvarchar(30)"
+     ],
+     [
+      "ProductURL",
+      "nvarchar(256)"
+     ],
+     [
+      "WarrantyPeriod",
+      "nvarchar(256)"
+     ],
+     [
+      "WarrantyDescription",
+      "nvarchar(256)"
+     ],
+     [
+      "NoOfYears",
+      "nvarchar(256)"
+     ],
+     [
+      "MaintenanceDescription",
+      "nvarchar(256)"
+     ],
+     [
+      "Wheel",
+      "nvarchar(256)"
+     ],
+     [
+      "Saddle",
+      "nvarchar(256)"
+     ],
+     [
+      "Pedal",
+      "nvarchar(256)"
+     ],
+     [
+      "BikeFrame",
+      "nvarchar(max)"
+     ],
+     [
+      "Crankset",
+      "nvarchar(256)"
+     ],
+     [
+      "PictureAngle",
+      "nvarchar(256)"
+     ],
+     [
+      "PictureSize",
+      "nvarchar(256)"
+     ],
+     [
+      "ProductPhotoID",
+      "nvarchar(256)"
+     ],
+     [
+      "Material",
+      "nvarchar(256)"
+     ],
+     [
+      "Color",
+      "nvarchar(256)"
+     ],
+     [
+      "ProductLine",
+      "nvarchar(256)"
+     ],
+     [
+      "Style",
+      "nvarchar(256)"
+     ],
+     [
+      "RiderExperience",
+      "nvarchar(1024)"
+     ],
+     [
+      "rowguid",
+      "uniqueidentifier"
+     ],
+     [
+      "ModifiedDate",
+      "datetime"
+     ]
+    ],
+    "target_columns": [
+     [
+      "productmodelid",
+      "int4"
+     ],
+     [
+      "name",
+      "varchar(50)"
+     ],
+     [
+      "Summary",
+      "varchar"
+     ],
+     [
+      "manufacturer",
+      "varchar"
+     ],
+     [
+      "copyright",
+      "varchar(30)"
+     ],
+     [
+      "producturl",
+      "varchar(256)"
+     ],
+     [
+      "warrantyperiod",
+      "varchar(256)"
+     ],
+     [
+      "warrantydescription",
+      "varchar(256)"
+     ],
+     [
+      "noofyears",
+      "varchar(256)"
+     ],
+     [
+      "maintenancedescription",
+      "varchar(256)"
+     ],
+     [
+      "wheel",
+      "varchar(256)"
+     ],
+     [
+      "saddle",
+      "varchar(256)"
+     ],
+     [
+      "pedal",
+      "varchar(256)"
+     ],
+     [
+      "bikeframe",
+      "varchar"
+     ],
+     [
+      "crankset",
+      "varchar(256)"
+     ],
+     [
+      "pictureangle",
+      "varchar(256)"
+     ],
+     [
+      "picturesize",
+      "varchar(256)"
+     ],
+     [
+      "productphotoid",
+      "varchar(256)"
+     ],
+     [
+      "material",
+      "varchar(256)"
+     ],
+     [
+      "color",
+      "varchar(256)"
+     ],
+     [
+      "productline",
+      "varchar(256)"
+     ],
+     [
+      "style",
+      "varchar(256)"
+     ],
+     [
+      "riderexperience",
+      "varchar(1024)"
+     ],
+     [
+      "rowguid",
+      "uuid"
+     ],
+     [
+      "modifieddate",
+      "timestamp"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "19"
+      },
+      "Mountain-100",
+      "Our top-of-the-line competition mountain bike. \n \t\t\t\tPerformance-enhancing options include the innovative HL Frame, \n\t\t\t\tsuper-smooth front suspension, and traction for all terrain.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "3 years",
+      "parts and labor",
+      "10 years",
+      "maintenance contract available through your dealer or any AdventureWorks retail store.",
+      "High performance wheels.",
+      "Anatomic design and made from durable leather for a full-day of riding in comfort.",
+      "Top-of-the-line clipless pedals with adjustable tension.",
+      "Each frame is hand-crafted in our Bothell facility to the optimum diameter \n\t\t\t\tand wall-thickness required of a premium mountain frame. \n\t\t\t\tThe heat-treated welded aluminum frame has a larger diameter tube that absorbs the bumps.",
+      " Triple crankset; alumunim crank arm; flawless shifting. ",
+      "front",
+      "small",
+      "118",
+      "Almuminum Alloy",
+      "Available in most colors",
+      "Mountain bike",
+      "Unisex",
+      "Advanced to Professional riders",
+      "fca0665b-b956-489a-a5ec-6f0b4aa14d02",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "23"
+      },
+      "Mountain-500",
+      "Suitable for any type of riding, on or off-road. \n\t\t\tFits any budget. Smooth-shifting with a comfortable ride.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "3 years",
+      "maintenance contact available through dealer",
+      "Stable, durable wheels suitable for novice riders.",
+      "Made from synthetic leather and features gel padding for increased comfort.",
+      "Expanded platform so you can ride in any shoes; great for all-around riding.",
+      "Our best value frame utilizing the same, ground-breaking technology as the ML aluminum frame.",
+      " Super rigid spindle. ",
+      "front",
+      "small",
+      "1",
+      "Aluminum Alloy",
+      "Available in all colors.",
+      "Mountain bike",
+      "Unisex",
+      "Novice to Intermediate riders",
+      "866dbad3-5999-4329-beac-d826d959d9a1",
+      "TS:2012-10-19 09:56:38.273"
+     ],
+     [
+      {
+       "dec": "25"
+      },
+      "Road-150",
+      "This bike is ridden by race winners. Developed with the \n\t\t\tAdventure Works Cycles professional race team, it has a extremely light \n\t\t\theat-treated aluminum frame, and steering that allows precision control.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "4 years",
+      "parts and labor",
+      "7 years",
+      "maintenance contact available through dealer or any Adventure Works Cycles retail store.",
+      "Strong wheels with double-walled rims.",
+      "Lightweight  kevlar racing saddle.",
+      "Top-of-the-line clipless pedals with adjustable tension.",
+      "Our lightest and best quality  aluminum frame made from the newest alloy;\n\t\t\tit is welded and heat-treated for strength. \n\t\t\tOur innovative design results in maximum comfort and performance.",
+      null,
+      "front",
+      "small",
+      "126",
+      "Aluminum",
+      "Available in all colors.",
+      "Road bike",
+      "Unisex",
+      "Intermediate to Professional riders",
+      "94ffb702-0cbc-4e3f-b840-c51f0d11c8f6",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "28"
+      },
+      "Road-450",
+      "A true multi-sport bike that offers streamlined riding and a revolutionary design. \n\t\t\t       Aerodynamic design lets you ride with the pros, and the gearing will conquer hilly roads.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "5 years",
+      "maintenance contact available through dealer",
+      "Aluminum alloy rim with stainless steel spokes; built for speed on our high quality rubber tires.",
+      "Comfortable saddle with bump absorping rubber bumpers.",
+      "Top-of-the-line clipless pedals with adjustable tension.",
+      "aluminum alloy  frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+      null,
+      "front",
+      "small",
+      "111",
+      "Aluminum Alloy",
+      "Available in all colors.",
+      "Road bike",
+      "Unisex",
+      "Novice to Advanced riders",
+      "8456bb94-b4dd-4a47-a76b-d0e54ab4285d",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "34"
+      },
+      "Touring-1000",
+      "Travel in style and comfort. Designed for maximum comfort and safety. \n\t\t\tWide gear range takes on all hills. High-tech aluminum alloy construction provides durability without added weight.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "5 years",
+      "maintenance contact available through dealer",
+      "Excellent aerodynamic rims guarantee a smooth ride.",
+      "Cut-out shell  for a more comfortable ride.",
+      "A stable pedal for all-day riding.",
+      "aluminum alloy  frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+      null,
+      "front",
+      "small",
+      "87",
+      "Aluminum alloy ",
+      "Available in most colors.",
+      "Touring bike",
+      "Unisex",
+      "Novice to Advanced riders",
+      "52e7f2c1-dbff-4518-927d-c7d46f9ed32e",
+      "TS:2012-10-19 09:56:38.273"
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "19"
+      },
+      "Mountain-100",
+      "Our top-of-the-line competition mountain bike. \n \t\t\t\tPerformance-enhancing options include the innovative HL Frame, \n\t\t\t\tsuper-smooth front suspension, and traction for all terrain.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "3 years",
+      "parts and labor",
+      "10 years",
+      "maintenance contract available through your dealer or any AdventureWorks retail store.",
+      "High performance wheels.",
+      " and made from durable leather for a full-day of riding in comfort.",
+      " clipless pedals with adjustable tension.",
+      "Each frame is hand-crafted in our Bothell facility to the optimum diameter \n\t\t\t\tand wall-thickness required of a premium mountain frame. \n\t\t\t\tThe heat-treated welded aluminum frame has a larger diameter tube that absorbs the bumps.",
+      " Triple crankset; alumunim crank arm; flawless shifting. ",
+      "front",
+      "small",
+      "118",
+      "Almuminum Alloy",
+      "Available in most colors",
+      "Mountain bike",
+      "Unisex",
+      "Advanced to Professional riders",
+      "fca0665b-b956-489a-a5ec-6f0b4aa14d02",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "23"
+      },
+      "Mountain-500",
+      "Suitable for any type of riding, on or off-road. \n\t\t\tFits any budget. Smooth-shifting with a comfortable ride.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "3 years",
+      "maintenance contact available through dealer",
+      "Stable, durable wheels suitable for novice riders.",
+      "Made from synthetic leather and features gel padding for increased comfort.",
+      " so you can ride in any shoes; great for all-around riding.",
+      "Our best value frame utilizing the same, ground-breaking technology as the ML aluminum frame.",
+      " Super rigid spindle. ",
+      "front",
+      "small",
+      "1",
+      "Aluminum Alloy",
+      "Available in all colors.",
+      "Mountain bike",
+      "Unisex",
+      "Novice to Intermediate riders",
+      "866dbad3-5999-4329-beac-d826d959d9a1",
+      "TS:2012-10-19 09:56:38.273"
+     ],
+     [
+      {
+       "dec": "25"
+      },
+      "Road-150",
+      "This bike is ridden by race winners. Developed with the \n\t\t\tAdventure Works Cycles professional race team, it has a extremely light \n\t\t\theat-treated aluminum frame, and steering that allows precision control.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "4 years",
+      "parts and labor",
+      "7 years",
+      "maintenance contact available through dealer or any Adventure Works Cycles retail store.",
+      "Strong wheels with double-walled rims.",
+      " kevlar racing saddle.",
+      " clipless pedals with adjustable tension.",
+      " aluminum frame made from the newest alloy;\n\t\t\tit is welded and heat-treated for strength. \n\t\t\tOur innovative design results in maximum comfort and performance.",
+      null,
+      "front",
+      "small",
+      "126",
+      "Aluminum",
+      "Available in all colors.",
+      "Road bike",
+      "Unisex",
+      "Intermediate to Professional riders",
+      "94ffb702-0cbc-4e3f-b840-c51f0d11c8f6",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "28"
+      },
+      "Road-450",
+      "A true multi-sport bike that offers streamlined riding and a revolutionary design. \n\t\t\t       Aerodynamic design lets you ride with the pros, and the gearing will conquer hilly roads.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "5 years",
+      "maintenance contact available through dealer",
+      "Aluminum alloy rim with stainless steel spokes; built for speed on our high quality rubber tires.",
+      " saddle with bump absorping rubber bumpers.",
+      " clipless pedals with adjustable tension.",
+      " frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+      null,
+      "front",
+      "small",
+      "111",
+      "Aluminum Alloy",
+      "Available in all colors.",
+      "Road bike",
+      "Unisex",
+      "Novice to Advanced riders",
+      "8456bb94-b4dd-4a47-a76b-d0e54ab4285d",
+      "TS:2011-05-01 00:00:00"
+     ],
+     [
+      {
+       "dec": "34"
+      },
+      "Touring-1000",
+      "Travel in style and comfort. Designed for maximum comfort and safety. \n\t\t\tWide gear range takes on all hills. High-tech aluminum alloy construction provides durability without added weight.\n                        ",
+      "AdventureWorks",
+      "2002",
+      "HTTP://www.Adventure-works.com",
+      "1 year",
+      "parts and labor",
+      "5 years",
+      "maintenance contact available through dealer",
+      "Excellent aerodynamic rims guarantee a smooth ride.",
+      " for a more comfortable ride.",
+      "A stable pedal for all-day riding.",
+      " frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+      null,
+      "front",
+      "small",
+      "87",
+      "Aluminum alloy ",
+      "Available in most colors.",
+      "Touring bike",
+      "Unisex",
+      "Novice to Advanced riders",
+      "52e7f2c1-dbff-4518-927d-c7d46f9ed32e",
+      "TS:2012-10-19 09:56:38.273"
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "19"
+       },
+       "Mountain-100",
+       "Our top-of-the-line competition mountain bike. \n \t\t\t\tPerformance-enhancing options include the innovative HL Frame, \n\t\t\t\tsuper-smooth front suspension, and traction for all terrain.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "3 years",
+       "parts and labor",
+       "10 years",
+       "maintenance contract available through your dealer or any AdventureWorks retail store.",
+       "High performance wheels.",
+       "Anatomic design and made from durable leather for a full-day of riding in comfort.",
+       "Top-of-the-line clipless pedals with adjustable tension.",
+       "Each frame is hand-crafted in our Bothell facility to the optimum diameter \n\t\t\t\tand wall-thickness required of a premium mountain frame. \n\t\t\t\tThe heat-treated welded aluminum frame has a larger diameter tube that absorbs the bumps.",
+       " Triple crankset; alumunim crank arm; flawless shifting. ",
+       "front",
+       "small",
+       "118",
+       "Almuminum Alloy",
+       "Available in most colors",
+       "Mountain bike",
+       "Unisex",
+       "Advanced to Professional riders",
+       "fca0665b-b956-489a-a5ec-6f0b4aa14d02",
+       "TS:2011-05-01 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "19"
+       },
+       "Mountain-100",
+       "Our top-of-the-line competition mountain bike. \n \t\t\t\tPerformance-enhancing options include the innovative HL Frame, \n\t\t\t\tsuper-smooth front suspension, and traction for all terrain.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "3 years",
+       "parts and labor",
+       "10 years",
+       "maintenance contract available through your dealer or any AdventureWorks retail store.",
+       "High performance wheels.",
+       " and made from durable leather for a full-day of riding in comfort.",
+       " clipless pedals with adjustable tension.",
+       "Each frame is hand-crafted in our Bothell facility to the optimum diameter \n\t\t\t\tand wall-thickness required of a premium mountain frame. \n\t\t\t\tThe heat-treated welded aluminum frame has a larger diameter tube that absorbs the bumps.",
+       " Triple crankset; alumunim crank arm; flawless shifting. ",
+       "front",
+       "small",
+       "118",
+       "Almuminum Alloy",
+       "Available in most colors",
+       "Mountain bike",
+       "Unisex",
+       "Advanced to Professional riders",
+       "fca0665b-b956-489a-a5ec-6f0b4aa14d02",
+       "TS:2011-05-01 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "23"
+       },
+       "Mountain-500",
+       "Suitable for any type of riding, on or off-road. \n\t\t\tFits any budget. Smooth-shifting with a comfortable ride.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "3 years",
+       "maintenance contact available through dealer",
+       "Stable, durable wheels suitable for novice riders.",
+       "Made from synthetic leather and features gel padding for increased comfort.",
+       "Expanded platform so you can ride in any shoes; great for all-around riding.",
+       "Our best value frame utilizing the same, ground-breaking technology as the ML aluminum frame.",
+       " Super rigid spindle. ",
+       "front",
+       "small",
+       "1",
+       "Aluminum Alloy",
+       "Available in all colors.",
+       "Mountain bike",
+       "Unisex",
+       "Novice to Intermediate riders",
+       "866dbad3-5999-4329-beac-d826d959d9a1",
+       "TS:2012-10-19 09:56:38.273"
+      ],
+      "target": [
+       {
+        "dec": "23"
+       },
+       "Mountain-500",
+       "Suitable for any type of riding, on or off-road. \n\t\t\tFits any budget. Smooth-shifting with a comfortable ride.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "3 years",
+       "maintenance contact available through dealer",
+       "Stable, durable wheels suitable for novice riders.",
+       "Made from synthetic leather and features gel padding for increased comfort.",
+       " so you can ride in any shoes; great for all-around riding.",
+       "Our best value frame utilizing the same, ground-breaking technology as the ML aluminum frame.",
+       " Super rigid spindle. ",
+       "front",
+       "small",
+       "1",
+       "Aluminum Alloy",
+       "Available in all colors.",
+       "Mountain bike",
+       "Unisex",
+       "Novice to Intermediate riders",
+       "866dbad3-5999-4329-beac-d826d959d9a1",
+       "TS:2012-10-19 09:56:38.273"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "25"
+       },
+       "Road-150",
+       "This bike is ridden by race winners. Developed with the \n\t\t\tAdventure Works Cycles professional race team, it has a extremely light \n\t\t\theat-treated aluminum frame, and steering that allows precision control.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "4 years",
+       "parts and labor",
+       "7 years",
+       "maintenance contact available through dealer or any Adventure Works Cycles retail store.",
+       "Strong wheels with double-walled rims.",
+       "Lightweight  kevlar racing saddle.",
+       "Top-of-the-line clipless pedals with adjustable tension.",
+       "Our lightest and best quality  aluminum frame made from the newest alloy;\n\t\t\tit is welded and heat-treated for strength. \n\t\t\tOur innovative design results in maximum comfort and performance.",
+       null,
+       "front",
+       "small",
+       "126",
+       "Aluminum",
+       "Available in all colors.",
+       "Road bike",
+       "Unisex",
+       "Intermediate to Professional riders",
+       "94ffb702-0cbc-4e3f-b840-c51f0d11c8f6",
+       "TS:2011-05-01 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "25"
+       },
+       "Road-150",
+       "This bike is ridden by race winners. Developed with the \n\t\t\tAdventure Works Cycles professional race team, it has a extremely light \n\t\t\theat-treated aluminum frame, and steering that allows precision control.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "4 years",
+       "parts and labor",
+       "7 years",
+       "maintenance contact available through dealer or any Adventure Works Cycles retail store.",
+       "Strong wheels with double-walled rims.",
+       " kevlar racing saddle.",
+       " clipless pedals with adjustable tension.",
+       " aluminum frame made from the newest alloy;\n\t\t\tit is welded and heat-treated for strength. \n\t\t\tOur innovative design results in maximum comfort and performance.",
+       null,
+       "front",
+       "small",
+       "126",
+       "Aluminum",
+       "Available in all colors.",
+       "Road bike",
+       "Unisex",
+       "Intermediate to Professional riders",
+       "94ffb702-0cbc-4e3f-b840-c51f0d11c8f6",
+       "TS:2011-05-01 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "28"
+       },
+       "Road-450",
+       "A true multi-sport bike that offers streamlined riding and a revolutionary design. \n\t\t\t       Aerodynamic design lets you ride with the pros, and the gearing will conquer hilly roads.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "5 years",
+       "maintenance contact available through dealer",
+       "Aluminum alloy rim with stainless steel spokes; built for speed on our high quality rubber tires.",
+       "Comfortable saddle with bump absorping rubber bumpers.",
+       "Top-of-the-line clipless pedals with adjustable tension.",
+       "aluminum alloy  frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+       null,
+       "front",
+       "small",
+       "111",
+       "Aluminum Alloy",
+       "Available in all colors.",
+       "Road bike",
+       "Unisex",
+       "Novice to Advanced riders",
+       "8456bb94-b4dd-4a47-a76b-d0e54ab4285d",
+       "TS:2011-05-01 00:00:00"
+      ],
+      "target": [
+       {
+        "dec": "28"
+       },
+       "Road-450",
+       "A true multi-sport bike that offers streamlined riding and a revolutionary design. \n\t\t\t       Aerodynamic design lets you ride with the pros, and the gearing will conquer hilly roads.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "5 years",
+       "maintenance contact available through dealer",
+       "Aluminum alloy rim with stainless steel spokes; built for speed on our high quality rubber tires.",
+       " saddle with bump absorping rubber bumpers.",
+       " clipless pedals with adjustable tension.",
+       " frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+       null,
+       "front",
+       "small",
+       "111",
+       "Aluminum Alloy",
+       "Available in all colors.",
+       "Road bike",
+       "Unisex",
+       "Novice to Advanced riders",
+       "8456bb94-b4dd-4a47-a76b-d0e54ab4285d",
+       "TS:2011-05-01 00:00:00"
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "34"
+       },
+       "Touring-1000",
+       "Travel in style and comfort. Designed for maximum comfort and safety. \n\t\t\tWide gear range takes on all hills. High-tech aluminum alloy construction provides durability without added weight.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "5 years",
+       "maintenance contact available through dealer",
+       "Excellent aerodynamic rims guarantee a smooth ride.",
+       "Cut-out shell  for a more comfortable ride.",
+       "A stable pedal for all-day riding.",
+       "aluminum alloy  frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+       null,
+       "front",
+       "small",
+       "87",
+       "Aluminum alloy ",
+       "Available in most colors.",
+       "Touring bike",
+       "Unisex",
+       "Novice to Advanced riders",
+       "52e7f2c1-dbff-4518-927d-c7d46f9ed32e",
+       "TS:2012-10-19 09:56:38.273"
+      ],
+      "target": [
+       {
+        "dec": "34"
+       },
+       "Touring-1000",
+       "Travel in style and comfort. Designed for maximum comfort and safety. \n\t\t\tWide gear range takes on all hills. High-tech aluminum alloy construction provides durability without added weight.\n                        ",
+       "AdventureWorks",
+       "2002",
+       "HTTP://www.Adventure-works.com",
+       "1 year",
+       "parts and labor",
+       "5 years",
+       "maintenance contact available through dealer",
+       "Excellent aerodynamic rims guarantee a smooth ride.",
+       " for a more comfortable ride.",
+       "A stable pedal for all-day riding.",
+       " frame\n                     and features a lightweight down-tube milled to the perfect diameter for optimal strength.",
+       null,
+       "front",
+       "small",
+       "87",
+       "Aluminum alloy ",
+       "Available in most colors.",
+       "Touring bike",
+       "Unisex",
+       "Novice to Advanced riders",
+       "52e7f2c1-dbff-4518-927d-c7d46f9ed32e",
+       "TS:2012-10-19 09:56:38.273"
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "6 rows differ (6 on the source only, 6 on the target only)",
+   "seconds": 1.48,
+   "name": "production.vproductmodelcatalogdescription",
+   "causes": [
+    {
+     "id": "xml-mixed-content-string-value",
+     "name": "mixed content: SQL Server's value() returns the string value, PostgreSQL's xpath(.../text()) the first own text node",
+     "rule": "xml_mixed_content",
+     "matched_because": "the target's text is a part of the source's, and the target reads XML with xpath()"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "Production.vProductModelInstructions",
+   "target": "production.vproductmodelinstructions",
+   "ways": [
+    {
+     "way": "row count",
+     "detail": "rows: source 131, target 0"
+    },
+    {
+     "way": "changed value",
+     "detail": "values differ in ProductModelID, Name, Instructions, LocationID, SetupHours, MachineHours, LaborHours, LotSize"
+    }
+   ],
+   "rows": [
+    131,
+    0
+   ],
+   "source_sql": "SELECT * FROM [Production].[vProductModelInstructions]",
+   "target_sql": "SELECT * FROM \"production\".\"vproductmodelinstructions\"",
+   "evidence": {
+    "differing_rows": [
+     131,
+     0
+    ],
+    "differing_columns": [
+     "ProductModelID",
+     "Name",
+     "Instructions",
+     "LocationID",
+     "SetupHours",
+     "MachineHours",
+     "LaborHours",
+     "LotSize",
+     "Step",
+     "rowguid",
+     "ModifiedDate"
+    ],
+    "columns": [
+     [
+      "ProductModelID",
+      "int"
+     ],
+     [
+      "Name",
+      "nvarchar(50)"
+     ],
+     [
+      "Instructions",
+      "nvarchar(max)"
+     ],
+     [
+      "LocationID",
+      "int"
+     ],
+     [
+      "SetupHours",
+      "decimal(9,4)"
+     ],
+     [
+      "MachineHours",
+      "decimal(9,4)"
+     ],
+     [
+      "LaborHours",
+      "decimal(9,4)"
+     ],
+     [
+      "LotSize",
+      "int"
+     ],
+     [
+      "Step",
+      "nvarchar(1024)"
+     ],
+     [
+      "rowguid",
+      "uniqueidentifier"
+     ],
+     [
+      "ModifiedDate",
+      "datetime"
+     ]
+    ],
+    "target_columns": [
+     [
+      "productmodelid",
+      "int4"
+     ],
+     [
+      "name",
+      "varchar(50)"
+     ],
+     [
+      "instructions",
+      "varchar"
+     ],
+     [
+      "LocationID",
+      "int4"
+     ],
+     [
+      "SetupHours",
+      "numeric(9,4)"
+     ],
+     [
+      "MachineHours",
+      "numeric(9,4)"
+     ],
+     [
+      "LaborHours",
+      "numeric(9,4)"
+     ],
+     [
+      "LotSize",
+      "int4"
+     ],
+     [
+      "Step",
+      "varchar(1024)"
+     ],
+     [
+      "rowguid",
+      "uuid"
+     ],
+     [
+      "modifieddate",
+      "timestamp"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "10"
+      },
+      "LL Touring Frame",
+      "\n                Adventure Works CyclesFR-200A Instructions for Manufacturing LL Touring Frame Summary: This document contains manufacturing instructions for manufacturing the LL Touring Frame, Product Model 10. Instructions are work center specific and are identified by work center ID. These instructions must be followed in the order presented. Deviation from the instructions is not permitted unless an authorized Change Order detailing the deviation is provided by the Engineering Manager.",
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0.1"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "100"
+      },
+      "Remove the frame from the tool and place it in the Completed or Rejected bin as appropriate.",
+      "66c63844-2a24-473c-96d5-d3b3fd57d834",
+      "TS:2015-04-15 16:34:28.98"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "LL Touring Frame",
+      "\n                Adventure Works CyclesFR-200A Instructions for Manufacturing LL Touring Frame Summary: This document contains manufacturing instructions for manufacturing the LL Touring Frame, Product Model 10. Instructions are work center specific and are identified by work center ID. These instructions must be followed in the order presented. Deviation from the instructions is not permitted unless an authorized Change Order detailing the deviation is provided by the Engineering Manager.",
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0.1"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "100"
+      },
+      "\n                        Attach Trim Jig TJ-25 to the upper and lower right corners of the aluminum sheet.\n                    ",
+      "66c63844-2a24-473c-96d5-d3b3fd57d834",
+      "TS:2015-04-15 16:34:28.98"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "LL Touring Frame",
+      "\n                Adventure Works CyclesFR-200A Instructions for Manufacturing LL Touring Frame Summary: This document contains manufacturing instructions for manufacturing the LL Touring Frame, Product Model 10. Instructions are work center specific and are identified by work center ID. These instructions must be followed in the order presented. Deviation from the instructions is not permitted unless an authorized Change Order detailing the deviation is provided by the Engineering Manager.",
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0.1"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "100"
+      },
+      "\n                        Insert aluminum sheet MS-6061 into tool T-99 framing tool.\n                    ",
+      "66c63844-2a24-473c-96d5-d3b3fd57d834",
+      "TS:2015-04-15 16:34:28.98"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "LL Touring Frame",
+      "\n                Adventure Works CyclesFR-200A Instructions for Manufacturing LL Touring Frame Summary: This document contains manufacturing instructions for manufacturing the LL Touring Frame, Product Model 10. Instructions are work center specific and are identified by work center ID. These instructions must be followed in the order presented. Deviation from the instructions is not permitted unless an authorized Change Order detailing the deviation is provided by the Engineering Manager.",
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0.1"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "100"
+      },
+      "\n                        Insert the frame into Forming Tool FT-25 and press Start.\n                    ",
+      "66c63844-2a24-473c-96d5-d3b3fd57d834",
+      "TS:2015-04-15 16:34:28.98"
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      "LL Touring Frame",
+      "\n                Adventure Works CyclesFR-200A Instructions for Manufacturing LL Touring Frame Summary: This document contains manufacturing instructions for manufacturing the LL Touring Frame, Product Model 10. Instructions are work center specific and are identified by work center ID. These instructions must be followed in the order presented. Deviation from the instructions is not permitted unless an authorized Change Order detailing the deviation is provided by the Engineering Manager.",
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0.1"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "2"
+      },
+      {
+       "dec": "100"
+      },
+      "\n                        Using a router with a carbide tip 26, route the aluminum sheet following the jig carefully.\n                    ",
+      "66c63844-2a24-473c-96d5-d3b3fd57d834",
+      "TS:2015-04-15 16:34:28.98"
+     ]
+    ],
+    "only_target": []
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "SHAPE",
+   "verdict_text": "SHAPE",
+   "reason": "rows: source 131, target 0; values differ in ProductModelID, Name, Instructions, LocationID, SetupHours, MachineHours, LaborHours, LotSize",
+   "seconds": 1.3,
+   "name": "production.vproductmodelinstructions",
+   "causes": [
+    {
+     "id": "port-xml-fragment-namespace",
+     "name": "XML fragments re-queried as if they carried no namespace declaration",
+     "rule": "xpath_fragment",
+     "matched_because": "the target queries XML fragments with unprefixed paths and selects nothing"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "Purchasing.vVendorWithAddresses",
+   "target": "purchasing.vvendorwithaddresses",
+   "ways": [],
+   "rows": [
+    104,
+    104
+   ],
+   "source_sql": "SELECT * FROM [Purchasing].[vVendorWithAddresses]",
+   "target_sql": "SELECT * FROM \"purchasing\".\"vvendorwithaddresses\"",
+   "n": 104,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 104",
+   "reason": "",
+   "seconds": 0.03,
+   "name": "purchasing.vvendorwithaddresses"
+  },
+  {
+   "kind": "view",
+   "source": "Purchasing.vVendorWithContacts",
+   "target": "purchasing.vvendorwithcontacts",
+   "ways": [],
+   "rows": [
+    156,
+    156
+   ],
+   "source_sql": "SELECT * FROM [Purchasing].[vVendorWithContacts]",
+   "target_sql": "SELECT * FROM \"purchasing\".\"vvendorwithcontacts\"",
+   "n": 156,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 156",
+   "reason": "",
+   "seconds": 0.02,
+   "name": "purchasing.vvendorwithcontacts"
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vIndividualCustomer",
+   "target": "sales.vindividualcustomer",
+   "ways": [],
+   "rows": [
+    18508,
+    18508
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vIndividualCustomer]",
+   "target_sql": "SELECT * FROM \"sales\".\"vindividualcustomer\"",
+   "n": 18508,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 18508",
+   "reason": "",
+   "seconds": 0.78,
+   "name": "sales.vindividualcustomer"
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vPersonDemographics",
+   "target": "sales.vpersondemographics",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in TotalPurchaseYTD, DateFirstPurchase, BirthDate, MaritalStatus, YearlyIncome, Gender, TotalChildren, NumberChildrenAtHome"
+    }
+   ],
+   "rows": [
+    19972,
+    19972
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vPersonDemographics]",
+   "target_sql": "SELECT * FROM \"sales\".\"vpersondemographics\"",
+   "type_changes": [
+    {
+     "column": "DateFirstPurchase",
+     "source": "datetime",
+     "target": "date"
+    },
+    {
+     "column": "BirthDate",
+     "source": "datetime",
+     "target": "date"
+    }
+   ],
+   "evidence": {
+    "differing_rows": [
+     19972,
+     19972
+    ],
+    "differing_columns": [
+     "TotalPurchaseYTD",
+     "DateFirstPurchase",
+     "BirthDate",
+     "MaritalStatus",
+     "YearlyIncome",
+     "Gender",
+     "TotalChildren",
+     "NumberChildrenAtHome",
+     "Education",
+     "Occupation",
+     "HomeOwnerFlag",
+     "NumberCarsOwned"
+    ],
+    "columns": [
+     [
+      "BusinessEntityID",
+      "int"
+     ],
+     [
+      "TotalPurchaseYTD",
+      "money"
+     ],
+     [
+      "DateFirstPurchase",
+      "datetime"
+     ],
+     [
+      "BirthDate",
+      "datetime"
+     ],
+     [
+      "MaritalStatus",
+      "nvarchar(1)"
+     ],
+     [
+      "YearlyIncome",
+      "nvarchar(30)"
+     ],
+     [
+      "Gender",
+      "nvarchar(1)"
+     ],
+     [
+      "TotalChildren",
+      "int"
+     ],
+     [
+      "NumberChildrenAtHome",
+      "int"
+     ],
+     [
+      "Education",
+      "nvarchar(30)"
+     ],
+     [
+      "Occupation",
+      "nvarchar(30)"
+     ],
+     [
+      "HomeOwnerFlag",
+      "bit"
+     ],
+     [
+      "NumberCarsOwned",
+      "int"
+     ]
+    ],
+    "target_columns": [
+     [
+      "businessentityid",
+      "int4"
+     ],
+     [
+      "totalpurchaseytd",
+      "money"
+     ],
+     [
+      "datefirstpurchase",
+      "date"
+     ],
+     [
+      "birthdate",
+      "date"
+     ],
+     [
+      "maritalstatus",
+      "varchar(1)"
+     ],
+     [
+      "yearlyincome",
+      "varchar(30)"
+     ],
+     [
+      "gender",
+      "varchar(1)"
+     ],
+     [
+      "totalchildren",
+      "int4"
+     ],
+     [
+      "numberchildrenathome",
+      "int4"
+     ],
+     [
+      "education",
+      "varchar(30)"
+     ],
+     [
+      "occupation",
+      "varchar(30)"
+     ],
+     [
+      "homeownerflag",
+      "bool"
+     ],
+     [
+      "numbercarsowned",
+      "int4"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "1"
+      },
+      {
+       "dec": "0"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      {
+       "dec": "0"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "100"
+      },
+      {
+       "dec": "0"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10000"
+      },
+      {
+       "dec": "2402.34"
+      },
+      "TS:2003-12-11 00:00:00",
+      "TS:1966-08-24 00:00:00",
+      "S",
+      "greater than 100000",
+      "F",
+      {
+       "dec": "0"
+      },
+      {
+       "dec": "0"
+      },
+      "Graduate Degree",
+      "Management",
+      false,
+      {
+       "dec": "4"
+      }
+     ],
+     [
+      {
+       "dec": "10001"
+      },
+      {
+       "dec": "1066.5"
+      },
+      "TS:2004-01-31 00:00:00",
+      "TS:1959-07-05 00:00:00",
+      "S",
+      "25001-50000",
+      "F",
+      {
+       "dec": "3"
+      },
+      {
+       "dec": "0"
+      },
+      "Graduate Degree",
+      "Clerical",
+      false,
+      {
+       "dec": "0"
+      }
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "1"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "100"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10000"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "10001"
+      },
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "10"
+       },
+       {
+        "dec": "0"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "10"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "51"
+       },
+       {
+        "dec": "0"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "51"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "60"
+       },
+       {
+        "dec": "0"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "60"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "69"
+       },
+       {
+        "dec": "0"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "69"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "92"
+       },
+       {
+        "dec": "0"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "92"
+       },
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "19972 rows differ (19972 on the source only, 19972 on the target only)",
+   "seconds": 10.0,
+   "name": "sales.vpersondemographics",
+   "causes": [
+    {
+     "id": "port-xpath-below-root",
+     "name": "the migrated XPath starts below the root element, so PostgreSQL selects nothing",
+     "rule": "xpath_below_root",
+     "matched_because": "the target's xpath() paths start without '/' and select nothing"
+    }
+   ]
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vSalesPerson",
+   "target": "sales.vsalesperson",
+   "ways": [],
+   "rows": [
+    17,
+    17
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vSalesPerson]",
+   "target_sql": "SELECT * FROM \"sales\".\"vsalesperson\"",
+   "n": 17,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 17",
+   "reason": "",
+   "seconds": 0.03,
+   "name": "sales.vsalesperson"
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vSalesPersonSalesByFiscalYears",
+   "target": "sales.vsalespersonsalesbyfiscalyears",
+   "ways": [
+    {
+     "way": "column names",
+     "detail": "column names differ"
+    },
+    {
+     "way": "changed value",
+     "detail": "values differ in FullName, 2002, 2003, 2004"
+    }
+   ],
+   "rows": [
+    14,
+    14
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vSalesPersonSalesByFiscalYears]",
+   "target_sql": "SELECT * FROM \"sales\".\"vsalespersonsalesbyfiscalyears\"",
+   "evidence": {
+    "differing_rows": [
+     14,
+     14
+    ],
+    "differing_columns": [
+     "FullName",
+     "2002",
+     "2003",
+     "2004"
+    ],
+    "columns": [
+     [
+      "SalesPersonID",
+      "int"
+     ],
+     [
+      "FullName",
+      "nvarchar(152)"
+     ],
+     [
+      "JobTitle",
+      "nvarchar(50)"
+     ],
+     [
+      "SalesTerritory",
+      "nvarchar(50)"
+     ],
+     [
+      "2002",
+      "money"
+     ],
+     [
+      "2003",
+      "money"
+     ],
+     [
+      "2004",
+      "money"
+     ]
+    ],
+    "target_columns": [
+     [
+      "SalesPersonID",
+      "int4"
+     ],
+     [
+      "FullName",
+      "text"
+     ],
+     [
+      "JobTitle",
+      "text"
+     ],
+     [
+      "SalesTerritory",
+      "text"
+     ],
+     [
+      "2012",
+      "numeric(12,4)"
+     ],
+     [
+      "2013",
+      "numeric(12,4)"
+     ],
+     [
+      "2014",
+      "numeric(12,4)"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "275"
+      },
+      "Michael G Blythe",
+      "Sales Representative",
+      "Northeast",
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "276"
+      },
+      "Linda C Mitchell",
+      "Sales Representative",
+      "Southwest",
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "277"
+      },
+      "Jillian  Carson",
+      "Sales Representative",
+      "Central",
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "278"
+      },
+      "Garrett R Vargas",
+      "Sales Representative",
+      "Canada",
+      null,
+      null,
+      null
+     ],
+     [
+      {
+       "dec": "279"
+      },
+      "Tsvi Michael Reiter",
+      "Sales Representative",
+      "Southeast",
+      null,
+      null,
+      null
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "275"
+      },
+      "Michael G Blythe",
+      "Sales Representative",
+      "Northeast",
+      {
+       "dec": "2399593.1525"
+      },
+      {
+       "dec": "3765459.2009"
+      },
+      {
+       "dec": "3065087.7284"
+      }
+     ],
+     [
+      {
+       "dec": "276"
+      },
+      "Linda C Mitchell",
+      "Sales Representative",
+      "Southwest",
+      {
+       "dec": "3013884.3922"
+      },
+      {
+       "dec": "4064078.2392"
+      },
+      {
+       "dec": "3283568.8466"
+      }
+     ],
+     [
+      {
+       "dec": "277"
+      },
+      "Jillian Carson",
+      "Sales Representative",
+      "Central",
+      {
+       "dec": "3496243.8214"
+      },
+      {
+       "dec": "3940665.1897"
+      },
+      {
+       "dec": "2582198.9729"
+      }
+     ],
+     [
+      {
+       "dec": "278"
+      },
+      "Garrett R Vargas",
+      "Sales Representative",
+      "Canada",
+      {
+       "dec": "1254087.3302"
+      },
+      {
+       "dec": "1179530.5706"
+      },
+      {
+       "dec": "1166720.1457"
+      }
+     ],
+     [
+      {
+       "dec": "279"
+      },
+      "Tsvi Michael Reiter",
+      "Sales Representative",
+      "Southeast",
+      {
+       "dec": "3037174.755"
+      },
+      {
+       "dec": "2159685.1872"
+      },
+      {
+       "dec": "1869733.4788"
+      }
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "275"
+       },
+       "Michael G Blythe",
+       "Sales Representative",
+       "Northeast",
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "275"
+       },
+       "Michael G Blythe",
+       "Sales Representative",
+       "Northeast",
+       {
+        "dec": "2399593.1525"
+       },
+       {
+        "dec": "3765459.2009"
+       },
+       {
+        "dec": "3065087.7284"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "276"
+       },
+       "Linda C Mitchell",
+       "Sales Representative",
+       "Southwest",
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "276"
+       },
+       "Linda C Mitchell",
+       "Sales Representative",
+       "Southwest",
+       {
+        "dec": "3013884.3922"
+       },
+       {
+        "dec": "4064078.2392"
+       },
+       {
+        "dec": "3283568.8466"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "277"
+       },
+       "Jillian  Carson",
+       "Sales Representative",
+       "Central",
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "277"
+       },
+       "Jillian Carson",
+       "Sales Representative",
+       "Central",
+       {
+        "dec": "3496243.8214"
+       },
+       {
+        "dec": "3940665.1897"
+       },
+       {
+        "dec": "2582198.9729"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "278"
+       },
+       "Garrett R Vargas",
+       "Sales Representative",
+       "Canada",
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "278"
+       },
+       "Garrett R Vargas",
+       "Sales Representative",
+       "Canada",
+       {
+        "dec": "1254087.3302"
+       },
+       {
+        "dec": "1179530.5706"
+       },
+       {
+        "dec": "1166720.1457"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "279"
+       },
+       "Tsvi Michael Reiter",
+       "Sales Representative",
+       "Southeast",
+       null,
+       null,
+       null
+      ],
+      "target": [
+       {
+        "dec": "279"
+       },
+       "Tsvi Michael Reiter",
+       "Sales Representative",
+       "Southeast",
+       {
+        "dec": "3037174.755"
+       },
+       {
+        "dec": "2159685.1872"
+       },
+       {
+        "dec": "1869733.4788"
+       }
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "same"
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "14 rows differ (14 on the source only, 14 on the target only)",
+   "seconds": 1.25,
+   "name": "sales.vsalespersonsalesbyfiscalyears",
+   "causes": []
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vStoreWithAddresses",
+   "target": "sales.vstorewithaddresses",
+   "ways": [],
+   "rows": [
+    712,
+    712
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vStoreWithAddresses]",
+   "target_sql": "SELECT * FROM \"sales\".\"vstorewithaddresses\"",
+   "n": 712,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 712",
+   "reason": "",
+   "seconds": 0.05,
+   "name": "sales.vstorewithaddresses"
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vStoreWithContacts",
+   "target": "sales.vstorewithcontacts",
+   "ways": [],
+   "rows": [
+    753,
+    753
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vStoreWithContacts]",
+   "target_sql": "SELECT * FROM \"sales\".\"vstorewithcontacts\"",
+   "n": 753,
+   "verdict": "SAME ON n",
+   "verdict_text": "SAME ON 753",
+   "reason": "",
+   "seconds": 0.04,
+   "name": "sales.vstorewithcontacts"
+  },
+  {
+   "kind": "view",
+   "source": "Sales.vStoreWithDemographics",
+   "target": "sales.vstorewithdemographics",
+   "ways": [
+    {
+     "way": "changed value",
+     "detail": "values differ in BankName"
+    }
+   ],
+   "rows": [
+    701,
+    701
+   ],
+   "source_sql": "SELECT * FROM [Sales].[vStoreWithDemographics]",
+   "target_sql": "SELECT * FROM \"sales\".\"vstorewithdemographics\"",
+   "evidence": {
+    "differing_rows": [
+     100,
+     100
+    ],
+    "differing_columns": [
+     "BankName"
+    ],
+    "columns": [
+     [
+      "BusinessEntityID",
+      "int"
+     ],
+     [
+      "Name",
+      "nvarchar(50)"
+     ],
+     [
+      "AnnualSales",
+      "money"
+     ],
+     [
+      "AnnualRevenue",
+      "money"
+     ],
+     [
+      "BankName",
+      "nvarchar(50)"
+     ],
+     [
+      "BusinessType",
+      "nvarchar(5)"
+     ],
+     [
+      "YearOpened",
+      "int"
+     ],
+     [
+      "Specialty",
+      "nvarchar(50)"
+     ],
+     [
+      "SquareFeet",
+      "int"
+     ],
+     [
+      "Brands",
+      "nvarchar(30)"
+     ],
+     [
+      "Internet",
+      "nvarchar(30)"
+     ],
+     [
+      "NumberEmployees",
+      "int"
+     ]
+    ],
+    "target_columns": [
+     [
+      "businessentityid",
+      "int4"
+     ],
+     [
+      "name",
+      "varchar(50)"
+     ],
+     [
+      "AnnualSales",
+      "money"
+     ],
+     [
+      "AnnualRevenue",
+      "money"
+     ],
+     [
+      "BankName",
+      "varchar(50)"
+     ],
+     [
+      "BusinessType",
+      "varchar(5)"
+     ],
+     [
+      "YearOpened",
+      "int4"
+     ],
+     [
+      "Specialty",
+      "varchar(50)"
+     ],
+     [
+      "SquareFeet",
+      "int4"
+     ],
+     [
+      "Brands",
+      "varchar(30)"
+     ],
+     [
+      "Internet",
+      "varchar(30)"
+     ],
+     [
+      "NumberEmployees",
+      "int4"
+     ]
+    ],
+    "only_source": [
+     [
+      {
+       "dec": "1012"
+      },
+      "Stylish Department Stores",
+      {
+       "dec": "1500000"
+      },
+      {
+       "dec": "150000"
+      },
+      "Primary Bank & Reserve",
+      "BS",
+      {
+       "dec": "1983"
+      },
+      "Road",
+      {
+       "dec": "39000"
+      },
+      "3",
+      "T1",
+      {
+       "dec": "34"
+      }
+     ],
+     [
+      {
+       "dec": "1026"
+      },
+      "Metropolitan Sports Supply",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank & Reserve",
+      "BS",
+      {
+       "dec": "1978"
+      },
+      "Road",
+      {
+       "dec": "21000"
+      },
+      "4+",
+      "T2",
+      {
+       "dec": "13"
+      }
+     ],
+     [
+      {
+       "dec": "1036"
+      },
+      "Mountain Bike Store",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank & Reserve",
+      "BM",
+      {
+       "dec": "1991"
+      },
+      "Touring",
+      {
+       "dec": "22000"
+      },
+      "4+",
+      "DSL",
+      {
+       "dec": "14"
+      }
+     ],
+     [
+      {
+       "dec": "1050"
+      },
+      "First Bike Store",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank & Reserve",
+      "BM",
+      {
+       "dec": "2000"
+      },
+      "Road",
+      {
+       "dec": "21000"
+      },
+      "3",
+      "DSL",
+      {
+       "dec": "17"
+      }
+     ],
+     [
+      {
+       "dec": "1070"
+      },
+      "Fitness Sport Boutique",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank & Reserve",
+      "BM",
+      {
+       "dec": "1994"
+      },
+      "Mountain",
+      {
+       "dec": "23000"
+      },
+      "2",
+      "DSL",
+      {
+       "dec": "18"
+      }
+     ]
+    ],
+    "only_target": [
+     [
+      {
+       "dec": "1012"
+      },
+      "Stylish Department Stores",
+      {
+       "dec": "1500000"
+      },
+      {
+       "dec": "150000"
+      },
+      "Primary Bank &amp; Reserve",
+      "BS",
+      {
+       "dec": "1983"
+      },
+      "Road",
+      {
+       "dec": "39000"
+      },
+      "3",
+      "T1",
+      {
+       "dec": "34"
+      }
+     ],
+     [
+      {
+       "dec": "1026"
+      },
+      "Metropolitan Sports Supply",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank &amp; Reserve",
+      "BS",
+      {
+       "dec": "1978"
+      },
+      "Road",
+      {
+       "dec": "21000"
+      },
+      "4+",
+      "T2",
+      {
+       "dec": "13"
+      }
+     ],
+     [
+      {
+       "dec": "1036"
+      },
+      "Mountain Bike Store",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank &amp; Reserve",
+      "BM",
+      {
+       "dec": "1991"
+      },
+      "Touring",
+      {
+       "dec": "22000"
+      },
+      "4+",
+      "DSL",
+      {
+       "dec": "14"
+      }
+     ],
+     [
+      {
+       "dec": "1050"
+      },
+      "First Bike Store",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank &amp; Reserve",
+      "BM",
+      {
+       "dec": "2000"
+      },
+      "Road",
+      {
+       "dec": "21000"
+      },
+      "3",
+      "DSL",
+      {
+       "dec": "17"
+      }
+     ],
+     [
+      {
+       "dec": "1070"
+      },
+      "Fitness Sport Boutique",
+      {
+       "dec": "800000"
+      },
+      {
+       "dec": "80000"
+      },
+      "Primary Bank &amp; Reserve",
+      "BM",
+      {
+       "dec": "1994"
+      },
+      "Mountain",
+      {
+       "dec": "23000"
+      },
+      "2",
+      "DSL",
+      {
+       "dec": "18"
+      }
+     ]
+    ],
+    "pairs": [
+     {
+      "source": [
+       {
+        "dec": "296"
+       },
+       "Riders Company",
+       {
+        "dec": "800000"
+       },
+       {
+        "dec": "80000"
+       },
+       "Primary Bank & Reserve",
+       "BM",
+       {
+        "dec": "1999"
+       },
+       "Road",
+       {
+        "dec": "21000"
+       },
+       "2",
+       "DSL",
+       {
+        "dec": "15"
+       }
+      ],
+      "target": [
+       {
+        "dec": "296"
+       },
+       "Riders Company",
+       {
+        "dec": "800000"
+       },
+       {
+        "dec": "80000"
+       },
+       "Primary Bank &amp; Reserve",
+       "BM",
+       {
+        "dec": "1999"
+       },
+       "Road",
+       {
+        "dec": "21000"
+       },
+       "2",
+       "DSL",
+       {
+        "dec": "15"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "304"
+       },
+       "Bicycle Accessories and Kits",
+       {
+        "dec": "300000"
+       },
+       {
+        "dec": "30000"
+       },
+       "Primary Bank & Reserve",
+       "BM",
+       {
+        "dec": "1990"
+       },
+       "Mountain",
+       {
+        "dec": "7000"
+       },
+       "AW",
+       "T1",
+       {
+        "dec": "9"
+       }
+      ],
+      "target": [
+       {
+        "dec": "304"
+       },
+       "Bicycle Accessories and Kits",
+       {
+        "dec": "300000"
+       },
+       {
+        "dec": "30000"
+       },
+       "Primary Bank &amp; Reserve",
+       "BM",
+       {
+        "dec": "1990"
+       },
+       "Mountain",
+       {
+        "dec": "7000"
+       },
+       "AW",
+       "T1",
+       {
+        "dec": "9"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "308"
+       },
+       "Valley Bicycle Specialists",
+       {
+        "dec": "3000000"
+       },
+       {
+        "dec": "300000"
+       },
+       "Primary Bank & Reserve",
+       "OS",
+       {
+        "dec": "1979"
+       },
+       "Mountain",
+       {
+        "dec": "72000"
+       },
+       "4+",
+       "DSL",
+       {
+        "dec": "66"
+       }
+      ],
+      "target": [
+       {
+        "dec": "308"
+       },
+       "Valley Bicycle Specialists",
+       {
+        "dec": "3000000"
+       },
+       {
+        "dec": "300000"
+       },
+       "Primary Bank &amp; Reserve",
+       "OS",
+       {
+        "dec": "1979"
+       },
+       "Mountain",
+       {
+        "dec": "72000"
+       },
+       "4+",
+       "DSL",
+       {
+        "dec": "66"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "312"
+       },
+       "Vinyl and Plastic Goods Corporation",
+       {
+        "dec": "1500000"
+       },
+       {
+        "dec": "150000"
+       },
+       "Primary Bank & Reserve",
+       "OS",
+       {
+        "dec": "1980"
+       },
+       "Mountain",
+       {
+        "dec": "41000"
+       },
+       "4+",
+       "DSL",
+       {
+        "dec": "43"
+       }
+      ],
+      "target": [
+       {
+        "dec": "312"
+       },
+       "Vinyl and Plastic Goods Corporation",
+       {
+        "dec": "1500000"
+       },
+       {
+        "dec": "150000"
+       },
+       "Primary Bank &amp; Reserve",
+       "OS",
+       {
+        "dec": "1980"
+       },
+       "Mountain",
+       {
+        "dec": "41000"
+       },
+       "4+",
+       "DSL",
+       {
+        "dec": "43"
+       }
+      ]
+     },
+     {
+      "source": [
+       {
+        "dec": "316"
+       },
+       "Fun Toys and Bikes",
+       {
+        "dec": "300000"
+       },
+       {
+        "dec": "30000"
+       },
+       "Primary Bank & Reserve",
+       "BM",
+       {
+        "dec": "1973"
+       },
+       "Touring",
+       {
+        "dec": "6000"
+       },
+       "2",
+       "DSL",
+       {
+        "dec": "2"
+       }
+      ],
+      "target": [
+       {
+        "dec": "316"
+       },
+       "Fun Toys and Bikes",
+       {
+        "dec": "300000"
+       },
+       {
+        "dec": "30000"
+       },
+       "Primary Bank &amp; Reserve",
+       "BM",
+       {
+        "dec": "1973"
+       },
+       "Touring",
+       {
+        "dec": "6000"
+       },
+       "2",
+       "DSL",
+       {
+        "dec": "2"
+       }
+      ]
+     }
+    ]
+   },
+   "definedness_probes": {
+    "source": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "hash joins and hash aggregation (OPTION)",
+      "result": "failed: Msg 8622: Query processor could not produce a query plan because of the hints defined in this query. Resubmit the query "
+     },
+     {
+      "probe": "loop joins and ordered aggregation (OPTION)",
+      "result": "same"
+     }
+    ],
+    "target": [
+     {
+      "probe": "run again",
+      "result": "same"
+     },
+     {
+      "probe": "no hash or merge plans, no parallel workers",
+      "result": "same"
+     },
+     {
+      "probe": "no nested loops or index scans",
+      "result": "same"
+     }
+    ]
+   },
+   "verdict": "DIFFERENT",
+   "verdict_text": "DIFFERENT",
+   "reason": "100 rows differ (100 on the source only, 100 on the target only)",
+   "seconds": 1.58,
+   "name": "sales.vstorewithdemographics",
+   "causes": [
+    {
+     "id": "xml-text-keeps-escaping",
+     "name": "PostgreSQL's xpath(.../text()) cast to varchar keeps XML escaping",
+     "rule": "xml_escaping",
+     "matched_because": "the target's text is the source's with XML escaping kept"
+    },
+    {
+     "id": "port-parallel-unnest",
+     "name": "several UNNEST(xpath(...)) in one select list are paired by position",
+     "rule": "parallel_unnest",
+     "matched_because": "the target has several UNNEST(xpath(...)) in one select list"
+    }
+   ]
+  }
+ ],
+ "left_out": [
+  {
+   "kind": "view",
+   "name": "sales.vsalespersonsalesbyfiscalyearsdata",
+   "reason": "only on the target"
+  }
+ ],
+ "could_not": [],
+ "source": {
+  "endpoint": "mssql://sa@127.0.0.1:14339/AdventureWorks?schema=person,humanresources,production,purchasing,sales",
+  "engine": "mssql",
+  "version": "Microsoft SQL Server 16.0.4325.4, Developer Edition (64-bit); database collation SQL_Latin1_General_CP1_CI_AS, compatibility level 120",
+  "read_only": "no session-level read-only setting on this engine (every call is rolled back)",
+  "schemas": [
+   "person",
+   "humanresources",
+   "production",
+   "purchasing",
+   "sales"
+  ]
+ },
+ "target": {
+  "endpoint": "postgres://postgres@127.0.0.1:54339/adventureworks?schema=person,humanresources,production,purchasing,sales",
+  "engine": "postgres",
+  "version": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation C",
+  "schemas": [
+   "person",
+   "humanresources",
+   "production",
+   "purchasing",
+   "sales"
+  ]
+ },
+ "catalog_seconds": 0.2,
+ "pairing": {
+  "by": "schema and name",
+  "tables": {
+   "on_both": 68,
+   "source_only": [],
+   "target_only": [],
+   "ambiguous": []
+  },
+  "views": {
+   "on_both": 20,
+   "source_only": [],
+   "target_only": [
+    "sales.vsalespersonsalesbyfiscalyearsdata"
+   ],
+   "ambiguous": []
+  }
+ },
+ "rows": {
+  "mode": "copied from the source, then verified",
+  "seconds": 17.6,
+  "summary": {
+   "identical": 68
+  },
+  "rows_held_identically": 759240,
+  "tables": [
+   {
+    "table": "humanresources.department",
+    "status": "identical",
+    "rows": [
+     16,
+     16
+    ],
+    "seconds": 0.01,
+    "rows_copied": 16
+   },
+   {
+    "table": "humanresources.employee",
+    "status": "identical",
+    "rows": [
+     290,
+     290
+    ],
+    "seconds": 0.03,
+    "rows_copied": 290
+   },
+   {
+    "table": "humanresources.employeedepartmenthistory",
+    "status": "identical",
+    "rows": [
+     296,
+     296
+    ],
+    "seconds": 0.01,
+    "rows_copied": 296
+   },
+   {
+    "table": "humanresources.employeepayhistory",
+    "status": "identical",
+    "rows": [
+     316,
+     316
+    ],
+    "seconds": 0.01,
+    "rows_copied": 316
+   },
+   {
+    "table": "humanresources.jobcandidate",
+    "status": "identical",
+    "rows": [
+     13,
+     13
+    ],
+    "seconds": 0.01,
+    "rows_copied": 13
+   },
+   {
+    "table": "humanresources.shift",
+    "status": "identical",
+    "rows": [
+     3,
+     3
+    ],
+    "seconds": 0.0,
+    "rows_copied": 3
+   },
+   {
+    "table": "person.address",
+    "status": "identical",
+    "rows": [
+     19614,
+     19614
+    ],
+    "seconds": 0.34,
+    "rows_copied": 19614
+   },
+   {
+    "table": "person.addresstype",
+    "status": "identical",
+    "rows": [
+     6,
+     6
+    ],
+    "seconds": 0.0,
+    "rows_copied": 6
+   },
+   {
+    "table": "person.businessentity",
+    "status": "identical",
+    "rows": [
+     20777,
+     20777
+    ],
+    "seconds": 0.17,
+    "rows_copied": 20777
+   },
+   {
+    "table": "person.businessentityaddress",
+    "status": "identical",
+    "rows": [
+     19614,
+     19614
+    ],
+    "seconds": 0.21,
+    "rows_copied": 19614
+   },
+   {
+    "table": "person.businessentitycontact",
+    "status": "identical",
+    "rows": [
+     909,
+     909
+    ],
+    "seconds": 0.01,
+    "rows_copied": 909
+   },
+   {
+    "table": "person.contacttype",
+    "status": "identical",
+    "rows": [
+     20,
+     20
+    ],
+    "seconds": 0.0,
+    "rows_copied": 20
+   },
+   {
+    "table": "person.countryregion",
+    "status": "identical",
+    "rows": [
+     238,
+     238
+    ],
+    "seconds": 0.0,
+    "rows_copied": 238
+   },
+   {
+    "table": "person.emailaddress",
+    "status": "identical",
+    "rows": [
+     19972,
+     19972
+    ],
+    "seconds": 0.23,
+    "rows_copied": 19972
+   },
+   {
+    "table": "person.password",
+    "status": "identical",
+    "rows": [
+     19972,
+     19972
+    ],
+    "seconds": 0.24,
+    "rows_copied": 19972
+   },
+   {
+    "table": "person.person",
+    "status": "identical",
+    "rows": [
+     19972,
+     19972
+    ],
+    "seconds": 0.56,
+    "rows_copied": 19972
+   },
+   {
+    "table": "person.personphone",
+    "status": "identical",
+    "rows": [
+     19972,
+     19972
+    ],
+    "seconds": 0.17,
+    "rows_copied": 19972
+   },
+   {
+    "table": "person.phonenumbertype",
+    "status": "identical",
+    "rows": [
+     3,
+     3
+    ],
+    "seconds": 0.0,
+    "rows_copied": 3
+   },
+   {
+    "table": "person.stateprovince",
+    "status": "identical",
+    "rows": [
+     181,
+     181
+    ],
+    "seconds": 0.01,
+    "rows_copied": 181
+   },
+   {
+    "table": "production.billofmaterials",
+    "status": "identical",
+    "rows": [
+     2679,
+     2679
+    ],
+    "seconds": 0.04,
+    "rows_copied": 2679
+   },
+   {
+    "table": "production.culture",
+    "status": "identical",
+    "rows": [
+     8,
+     8
+    ],
+    "seconds": 0.0,
+    "rows_copied": 8
+   },
+   {
+    "table": "production.document",
+    "status": "identical",
+    "rows": [
+     13,
+     13
+    ],
+    "seconds": 0.01,
+    "rows_copied": 13
+   },
+   {
+    "table": "production.illustration",
+    "status": "identical",
+    "rows": [
+     5,
+     5
+    ],
+    "seconds": 0.01,
+    "rows_copied": 5
+   },
+   {
+    "table": "production.location",
+    "status": "identical",
+    "rows": [
+     14,
+     14
+    ],
+    "seconds": 0.0,
+    "rows_copied": 14
+   },
+   {
+    "table": "production.product",
+    "status": "identical",
+    "rows": [
+     504,
+     504
+    ],
+    "seconds": 0.02,
+    "rows_copied": 504
+   },
+   {
+    "table": "production.productcategory",
+    "status": "identical",
+    "rows": [
+     4,
+     4
+    ],
+    "seconds": 0.0,
+    "rows_copied": 4
+   },
+   {
+    "table": "production.productcosthistory",
+    "status": "identical",
+    "rows": [
+     395,
+     395
+    ],
+    "seconds": 0.01,
+    "rows_copied": 395
+   },
+   {
+    "table": "production.productdescription",
+    "status": "identical",
+    "rows": [
+     762,
+     762
+    ],
+    "seconds": 0.01,
+    "rows_copied": 762
+   },
+   {
+    "table": "production.productdocument",
+    "status": "identical",
+    "rows": [
+     32,
+     32
+    ],
+    "seconds": 0.0,
+    "rows_copied": 32
+   },
+   {
+    "table": "production.productinventory",
+    "status": "identical",
+    "rows": [
+     1069,
+     1069
+    ],
+    "seconds": 0.02,
+    "rows_copied": 1069
+   },
+   {
+    "table": "production.productlistpricehistory",
+    "status": "identical",
+    "rows": [
+     395,
+     395
+    ],
+    "seconds": 0.01,
+    "rows_copied": 395
+   },
+   {
+    "table": "production.productmodel",
+    "status": "identical",
+    "rows": [
+     128,
+     128
+    ],
+    "seconds": 0.01,
+    "rows_copied": 128
+   },
+   {
+    "table": "production.productmodelillustration",
+    "status": "identical",
+    "rows": [
+     7,
+     7
+    ],
+    "seconds": 0.0,
+    "rows_copied": 7
+   },
+   {
+    "table": "production.productmodelproductdescriptionculture",
+    "status": "identical",
+    "rows": [
+     762,
+     762
+    ],
+    "seconds": 0.01,
+    "rows_copied": 762
+   },
+   {
+    "table": "production.productphoto",
+    "status": "identical",
+    "rows": [
+     101,
+     101
+    ],
+    "seconds": 0.04,
+    "rows_copied": 101
+   },
+   {
+    "table": "production.productproductphoto",
+    "status": "identical",
+    "rows": [
+     504,
+     504
+    ],
+    "seconds": 0.01,
+    "rows_copied": 504
+   },
+   {
+    "table": "production.productreview",
+    "status": "identical",
+    "rows": [
+     4,
+     4
+    ],
+    "seconds": 0.0,
+    "rows_copied": 4
+   },
+   {
+    "table": "production.productsubcategory",
+    "status": "identical",
+    "rows": [
+     37,
+     37
+    ],
+    "seconds": 0.0,
+    "rows_copied": 37
+   },
+   {
+    "table": "production.scrapreason",
+    "status": "identical",
+    "rows": [
+     16,
+     16
+    ],
+    "seconds": 0.0,
+    "rows_copied": 16
+   },
+   {
+    "table": "production.transactionhistory",
+    "status": "identical",
+    "rows": [
+     113443,
+     113443
+    ],
+    "seconds": 1.81,
+    "rows_copied": 113443
+   },
+   {
+    "table": "production.transactionhistoryarchive",
+    "status": "identical",
+    "rows": [
+     89253,
+     89253
+    ],
+    "seconds": 1.43,
+    "rows_copied": 89253
+   },
+   {
+    "table": "production.unitmeasure",
+    "status": "identical",
+    "rows": [
+     38,
+     38
+    ],
+    "seconds": 0.01,
+    "rows_copied": 38
+   },
+   {
+    "table": "production.workorder",
+    "status": "identical",
+    "rows": [
+     72591,
+     72591
+    ],
+    "seconds": 1.1,
+    "rows_copied": 72591
+   },
+   {
+    "table": "production.workorderrouting",
+    "status": "identical",
+    "rows": [
+     67131,
+     67131
+    ],
+    "seconds": 1.6,
+    "rows_copied": 67131
+   },
+   {
+    "table": "purchasing.productvendor",
+    "status": "identical",
+    "rows": [
+     460,
+     460
+    ],
+    "seconds": 0.02,
+    "rows_copied": 460
+   },
+   {
+    "table": "purchasing.purchaseorderdetail",
+    "status": "identical",
+    "rows": [
+     8845,
+     8845
+    ],
+    "seconds": 0.17,
+    "rows_copied": 8845
+   },
+   {
+    "table": "purchasing.purchaseorderheader",
+    "status": "identical",
+    "rows": [
+     4012,
+     4012
+    ],
+    "seconds": 0.1,
+    "rows_copied": 4012
+   },
+   {
+    "table": "purchasing.shipmethod",
+    "status": "identical",
+    "rows": [
+     5,
+     5
+    ],
+    "seconds": 0.01,
+    "rows_copied": 5
+   },
+   {
+    "table": "purchasing.vendor",
+    "status": "identical",
+    "rows": [
+     104,
+     104
+    ],
+    "seconds": 0.0,
+    "rows_copied": 104
+   },
+   {
+    "table": "sales.countryregioncurrency",
+    "status": "identical",
+    "rows": [
+     109,
+     109
+    ],
+    "seconds": 0.0,
+    "rows_copied": 109
+   },
+   {
+    "table": "sales.creditcard",
+    "status": "identical",
+    "rows": [
+     19118,
+     19118
+    ],
+    "seconds": 0.22,
+    "rows_copied": 19118
+   },
+   {
+    "table": "sales.currency",
+    "status": "identical",
+    "rows": [
+     105,
+     105
+    ],
+    "seconds": 0.01,
+    "rows_copied": 105
+   },
+   {
+    "table": "sales.currencyrate",
+    "status": "identical",
+    "rows": [
+     13532,
+     13532
+    ],
+    "seconds": 0.21,
+    "rows_copied": 13532
+   },
+   {
+    "table": "sales.customer",
+    "status": "identical",
+    "rows": [
+     19820,
+     19820
+    ],
+    "seconds": 0.22,
+    "rows_copied": 19820
+   },
+   {
+    "table": "sales.personcreditcard",
+    "status": "identical",
+    "rows": [
+     19118,
+     19118
+    ],
+    "seconds": 0.14,
+    "rows_copied": 19118
+   },
+   {
+    "table": "sales.salesorderdetail",
+    "status": "identical",
+    "rows": [
+     121317,
+     121317
+    ],
+    "seconds": 2.2,
+    "rows_copied": 121317
+   },
+   {
+    "table": "sales.salesorderheader",
+    "status": "identical",
+    "rows": [
+     31465,
+     31465
+    ],
+    "seconds": 1.18,
+    "rows_copied": 31465
+   },
+   {
+    "table": "sales.salesorderheadersalesreason",
+    "status": "identical",
+    "rows": [
+     27647,
+     27647
+    ],
+    "seconds": 0.2,
+    "rows_copied": 27647
+   },
+   {
+    "table": "sales.salesperson",
+    "status": "identical",
+    "rows": [
+     17,
+     17
+    ],
+    "seconds": 0.01,
+    "rows_copied": 17
+   },
+   {
+    "table": "sales.salespersonquotahistory",
+    "status": "identical",
+    "rows": [
+     163,
+     163
+    ],
+    "seconds": 0.0,
+    "rows_copied": 163
+   },
+   {
+    "table": "sales.salesreason",
+    "status": "identical",
+    "rows": [
+     10,
+     10
+    ],
+    "seconds": 0.0,
+    "rows_copied": 10
+   },
+   {
+    "table": "sales.salestaxrate",
+    "status": "identical",
+    "rows": [
+     29,
+     29
+    ],
+    "seconds": 0.0,
+    "rows_copied": 29
+   },
+   {
+    "table": "sales.salesterritory",
+    "status": "identical",
+    "rows": [
+     10,
+     10
+    ],
+    "seconds": 0.0,
+    "rows_copied": 10
+   },
+   {
+    "table": "sales.salesterritoryhistory",
+    "status": "identical",
+    "rows": [
+     17,
+     17
+    ],
+    "seconds": 0.0,
+    "rows_copied": 17
+   },
+   {
+    "table": "sales.shoppingcartitem",
+    "status": "identical",
+    "rows": [
+     3,
+     3
+    ],
+    "seconds": 0.0,
+    "rows_copied": 3
+   },
+   {
+    "table": "sales.specialoffer",
+    "status": "identical",
+    "rows": [
+     16,
+     16
+    ],
+    "seconds": 0.0,
+    "rows_copied": 16
+   },
+   {
+    "table": "sales.specialofferproduct",
+    "status": "identical",
+    "rows": [
+     538,
+     538
+    ],
+    "seconds": 0.01,
+    "rows_copied": 538
+   },
+   {
+    "table": "sales.store",
+    "status": "identical",
+    "rows": [
+     701,
+     701
+    ],
+    "seconds": 0.02,
+    "rows_copied": 701
+   }
+  ]
+ },
+ "views_seconds": 22.5,
+ "functions": {
+  "source_functions": 0,
+  "target_functions": 0,
+  "on_both": 0,
+  "eligible": 0,
+  "target_only": 0
+ },
+ "functions_seconds": 0.0,
+ "summary": {
+  "compared": {
+   "view": 20
+  },
+  "verdicts": {
+   "view": {
+    "SAME ON n": 11,
+    "DIFFERENT": 7,
+    "SHAPE": 2
+   }
+  },
+  "differ": 9,
+  "differ_with_cause": 7,
+  "undefined": 0,
+  "cannot_tell": 0,
+  "no_difference": 11,
+  "not_same": 9,
+  "not_same_with_cause": 7,
+  "same_with_type_change": 0,
+  "left_out": {
+   "view": 1
+  }
+ },
+ "exit_code": 1,
+ "finished": "2026-12-05 09:41:41 UTC",
+ "seconds": 41.0
+}

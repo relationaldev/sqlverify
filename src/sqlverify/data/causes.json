@@ -1,0 +1,527 @@
+{
+ "about": "Named causes of differences between database engines, derived from earlier executed engine tests. Read-only data of the verifier.",
+ "causes": [
+  {
+   "id": "oracle-concat-null-as-empty",
+   "name": "|| with a NULL operand: Oracle treats the NULL as an empty string",
+   "description": "Oracle's || treats a NULL operand as an empty string and keeps the other operand, where PostgreSQL's || returns NULL; a migrated view that concatenates a column holding NULL returns NULL on PostgreSQL.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 8
+   },
+   "features": [
+    "||",
+    "NULL operand"
+   ],
+   "rule": "concat_null"
+  },
+  {
+   "id": "plsql-concat-null",
+   "name": "NULL in concatenation inside a function: Oracle's || keeps the other operand, PostgreSQL's gives NULL",
+   "description": "Inside a function, Oracle's || treats a NULL operand as an empty string, PostgreSQL's || gives NULL, so a text the function builds is NULL on PostgreSQL.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "||",
+    "NULL operand",
+    "function"
+   ],
+   "rule": "concat_null"
+  },
+  {
+   "id": "plsql-empty-string-is-null",
+   "name": "Oracle reads the empty string as NULL in a function's arguments and expressions; PostgreSQL keeps ''",
+   "description": "Passed to a function or built inside it, a zero-length string is NULL on Oracle and '' on PostgreSQL, so a comparison, SUBSTR or COALESCE over it gives NULL on one engine and a value on the other.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 12
+   },
+   "features": [
+    "''",
+    "zero-length string",
+    "function"
+   ],
+   "rule": "empty_string_null"
+  },
+  {
+   "id": "oracle-empty-string-null-function-result",
+   "name": "a function returns NULL on Oracle and '' on PostgreSQL",
+   "description": "A function returns NULL on Oracle, where a zero-length VARCHAR2 is NULL, and '' on PostgreSQL, where the migrated function builds its text from ''.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 6
+   },
+   "features": [
+    "''",
+    "function result"
+   ],
+   "rule": "empty_string_null"
+  },
+  {
+   "id": "oracle-number-division-digits",
+   "name": "NUMBER division keeps up to 38 significant digits (Oracle)",
+   "description": "Oracle's NUMBER division keeps up to 38 significant digits, where PostgreSQL's numeric division rounds to its own result scale, so a value computed by division differs in the far digits.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 8
+   },
+   "features": [
+    "/",
+    "NUMBER"
+   ],
+   "rule": "decimal_digits"
+  },
+  {
+   "id": "oracle-julian-calendar-before-1582",
+   "name": "dates before 1582-10-15: Oracle counts days in the Julian calendar, PostgreSQL in the proleptic Gregorian",
+   "description": "Before 1582-10-15 Oracle's DATE arithmetic counts days in the Julian calendar and PostgreSQL in the proleptic Gregorian calendar, so a count of days between a date of year 1 and a date of today differs by two.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 2
+   },
+   "features": [
+    "DATE arithmetic",
+    "dates before 1582-10-15"
+   ],
+   "rule": "julian"
+  },
+  {
+   "id": "hand-function-date-fraction-dropped",
+   "name": "DATE plus a fraction of a day: Oracle keeps the time of day, the migrated function drops it",
+   "description": "Oracle keeps a fraction of a day added to a DATE as a time of day; a migrated PostgreSQL function that adds an interval and casts the result to date loses the time of day.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "DATE + number",
+    "cast to date"
+   ],
+   "rule": "time_of_day_lost"
+  },
+  {
+   "id": "plsql-select-into-no-row",
+   "name": "a SELECT INTO that finds no row: Oracle raises NO_DATA_FOUND, PL/pgSQL goes on with NULL",
+   "description": "A SELECT INTO that finds no row raises NO_DATA_FOUND in Oracle's PL/SQL (caught by the function, or turned into NULL when it leaves a function called from SQL), while PL/pgSQL without STRICT leaves the variables NULL and goes on, so the function returns another value; it lives in the control flow of functions, which views do not have.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 16
+   },
+   "features": [
+    "SELECT INTO",
+    "NO_DATA_FOUND",
+    "STRICT"
+   ],
+   "rule": "select_into_no_row"
+  },
+  {
+   "id": "openbravo-instr-null-returns-zero",
+   "name": "INSTR with a NULL argument: Oracle returns NULL, a PostgreSQL imitation of instr returns 0",
+   "description": "Oracle's INSTR returns NULL when an argument is NULL; an instr function installed on PostgreSQL to imitate it returns 0, so a comparison with 0 differs.",
+   "origin": "converter",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "INSTR",
+    "NULL argument"
+   ],
+   "rule": "instr_null"
+  },
+  {
+   "id": "oracle-number-one-exact-type",
+   "name": "Oracle has one exact numeric type, NUMBER; PostgreSQL types literals and counts as integer or bigint",
+   "description": "Oracle returns NUMBER (the decimal family) for literals and counts where PostgreSQL returns integer or bigint, so the view's column types differ with equal values (SHAPE by a type change alone).",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 34
+   },
+   "features": [
+    "NUMBER",
+    "integer",
+    "count"
+   ],
+   "rule": "number_integer_type"
+  },
+  {
+   "id": "view-reads-time-of-day",
+   "name": "the view reads the time of day (getdate() or CURRENT_TIMESTAMP)",
+   "description": "The PostgreSQL text of the view calls getdate() or CURRENT_TIMESTAMP, so the time of day enters its values and two runs over the same rows differ; the check reports UNDEFINED ON THIS DATA.",
+   "origin": "undefined result",
+   "pairs": {
+    "oracle>postgres": 6
+   },
+   "features": [
+    "getdate()",
+    "CURRENT_TIMESTAMP",
+    "SYSDATE",
+    "now()"
+   ],
+   "rule": "reads_clock"
+  },
+  {
+   "id": "function-result-changes-between-calls",
+   "name": "the function's result changes between two calls",
+   "description": "A function that reads the clock or makes a new identifier on every call gives two different results for the same call on one engine.",
+   "origin": "undefined result",
+   "pairs": {
+    "oracle>postgres": 4
+   },
+   "features": [
+    "clock",
+    "random",
+    "sequence"
+   ],
+   "rule": "unstable_function"
+  },
+  {
+   "id": "oracle-result-depends-on-physical-order",
+   "name": "the result depends on the order in which rows are read",
+   "description": "The view's own result changes when the same rows are read in another order (another plan), so it is not defined on these rows.",
+   "origin": "undefined result",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "ROWNUM",
+    "row order"
+   ],
+   "rule": "plan_dependent"
+  },
+  {
+   "id": "pg-integer-parameter-refuses-decimal",
+   "name": "a decimal passed to an integer parameter: PostgreSQL refuses it, Oracle (NUMBER) runs",
+   "description": "A decimal edge value passed to a parameter declared integer fails on PostgreSQL (invalid input syntax for type integer) and runs on Oracle, whose parameter is NUMBER: a real refusal by the PostgreSQL function's signature, seen as a one-sided error.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "integer parameter",
+    "NUMBER"
+   ],
+   "rule": "integer_param_decimal"
+  },
+  {
+   "id": "cursor-order-ties",
+   "name": "a cursor ordered by a key with ties: the engines take the tied rows in other orders",
+   "description": "A cursor ordered by a key with ties returns the tied rows in another order on each engine, so a text the function builds lists them in another order; stable on each engine.",
+   "origin": "undefined result",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "ORDER BY with ties",
+    "cursor"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-rewrite-rownum",
+   "name": "a ROWNUM lookup rewritten as an INNER JOIN in the migrated view",
+   "description": "The migrated view replaced a lookup cut by ROWNUM <= 1 with an INNER JOIN, so rows without a match vanish on PostgreSQL.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 2
+   },
+   "features": [
+    "ROWNUM",
+    "INNER JOIN"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-scripts-constant-vs-column",
+   "name": "the two scripts diverged: a constant against a column",
+   "description": "One script selects a constant where the other selects a column; no engine rule is involved.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 2
+   },
+   "features": [
+    "two scripts"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-scripts-extra-filter",
+   "name": "the two scripts diverged: an extra filter",
+   "description": "One script has a filter the other lacks; no engine rule is involved.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "two scripts"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-scripts-column-names",
+   "name": "the two scripts diverged: other column names",
+   "description": "The two scripts name some columns differently.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "two scripts"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-function-invoiceopen-rounding",
+   "name": "the two scripts diverged: other rounding",
+   "description": "The two versions of a function round to different precisions; no engine rule is involved.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "two scripts",
+    "ROUND"
+   ],
+   "rule": null
+  },
+  {
+   "id": "by-design-engine-name",
+   "name": "by design: each version returns its engine's name",
+   "description": "Each version of the function returns the name of its own engine.",
+   "origin": "converter",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "engine name"
+   ],
+   "rule": null
+  },
+  {
+   "id": "oracle-firstof-null-date-part",
+   "name": "a NULL date part: Oracle raises ORA-01899, the migrated function returns NULL",
+   "description": "Oracle raises ORA-01899 for a NULL date part where the migrated PostgreSQL function returns NULL.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "NULL date part"
+   ],
+   "rule": "error_ora_01899"
+  },
+  {
+   "id": "xml-text-keeps-escaping",
+   "name": "PostgreSQL's xpath(.../text()) cast to varchar keeps XML escaping",
+   "description": "PostgreSQL's xpath(../text()) cast to varchar keeps XML escaping ('&amp;'), SQL Server's value() returns the text ('&'); found in a view the hand check confirms under reading (a) only.",
+   "origin": "engine",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "xpath()",
+    "text()",
+    "cast to varchar"
+   ],
+   "rule": "xml_escaping"
+  },
+  {
+   "id": "xml-empty-element-null-vs-empty",
+   "name": "an empty XML element: SQL Server's value() gives '', PostgreSQL's xpath(.../text()) NULL",
+   "description": "For an empty element SQL Server's value() returns '', PostgreSQL's xpath(.../text()) finds no text node, so the migrated expression gives NULL; a rule of XML access, not of a string type.",
+   "origin": "engine",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "xpath()",
+    "value()",
+    "empty element"
+   ],
+   "rule": "xml_empty_element"
+  },
+  {
+   "id": "xml-mixed-content-string-value",
+   "name": "mixed content: SQL Server's value() returns the string value, PostgreSQL's xpath(.../text()) the first own text node",
+   "description": "For an element with mixed content SQL Server's value() returns its string value (all descendant text), PostgreSQL's xpath(../text()) only the element's own first text node, so text inside child elements is lost.",
+   "origin": "engine",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "xpath()",
+    "value()",
+    "mixed content"
+   ],
+   "rule": "xml_mixed_content"
+  },
+  {
+   "id": "port-xpath-below-root",
+   "name": "the migrated XPath starts below the root element, so PostgreSQL selects nothing",
+   "description": "The migrated xpath() paths start below the document's root element, so on PostgreSQL they select nothing and every such value is NULL, where SQL Server's XQuery starts at the root.",
+   "origin": "hand migration",
+   "pairs": {
+    "mssql>postgres": 2
+   },
+   "features": [
+    "xpath()",
+    "relative path"
+   ],
+   "rule": "xpath_below_root"
+  },
+  {
+   "id": "port-xml-fragment-namespace",
+   "name": "XML fragments re-queried as if they carried no namespace declaration",
+   "description": "The migration takes XML fragments with xpath() and queries them again with an unprefixed path; PostgreSQL returns each fragment with its namespace declaration, so the second query selects nothing.",
+   "origin": "hand migration",
+   "pairs": {
+    "mssql>postgres": 2
+   },
+   "features": [
+    "xpath()",
+    "namespace",
+    "fragment"
+   ],
+   "rule": "xpath_fragment"
+  },
+  {
+   "id": "port-parallel-unnest",
+   "name": "several UNNEST(xpath(...)) in one select list are paired by position",
+   "description": "The migration shreds each field with its own UNNEST(xpath(...)) in one select list; when an element lacks a field the lists differ in length and PostgreSQL pairs them by position, so values move to other rows; SQL Server reads each field from one node.",
+   "origin": "hand migration",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "UNNEST(xpath())",
+    "several in one select list"
+   ],
+   "rule": "parallel_unnest"
+  },
+  {
+   "id": "port-filter-moved-into-join",
+   "name": "a filter after OUTER APPLY moved into a LEFT JOINed derived table",
+   "description": "The source keeps only rows that pass a filter after OUTER APPLY; the migrated view moved the filter into the derived table it LEFT JOINs to, so every row is returned.",
+   "origin": "hand migration",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "OUTER APPLY",
+    "LEFT JOIN",
+    "filter"
+   ],
+   "rule": null
+  },
+  {
+   "id": "hand-scripts-pivot-years",
+   "name": "the two scripts diverged: other values pivoted",
+   "description": "The two views pivot other values; no engine rule is involved.",
+   "origin": "hand migration",
+   "pairs": {
+    "mssql>postgres": 1
+   },
+   "features": [
+    "two scripts",
+    "PIVOT"
+   ],
+   "rule": null
+  },
+  {
+   "id": "db2-decimal-overflow-31",
+   "name": "Db2 decimal arithmetic overflows at 31 digits",
+   "description": "Db2 raises SQL0802N when decimal arithmetic needs more than its 31 digits of precision, where PostgreSQL's numeric carries the result.",
+   "origin": "engine",
+   "pairs": {
+    "db2>postgres": 2
+   },
+   "features": [
+    "decimal arithmetic",
+    "31 digits"
+   ],
+   "rule": "error_sql0802"
+  },
+  {
+   "id": "db2-scalar-subquery-eager",
+   "name": "Db2 raises the scalar-subquery cardinality error eagerly",
+   "description": "Db2 raises SQL0811N for a scalar subquery that returns more than one row even when no row needs its value, where PostgreSQL does not evaluate the subquery.",
+   "origin": "engine",
+   "pairs": {
+    "db2>postgres": 1
+   },
+   "features": [
+    "scalar subquery"
+   ],
+   "rule": "error_sql0811"
+  },
+  {
+   "id": "db2-char-padding-concat",
+   "name": "CHAR padding kept in a concatenation (Db2)",
+   "description": "Db2 keeps the blank padding of CHAR columns in a concatenation, where PostgreSQL drops it.",
+   "origin": "engine",
+   "pairs": {
+    "db2>postgres": 1
+   },
+   "features": [
+    "CHAR",
+    "||"
+   ],
+   "rule": "char_padding"
+  },
+  {
+   "id": "db2-varchar-trailing-blanks",
+   "name": "Db2 compares VARCHAR with trailing blanks ignored",
+   "description": "Db2 compares VARCHAR values with trailing blanks ignored ('' = ' ', 'abc' = 'abc '), so GROUP BY merges groups and ORDER BY ties rows that PostgreSQL keeps apart.",
+   "origin": "engine",
+   "pairs": {
+    "db2>postgres": 6
+   },
+   "features": [
+    "VARCHAR",
+    "trailing blanks"
+   ],
+   "rule": null
+  },
+  {
+   "id": "float-summation-noise",
+   "name": "floating-point summation order",
+   "description": "A sum of doubles taken in a different order differs in the last bits, so results differ only at exact comparison.",
+   "origin": "false alarm",
+   "pairs": {
+    "any": 5
+   },
+   "features": [
+    "floating sum"
+   ],
+   "rule": "float_noise"
+  },
+  {
+   "id": "undefined-order",
+   "name": "result left undefined by the statement (false alarm)",
+   "description": "Ties in an ORDER BY or a window ORDER BY, a window or array_agg without ORDER BY, or a floating-point sum whose last bits depend on row order leave the answer undefined, so a difference is not an engine difference.",
+   "origin": "false alarm",
+   "pairs": {
+    "any": 79
+   },
+   "features": [
+    "ORDER BY ties",
+    "window without ORDER BY"
+   ],
+   "rule": "plan_dependent"
+  },
+  {
+   "id": "nondeterministic-function",
+   "name": "non-deterministic function",
+   "description": "A function such as current_timestamp returns a different value on each run.",
+   "origin": "false alarm",
+   "pairs": {
+    "any": 1
+   },
+   "features": [
+    "current_timestamp"
+   ],
+   "rule": "reads_clock"
+  }
+ ]
+}
