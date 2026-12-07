@@ -1,0 +1,7 @@
+# source (Oracle)	target (pg_renamed database)
+ORDAPP.CUSTOMERS	sales_core.clients
+ORDAPP.INVOICES	sales_core.bills
+ORDAPP.V_OPEN_ORDERS	sales_core.pending_orders
+ORDAPP.F_REGION_NAME	sales_core.region_label
+ORDAPP.PKG_CUST.ORDER_COUNT	sales_core.client_order_tally
+ORDAPP.PKG_INV.BALANCE_DUE	sales_core.amount_outstanding

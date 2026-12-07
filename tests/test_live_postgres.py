@@ -249,3 +249,97 @@ def test_copy_rows_when_a_table_not_copied_references_a_copied_one(pg, tmp_path)
         assert pg.run("SELECT count(*) FROM sqlverify_t2.c").rows == [[1]]
     finally:
         pg.run("DROP SCHEMA IF EXISTS sqlverify_t2 CASCADE")
+
+
+# ---------------------------------------------------------------- phase 1: name mapping, live
+
+MAPPING = """[schemas]
+sqlverify_t = "sqlverify_t2"
+
+[tables]
+t = "t_renamed"
+
+[views]
+v = "v_renamed"
+
+[functions]
+f = "f_renamed"
+nowhere = "f_renamed"
+"""
+
+
+def _mapping_estate(pg) -> None:
+    for sql in ("CREATE SCHEMA sqlverify_t2",
+                "CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, v text)",
+                "INSERT INTO sqlverify_t.t VALUES (1, 'a'), (2, 'b'), (3, NULL)",
+                "CREATE TABLE sqlverify_t2.t_renamed (id int PRIMARY KEY, v text)",
+                "CREATE VIEW sqlverify_t.v AS SELECT id, v FROM sqlverify_t.t",
+                "CREATE VIEW sqlverify_t2.v_renamed AS SELECT id, v FROM sqlverify_t2.t_renamed",
+                "CREATE FUNCTION sqlverify_t.f(p_id int) RETURNS text LANGUAGE sql AS "
+                "$$ SELECT v FROM sqlverify_t.t WHERE id = p_id $$",
+                "CREATE FUNCTION sqlverify_t2.f_renamed(p_id int) RETURNS text LANGUAGE sql AS "
+                "$$ SELECT v FROM sqlverify_t2.t_renamed WHERE id = p_id $$"):
+        r = pg.run(sql)
+        assert r.ok, r.error
+
+
+def test_a_mapping_file_pairs_renamed_tables_views_and_functions(pg, tmp_path, capsys):
+    """Another schema name and renamed objects: the rows are copied into the renamed table and checked there, the
+    renamed view and function are compared, and the entry that matches nothing is reported (on standard error and
+    in the report), never applied."""
+    from sqlverify import cli
+    _mapping_estate(pg)
+    mp = tmp_path / "map.toml"
+    mp.write_text(MAPPING)
+    base = URL.split("?")[0]
+    try:
+        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base,
+                         "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
+                         "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows",
+                         "--mapping", str(mp), "--out", str(tmp_path / "out")])
+        err = capsys.readouterr().err
+        assert code == 0, err
+        assert "[functions] nowhere = f_renamed: not applied: source: matches nothing" in err
+        res = json.load(open(tmp_path / "out" / "report.json"))
+        assert res["target"]["schemas"] == ["sqlverify_t2"]
+        states = {t["table"]: t for t in res["rows"]["tables"]}
+        assert states["t"]["status"] == "identical" and states["t"]["rows_copied"] == 3
+        objs = {o["name"]: o for o in res["objects"]}
+        assert objs["v"]["verdict"] == "SAME ON n" and objs["v"]["paired_by"] == "mapping file"
+        assert objs["f"]["verdict"] == "NO DIFFERENCE IN n CALLS" and objs["f"]["target"] == "sqlverify_t2.f_renamed"
+        assert res["mapping"]["not_applied"] == 1
+        assert pg.run("SELECT count(*) FROM sqlverify_t.t").rows == [[3]]
+        md = open(tmp_path / "out" / "report.md").read()
+        assert "## Mapping file" in md and "| [tables] | t | t_renamed | applied |" in md
+    finally:
+        pg.run("DROP SCHEMA IF EXISTS sqlverify_t2 CASCADE")
+
+
+def test_without_the_mapping_file_the_renamed_objects_are_unmatched_with_their_nearest_name(pg, tmp_path,
+                                                                                             capsys):
+    from sqlverify import cli
+    _mapping_estate(pg)
+    base = URL.split("?")[0]
+    try:
+        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
+                         "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
+                         "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--plan-only",
+                         "--out", str(tmp_path / "out")])
+        assert code == 0
+        res = json.load(open(tmp_path / "out" / "report.json"))
+        src = {x["name"]: x["nearest"] for x in res["unmatched"]["source_only"]}
+        tgt = {x["name"]: x["nearest"] for x in res["unmatched"]["target_only"]}
+        assert src == {"t": "t_renamed", "v": "v_renamed", "f": "sqlverify_t2.f_renamed"}, src
+        assert tgt == {"t_renamed": "t", "v_renamed": "v", "sqlverify_t2.f_renamed": "f"}, tgt
+        assert "## Unmatched objects" in capsys.readouterr().out
+    finally:
+        pg.run("DROP SCHEMA IF EXISTS sqlverify_t2 CASCADE")
+
+
+def test_the_catalog_reads_parameter_defaults_and_the_schemas(pg):
+    r = pg.run("CREATE FUNCTION sqlverify_t.g(a numeric, b numeric DEFAULT 1, c text DEFAULT 'x') RETURNS numeric "
+               "LANGUAGE sql AS $$ SELECT a * b $$")
+    assert r.ok, r.error
+    fn = [f for f in pg.catalog(["sqlverify_t"]).functions if f.name == "g"][0]
+    assert [p.has_default for p in fn.params] == [False, True, True]
+    assert "sqlverify_t" in pg.schema_names() and "pg_catalog" not in pg.schema_names()

@@ -1,0 +1,1625 @@
+{
+ "about": "The verdicts of examples/planted-orders/run_example.py, per PostgreSQL database: object names, their targets, verdicts, cause ids and the reasons of objects left out.",
+ "sqlverify": "0.2.0",
+ "source": "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free Version 23.26.4.0.0; NLS_CHARACTERSET AL32UTF8, NLS_DATE_FORMAT DD-MON-RR, NLS_LENGTH_SEMANTICS BYTE",
+ "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation en_US.utf8",
+ "databases": {
+  "pg_schema_per_package": {
+   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_schema_per_package",
+   "objects": [
+    {
+     "kind": "function",
+     "name": "f_cust_tier",
+     "target": "ordapp.f_cust_tier",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_due_date",
+     "target": "ordapp.f_due_date",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_last_word",
+     "target": "ordapp.f_last_word",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "f_order_value",
+     "target": "ordapp.f_order_value",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_region_name",
+     "target": "ordapp.f_region_name",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.get_currency",
+     "target": "pkg_admin.get_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_counter",
+     "target": "pkg_admin.next_counter",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.set_currency",
+     "target": "pkg_admin.set_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.cust_name",
+     "target": "pkg_cust.cust_name",
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(number)",
+     "target": "pkg_cust.full_label",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(varchar2, varchar2)",
+     "target": "pkg_cust.full_label",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.order_count",
+     "target": "pkg_cust.order_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.total_ordered",
+     "target": "pkg_cust.total_ordered",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.code_len",
+     "target": "pkg_fmt.code_len",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.first_chars",
+     "target": "pkg_fmt.first_chars",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.is_blank",
+     "target": "pkg_fmt.is_blank",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(date, date)",
+     "target": "pkg_fmt.larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(number, number)",
+     "target": "pkg_fmt.larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.num_text",
+     "target": "pkg_fmt.num_text",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.balance_due",
+     "target": "pkg_inv.balance_due",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.fx_rate",
+     "target": "pkg_inv.fx_rate",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.invoice_count",
+     "target": "pkg_inv.invoice_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_overdue",
+     "target": "pkg_inv.is_overdue",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_paid",
+     "target": "pkg_inv.is_paid",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.max_amount",
+     "target": "pkg_inv.max_amount",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.month_bucket",
+     "target": "pkg_inv.month_bucket",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.next_due",
+     "target": "pkg_inv.next_due",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.winter_promo",
+     "target": "pkg_inv.winter_promo",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.is_shipped",
+     "target": "pkg_ord.is_shipped",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number)",
+     "target": "pkg_ord.line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number, number)",
+     "target": "pkg_ord.line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_status",
+     "target": "pkg_ord.order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.orders_on",
+     "target": "pkg_ord.orders_on",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-select-into-no-row"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.ref_code",
+     "target": "pkg_ord.ref_code",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.bulk_discount",
+     "target": "pkg_prod.bulk_discount",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.in_category",
+     "target": "pkg_prod.in_category",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.pack_count",
+     "target": "pkg_prod.pack_count",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.price_of",
+     "target": "pkg_prod.price_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.qty_or_default",
+     "target": "pkg_prod.qty_or_default",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.round_price",
+     "target": "pkg_prod.round_price",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.weight_band",
+     "target": "pkg_prod.weight_band",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_cust_labels",
+     "target": "ordapp.v_cust_labels",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_invoice_age",
+     "target": "ordapp.v_invoice_age",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_open_orders",
+     "target": "ordapp.v_open_orders",
+     "verdict": "SAME ON n",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_order_totals",
+     "target": "ordapp.v_order_totals",
+     "verdict": "SAME ON n",
+     "causes": []
+    }
+   ],
+   "left_out": [
+    {
+     "kind": "function",
+     "name": "pkg_admin.add_note",
+     "reason": "changes data: source: INSERT; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.count_rows",
+     "reason": "dynamic SQL: source: dynamic SQL; target: dynamic SQL"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.log_autonomous",
+     "reason": "changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_invoice_no",
+     "reason": "changes data: source: a sequence; target: a sequence"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.touch_order",
+     "reason": "changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls write_touch (UPDATE)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.get_customer",
+     "reason": "a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.legacy_code",
+     "reason": "no counterpart on the target"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.f_before",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_qtys",
+     "reason": "a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "reason": "an OUT or IN OUT parameter (p_net)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.f_round2",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.reset_counter",
+     "reason": "a procedure (procedures are not compared in this version)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.write_touch",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_ord.close_order",
+     "reason": "a procedure (procedures are not compared in this version)"
+    }
+   ],
+   "exit_code": 1,
+   "score": {
+    "wrong_pairs": [],
+    "paired": 59,
+    "with_counterpart": 59,
+    "classes": {
+     "A function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "F_CUST_TIER",
+       "F_ORDER_VALUE",
+       "F_REGION_NAME"
+      ]
+     },
+     "A package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_CUST.FULL_LABEL(NUMBER)",
+       "PKG_CUST.ORDER_COUNT",
+       "PKG_CUST.TOTAL_ORDERED",
+       "PKG_FMT.LARGER_OF(DATE, DATE)",
+       "PKG_FMT.LARGER_OF(NUMBER, NUMBER)",
+       "PKG_INV.BALANCE_DUE",
+       "PKG_INV.INVOICE_COUNT",
+       "PKG_INV.IS_OVERDUE",
+       "PKG_ORD.IS_SHIPPED",
+       "PKG_ORD.LINE_COUNT(NUMBER)",
+       "PKG_ORD.LINE_COUNT(NUMBER, NUMBER)",
+       "PKG_ORD.ORDER_STATUS",
+       "PKG_PROD.IN_CATEGORY",
+       "PKG_PROD.PRICE_OF"
+      ]
+     },
+     "B function": {
+      "differs": [
+       "F_DUE_DATE",
+       "F_LAST_WORD"
+      ]
+     },
+     "B package function": {
+      "differs": [
+       "PKG_CUST.CUST_NAME",
+       "PKG_CUST.FULL_LABEL(VARCHAR2, VARCHAR2)",
+       "PKG_FMT.CODE_LEN",
+       "PKG_FMT.FIRST_CHARS",
+       "PKG_FMT.IS_BLANK",
+       "PKG_FMT.NUM_TEXT",
+       "PKG_INV.MAX_AMOUNT",
+       "PKG_INV.MONTH_BUCKET",
+       "PKG_INV.NEXT_DUE",
+       "PKG_ORD.ORDERS_ON",
+       "PKG_ORD.REF_CODE",
+       "PKG_PROD.PACK_COUNT",
+       "PKG_PROD.QTY_OR_DEFAULT",
+       "PKG_PROD.ROUND_PRICE"
+      ]
+     },
+     "C package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.FX_RATE",
+       "PKG_INV.WINTER_PROMO",
+       "PKG_PROD.BULK_DISCOUNT",
+       "PKG_PROD.WEIGHT_BAND"
+      ]
+     },
+     "D package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.IS_PAID"
+      ],
+      "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
+       "PKG_ORD.LINE_QTYS"
+      ],
+      "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
+       "PKG_CUST.GET_CUSTOMER"
+      ],
+      "left out: an OUT or IN OUT parameter (p_net)": [
+       "PKG_ORD.ORDER_TOTALS"
+      ],
+      "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
+       "PKG_ADMIN.LOG_AUTONOMOUS"
+      ],
+      "left out: changes data: source: INSERT; target: INSERT": [
+       "PKG_ADMIN.ADD_NOTE"
+      ],
+      "left out: changes data: source: a sequence; target: a sequence": [
+       "PKG_ADMIN.NEXT_INVOICE_NO"
+      ],
+      "left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls write_touch (UPDATE)": [
+       "PKG_ADMIN.TOUCH_ORDER"
+      ],
+      "left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL": [
+       "PKG_ADMIN.COUNT_ROWS"
+      ],
+      "left out: no counterpart on the target": [
+       "PKG_FMT.LEGACY_CODE"
+      ]
+     },
+     "D package procedure": {
+      "left out: a procedure (procedures are not compared in this version)": [
+       "PKG_ADMIN.RESET_COUNTER",
+       "PKG_ORD.CLOSE_ORDER"
+      ]
+     },
+     "D private function": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_INV.F_BEFORE",
+       "PKG_PROD.F_ROUND2"
+      ]
+     },
+     "D private procedure": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_ADMIN.WRITE_TOUCH"
+      ]
+     },
+     "DIFFERENT view": {
+      "differs": [
+       "V_CUST_LABELS",
+       "V_INVOICE_AGE"
+      ]
+     },
+     "E package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_ADMIN.GET_CURRENCY",
+       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.SET_CURRENCY"
+      ]
+     },
+     "SAME view": {
+      "SAME ON n": [
+       "V_OPEN_ORDERS",
+       "V_ORDER_TOTALS"
+      ]
+     }
+    }
+   }
+  },
+  "pg_dollar": {
+   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_dollar",
+   "objects": [
+    {
+     "kind": "function",
+     "name": "f_cust_tier",
+     "target": "ordapp.f_cust_tier",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_due_date",
+     "target": "ordapp.f_due_date",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_last_word",
+     "target": "ordapp.f_last_word",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "f_order_value",
+     "target": "ordapp.f_order_value",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_region_name",
+     "target": "ordapp.f_region_name",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.get_currency",
+     "target": "ordapp.pkg_admin$get_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_counter",
+     "target": "ordapp.pkg_admin$next_counter",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.set_currency",
+     "target": "ordapp.pkg_admin$set_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.cust_name",
+     "target": "ordapp.pkg_cust$cust_name",
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(number)",
+     "target": "ordapp.pkg_cust$full_label",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(varchar2, varchar2)",
+     "target": "ordapp.pkg_cust$full_label",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.order_count",
+     "target": "ordapp.pkg_cust$order_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.total_ordered",
+     "target": "ordapp.pkg_cust$total_ordered",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.code_len",
+     "target": "ordapp.pkg_fmt$code_len",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.first_chars",
+     "target": "ordapp.pkg_fmt$first_chars",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.is_blank",
+     "target": "ordapp.pkg_fmt$is_blank",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(date, date)",
+     "target": "ordapp.pkg_fmt$larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(number, number)",
+     "target": "ordapp.pkg_fmt$larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.num_text",
+     "target": "ordapp.pkg_fmt$num_text",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.balance_due",
+     "target": "ordapp.pkg_inv$balance_due",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.fx_rate",
+     "target": "ordapp.pkg_inv$fx_rate",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.invoice_count",
+     "target": "ordapp.pkg_inv$invoice_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_overdue",
+     "target": "ordapp.pkg_inv$is_overdue",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_paid",
+     "target": "ordapp.pkg_inv$is_paid",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.max_amount",
+     "target": "ordapp.pkg_inv$max_amount",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.month_bucket",
+     "target": "ordapp.pkg_inv$month_bucket",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.next_due",
+     "target": "ordapp.pkg_inv$next_due",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.winter_promo",
+     "target": "ordapp.pkg_inv$winter_promo",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.is_shipped",
+     "target": "ordapp.pkg_ord$is_shipped",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number)",
+     "target": "ordapp.pkg_ord$line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number, number)",
+     "target": "ordapp.pkg_ord$line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_status",
+     "target": "ordapp.pkg_ord$order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.orders_on",
+     "target": "ordapp.pkg_ord$orders_on",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-select-into-no-row"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.ref_code",
+     "target": "ordapp.pkg_ord$ref_code",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.bulk_discount",
+     "target": "ordapp.pkg_prod$bulk_discount",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.in_category",
+     "target": "ordapp.pkg_prod$in_category",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.pack_count",
+     "target": "ordapp.pkg_prod$pack_count",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.price_of",
+     "target": "ordapp.pkg_prod$price_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.qty_or_default",
+     "target": "ordapp.pkg_prod$qty_or_default",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.round_price",
+     "target": "ordapp.pkg_prod$round_price",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.weight_band",
+     "target": "ordapp.pkg_prod$weight_band",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_cust_labels",
+     "target": "ordapp.v_cust_labels",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_invoice_age",
+     "target": "ordapp.v_invoice_age",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_open_orders",
+     "target": "ordapp.v_open_orders",
+     "verdict": "SAME ON n",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_order_totals",
+     "target": "ordapp.v_order_totals",
+     "verdict": "SAME ON n",
+     "causes": []
+    }
+   ],
+   "left_out": [
+    {
+     "kind": "function",
+     "name": "pkg_admin.add_note",
+     "reason": "changes data: source: INSERT; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.count_rows",
+     "reason": "dynamic SQL: source: dynamic SQL; target: dynamic SQL"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.log_autonomous",
+     "reason": "changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_invoice_no",
+     "reason": "changes data: source: a sequence; target: a sequence"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.touch_order",
+     "reason": "changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls pkg_admin$write_touch (UPDATE)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.get_customer",
+     "reason": "a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.legacy_code",
+     "reason": "no counterpart on the target"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.f_before",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_qtys",
+     "reason": "a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "reason": "an OUT or IN OUT parameter (p_net)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.f_round2",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.reset_counter",
+     "reason": "a procedure (procedures are not compared in this version)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.write_touch",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_ord.close_order",
+     "reason": "a procedure (procedures are not compared in this version)"
+    }
+   ],
+   "exit_code": 1,
+   "score": {
+    "wrong_pairs": [],
+    "paired": 59,
+    "with_counterpart": 59,
+    "classes": {
+     "A function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "F_CUST_TIER",
+       "F_ORDER_VALUE",
+       "F_REGION_NAME"
+      ]
+     },
+     "A package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_CUST.FULL_LABEL(NUMBER)",
+       "PKG_CUST.ORDER_COUNT",
+       "PKG_CUST.TOTAL_ORDERED",
+       "PKG_FMT.LARGER_OF(DATE, DATE)",
+       "PKG_FMT.LARGER_OF(NUMBER, NUMBER)",
+       "PKG_INV.BALANCE_DUE",
+       "PKG_INV.INVOICE_COUNT",
+       "PKG_INV.IS_OVERDUE",
+       "PKG_ORD.IS_SHIPPED",
+       "PKG_ORD.LINE_COUNT(NUMBER)",
+       "PKG_ORD.LINE_COUNT(NUMBER, NUMBER)",
+       "PKG_ORD.ORDER_STATUS",
+       "PKG_PROD.IN_CATEGORY",
+       "PKG_PROD.PRICE_OF"
+      ]
+     },
+     "B function": {
+      "differs": [
+       "F_DUE_DATE",
+       "F_LAST_WORD"
+      ]
+     },
+     "B package function": {
+      "differs": [
+       "PKG_CUST.CUST_NAME",
+       "PKG_CUST.FULL_LABEL(VARCHAR2, VARCHAR2)",
+       "PKG_FMT.CODE_LEN",
+       "PKG_FMT.FIRST_CHARS",
+       "PKG_FMT.IS_BLANK",
+       "PKG_FMT.NUM_TEXT",
+       "PKG_INV.MAX_AMOUNT",
+       "PKG_INV.MONTH_BUCKET",
+       "PKG_INV.NEXT_DUE",
+       "PKG_ORD.ORDERS_ON",
+       "PKG_ORD.REF_CODE",
+       "PKG_PROD.PACK_COUNT",
+       "PKG_PROD.QTY_OR_DEFAULT",
+       "PKG_PROD.ROUND_PRICE"
+      ]
+     },
+     "C package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.FX_RATE",
+       "PKG_INV.WINTER_PROMO",
+       "PKG_PROD.BULK_DISCOUNT",
+       "PKG_PROD.WEIGHT_BAND"
+      ]
+     },
+     "D package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.IS_PAID"
+      ],
+      "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
+       "PKG_ORD.LINE_QTYS"
+      ],
+      "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
+       "PKG_CUST.GET_CUSTOMER"
+      ],
+      "left out: an OUT or IN OUT parameter (p_net)": [
+       "PKG_ORD.ORDER_TOTALS"
+      ],
+      "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
+       "PKG_ADMIN.LOG_AUTONOMOUS"
+      ],
+      "left out: changes data: source: INSERT; target: INSERT": [
+       "PKG_ADMIN.ADD_NOTE"
+      ],
+      "left out: changes data: source: a sequence; target: a sequence": [
+       "PKG_ADMIN.NEXT_INVOICE_NO"
+      ],
+      "left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls pkg_admin$write_touch (UPDATE)": [
+       "PKG_ADMIN.TOUCH_ORDER"
+      ],
+      "left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL": [
+       "PKG_ADMIN.COUNT_ROWS"
+      ],
+      "left out: no counterpart on the target": [
+       "PKG_FMT.LEGACY_CODE"
+      ]
+     },
+     "D package procedure": {
+      "left out: a procedure (procedures are not compared in this version)": [
+       "PKG_ADMIN.RESET_COUNTER",
+       "PKG_ORD.CLOSE_ORDER"
+      ]
+     },
+     "D private function": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_INV.F_BEFORE",
+       "PKG_PROD.F_ROUND2"
+      ]
+     },
+     "D private procedure": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_ADMIN.WRITE_TOUCH"
+      ]
+     },
+     "DIFFERENT view": {
+      "differs": [
+       "V_CUST_LABELS",
+       "V_INVOICE_AGE"
+      ]
+     },
+     "E package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_ADMIN.GET_CURRENCY",
+       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.SET_CURRENCY"
+      ]
+     },
+     "SAME view": {
+      "SAME ON n": [
+       "V_OPEN_ORDERS",
+       "V_ORDER_TOTALS"
+      ]
+     }
+    }
+   }
+  },
+  "pg_renamed": {
+   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_renamed",
+   "objects": [
+    {
+     "kind": "function",
+     "name": "f_cust_tier",
+     "target": "sales_core.f_cust_tier",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_due_date",
+     "target": "sales_core.f_due_date",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_last_word",
+     "target": "sales_core.f_last_word",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "f_order_value",
+     "target": "sales_core.f_order_value",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "f_region_name",
+     "target": "sales_core.region_label",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.get_currency",
+     "target": "sales_core.pkg_admin__get_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_counter",
+     "target": "sales_core.pkg_admin__next_counter",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.set_currency",
+     "target": "sales_core.pkg_admin__set_currency",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.cust_name",
+     "target": "sales_core.pkg_cust__cust_name",
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(number)",
+     "target": "sales_core.pkg_cust__full_label",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.full_label(varchar2, varchar2)",
+     "target": "sales_core.pkg_cust__full_label",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.order_count",
+     "target": "sales_core.client_order_tally",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.total_ordered",
+     "target": "sales_core.pkg_cust__total_ordered",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.code_len",
+     "target": "sales_core.pkg_fmt__code_len",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.first_chars",
+     "target": "sales_core.pkg_fmt__first_chars",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.is_blank",
+     "target": "sales_core.pkg_fmt__is_blank",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(date, date)",
+     "target": "sales_core.pkg_fmt__larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.larger_of(number, number)",
+     "target": "sales_core.pkg_fmt__larger_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.num_text",
+     "target": "sales_core.pkg_fmt__num_text",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.balance_due",
+     "target": "sales_core.amount_outstanding",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.fx_rate",
+     "target": "sales_core.pkg_inv__fx_rate",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.invoice_count",
+     "target": "sales_core.pkg_inv__invoice_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_overdue",
+     "target": "sales_core.pkg_inv__is_overdue",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.is_paid",
+     "target": "sales_core.pkg_inv__is_paid",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.max_amount",
+     "target": "sales_core.pkg_inv__max_amount",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.month_bucket",
+     "target": "sales_core.pkg_inv__month_bucket",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.next_due",
+     "target": "sales_core.pkg_inv__next_due",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.winter_promo",
+     "target": "sales_core.pkg_inv__winter_promo",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.is_shipped",
+     "target": "sales_core.pkg_ord__is_shipped",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number)",
+     "target": "sales_core.pkg_ord__line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_count(number, number)",
+     "target": "sales_core.pkg_ord__line_count",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_status",
+     "target": "sales_core.pkg_ord__order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.orders_on",
+     "target": "sales_core.pkg_ord__orders_on",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-select-into-no-row"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.ref_code",
+     "target": "sales_core.pkg_ord__ref_code",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-concat-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.bulk_discount",
+     "target": "sales_core.pkg_prod__bulk_discount",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.in_category",
+     "target": "sales_core.pkg_prod__in_category",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.pack_count",
+     "target": "sales_core.pkg_prod__pack_count",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.price_of",
+     "target": "sales_core.pkg_prod__price_of",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.qty_or_default",
+     "target": "sales_core.pkg_prod__qty_or_default",
+     "verdict": "DIFFERENT",
+     "causes": [
+      "plsql-empty-string-is-null"
+     ]
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.round_price",
+     "target": "sales_core.pkg_prod__round_price",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.weight_band",
+     "target": "sales_core.pkg_prod__weight_band",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_cust_labels",
+     "target": "sales_core.v_cust_labels",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_invoice_age",
+     "target": "sales_core.v_invoice_age",
+     "verdict": "DIFFERENT",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_open_orders",
+     "target": "sales_core.pending_orders",
+     "verdict": "SAME ON n",
+     "causes": []
+    },
+    {
+     "kind": "view",
+     "name": "v_order_totals",
+     "target": "sales_core.v_order_totals",
+     "verdict": "SAME ON n",
+     "causes": []
+    }
+   ],
+   "left_out": [
+    {
+     "kind": "function",
+     "name": "pkg_admin.add_note",
+     "reason": "changes data: source: INSERT; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.count_rows",
+     "reason": "dynamic SQL: source: dynamic SQL; target: dynamic SQL"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.log_autonomous",
+     "reason": "changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.next_invoice_no",
+     "reason": "changes data: source: a sequence; target: a sequence"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_admin.touch_order",
+     "reason": "changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls pkg_admin__write_touch (UPDATE)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_cust.get_customer",
+     "reason": "a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_fmt.legacy_code",
+     "reason": "no counterpart on the target"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_inv.f_before",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.line_qtys",
+     "reason": "a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "reason": "an OUT or IN OUT parameter (p_net)"
+    },
+    {
+     "kind": "function",
+     "name": "pkg_prod.f_round2",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.reset_counter",
+     "reason": "a procedure (procedures are not compared in this version)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_admin.write_touch",
+     "reason": "private to the package body (not declared in the specification)"
+    },
+    {
+     "kind": "procedure",
+     "name": "pkg_ord.close_order",
+     "reason": "a procedure (procedures are not compared in this version)"
+    }
+   ],
+   "exit_code": 1,
+   "score": {
+    "wrong_pairs": [],
+    "paired": 59,
+    "with_counterpart": 59,
+    "classes": {
+     "A function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "F_CUST_TIER",
+       "F_ORDER_VALUE",
+       "F_REGION_NAME"
+      ]
+     },
+     "A package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_CUST.FULL_LABEL(NUMBER)",
+       "PKG_CUST.ORDER_COUNT",
+       "PKG_CUST.TOTAL_ORDERED",
+       "PKG_FMT.LARGER_OF(DATE, DATE)",
+       "PKG_FMT.LARGER_OF(NUMBER, NUMBER)",
+       "PKG_INV.BALANCE_DUE",
+       "PKG_INV.INVOICE_COUNT",
+       "PKG_INV.IS_OVERDUE",
+       "PKG_ORD.IS_SHIPPED",
+       "PKG_ORD.LINE_COUNT(NUMBER)",
+       "PKG_ORD.LINE_COUNT(NUMBER, NUMBER)",
+       "PKG_ORD.ORDER_STATUS",
+       "PKG_PROD.IN_CATEGORY",
+       "PKG_PROD.PRICE_OF"
+      ]
+     },
+     "B function": {
+      "differs": [
+       "F_DUE_DATE",
+       "F_LAST_WORD"
+      ]
+     },
+     "B package function": {
+      "differs": [
+       "PKG_CUST.CUST_NAME",
+       "PKG_CUST.FULL_LABEL(VARCHAR2, VARCHAR2)",
+       "PKG_FMT.CODE_LEN",
+       "PKG_FMT.FIRST_CHARS",
+       "PKG_FMT.IS_BLANK",
+       "PKG_FMT.NUM_TEXT",
+       "PKG_INV.MAX_AMOUNT",
+       "PKG_INV.MONTH_BUCKET",
+       "PKG_INV.NEXT_DUE",
+       "PKG_ORD.ORDERS_ON",
+       "PKG_ORD.REF_CODE",
+       "PKG_PROD.PACK_COUNT",
+       "PKG_PROD.QTY_OR_DEFAULT",
+       "PKG_PROD.ROUND_PRICE"
+      ]
+     },
+     "C package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.FX_RATE",
+       "PKG_INV.WINTER_PROMO",
+       "PKG_PROD.BULK_DISCOUNT",
+       "PKG_PROD.WEIGHT_BAND"
+      ]
+     },
+     "D package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_INV.IS_PAID"
+      ],
+      "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
+       "PKG_ORD.LINE_QTYS"
+      ],
+      "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
+       "PKG_CUST.GET_CUSTOMER"
+      ],
+      "left out: an OUT or IN OUT parameter (p_net)": [
+       "PKG_ORD.ORDER_TOTALS"
+      ],
+      "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
+       "PKG_ADMIN.LOG_AUTONOMOUS"
+      ],
+      "left out: changes data: source: INSERT; target: INSERT": [
+       "PKG_ADMIN.ADD_NOTE"
+      ],
+      "left out: changes data: source: a sequence; target: a sequence": [
+       "PKG_ADMIN.NEXT_INVOICE_NO"
+      ],
+      "left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls pkg_admin__write_touch (UPDATE)": [
+       "PKG_ADMIN.TOUCH_ORDER"
+      ],
+      "left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL": [
+       "PKG_ADMIN.COUNT_ROWS"
+      ],
+      "left out: no counterpart on the target": [
+       "PKG_FMT.LEGACY_CODE"
+      ]
+     },
+     "D package procedure": {
+      "left out: a procedure (procedures are not compared in this version)": [
+       "PKG_ADMIN.RESET_COUNTER",
+       "PKG_ORD.CLOSE_ORDER"
+      ]
+     },
+     "D private function": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_INV.F_BEFORE",
+       "PKG_PROD.F_ROUND2"
+      ]
+     },
+     "D private procedure": {
+      "left out: private to the package body (not declared in the specification)": [
+       "PKG_ADMIN.WRITE_TOUCH"
+      ]
+     },
+     "DIFFERENT view": {
+      "differs": [
+       "V_CUST_LABELS",
+       "V_INVOICE_AGE"
+      ]
+     },
+     "E package function": {
+      "NO DIFFERENCE IN n CALLS": [
+       "PKG_ADMIN.GET_CURRENCY",
+       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.SET_CURRENCY"
+      ]
+     },
+     "SAME view": {
+      "SAME ON n": [
+       "V_OPEN_ORDERS",
+       "V_ORDER_TOTALS"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

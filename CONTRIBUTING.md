@@ -23,10 +23,29 @@ pytest tests
 docker rm -f -v sqlverify-test-pg
 ```
 
+Seven test files need an Oracle server as well (Oracle Database Free in a container is enough, 23ai or later for the
+BOOLEAN checks) and the extra `oracle`, and are skipped unless both servers are named: `SQLVERIFY_TEST_ORA` (for
+example `oracle://APP@127.0.0.1:1521/FREEPDB1`, a user used for nothing else: the tests drop and create objects of
+their own in it) with `SQLVERIFY_TEST_ORA_PASSWORD`, and `SQLVERIFY_TEST_PG` as above, as a user that may create
+databases. Each file names its objects and its PostgreSQL database apart, and removes both at the end:
+
+| file | Oracle objects | PostgreSQL database |
+|---|---|---|
+| `tests/test_packages_live.py` | those of `tests/fixtures/oracle_packages.sql` | one per naming convention |
+| `tests/test_fixes_live.py` | `fx_...` | `sqlverify_fixes` |
+| `tests/test_polish_live.py` | `px_...` | `sqlverify_polish` |
+| `tests/test_merge_live.py` | `mg_...` | `sqlverify_merge` |
+| `tests/test_signoff_live.py` | `so_...` | `sqlverify_signoff` |
+| `tests/test_signoff_fixes_live.py` | `sf_...` | `sqlverify_sfix` |
+| `tests/test_signoff_clock_live.py` | `sg_...` | `sqlverify_sclock` |
+
+The workflow in `.github/workflows/tests.yml` does not run these seven.
+
 Some tests need more than Python and skip themselves otherwise: the README's shell checks run `zsh` and `bash` when
 they are installed, and the install check downloads packages from the package index; the tests of the Anthropic API
 proposer need the extra `model`. The workflow in `.github/workflows/tests.yml` runs the same suite on Python 3.12 and
-3.13 with a PostgreSQL service, on every push and pull request.
+3.13 with a PostgreSQL service, on every push and pull request; `.github/workflows/publish.yml` publishes a new
+version to the Python Package Index when the version in `pyproject.toml` changes on `main`, after the same tests.
 
 `tests/test_readme.py` checks the README itself: every command block must be safe to type into an interactive zsh or
 bash, and every option the README names must be one the command line accepts. Change the README and the tests

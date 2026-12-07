@@ -230,10 +230,13 @@ def to_proposal_value(v: Any) -> Any:
 # ---------------------------------------------------------------- task files
 
 def _side(fn: Any, engine: str) -> dict:
-    return {"engine": engine, "schema": fn.schema, "name": fn.name, "returns": fn.returns,
-            "parameters": [{"name": p.name, "type": p.cast_type or p.type if engine == "postgres" else p.type,
-                            "kind": _param_kind(p, engine)} for p in fn.params],
-            "source_text": fn.source}
+    out = {"engine": engine, "schema": fn.schema, "name": fn.name, "returns": fn.returns,
+           "parameters": [{"name": p.name, "type": p.cast_type or p.type if engine == "postgres" else p.type,
+                           "kind": _param_kind(p, engine)} for p in fn.params],
+           "source_text": fn.source}
+    if getattr(fn, "package", ""):  # a routine of a package: its own text and its declaration, not the package's
+        out["package"] = fn.package
+    return out
 
 
 def _from(c: dict) -> str:
@@ -549,7 +552,7 @@ def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict],
                             for c in calls)
                 rinfo["found_difference"] = found
                 st["found_difference"] += found
-                st["proposed_made"] += len(calls)
+                st["proposed_made"] += sum(c["outcome"] != "not_fit" for c in calls)  # not_fit: not made
                 if rec["verdict"] != before:
                     rename(rec, fp)
             st["rounds"].append(rinfo)

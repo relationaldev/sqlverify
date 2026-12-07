@@ -2,8 +2,10 @@
 
 This document gives the evidence behind the claims in the README: what the verifier was run on, how its verdicts
 were checked, what failed along the way, what was changed in response, and what remains open. It is written from
-the records of the build and of its checks, which took place on 4 December 2026 (the ADempiere example on 5
-December), on one laptop, against local containers.
+the records of the builds and of their checks, on one laptop, against local containers: version 0.1.0 on 4 December
+2026 (the ADempiere example on 5 December), and version 0.2.0 (Oracle packages, name mapping and the sign-off
+workflow) from 5 to 7 December 2026. The sections up to The ADempiere example are about 0.1.0; the two sections
+after it are about 0.2.0.
 
 Four roles appear below. The builds, the independent checks and the fresh readers' runs were all done by AI agents:
 the builder, an AI agent, wrote the verifier; a checker was a separate AI agent, not involved in the build, that
@@ -306,13 +308,275 @@ all 225 objects (178 views and 47 functions), the same 16 objects left out, and 
 2,103,091 rows. The example's `expected.json` was written from the second; the third, made from an empty working
 folder, matched it on all 225 verdicts.
 
+## Version 0.2.0: Oracle packages and name mapping
+
+The same roles as above: a builder (an AI agent) that could not read the acceptance estates and wrote no verdict; the
+reviewer, who fixed the pass marks in writing on 5 December 2026 before the build and scored the planted estate; and
+independent checkers (each an AI agent barred from the tool's source, given the README and the report files) for the
+real estate. The procedure fixed with the marks: a failed mark gets one fix round and a fresh check; a mark that fails
+twice stops the work and goes to the owner.
+
+### The two estates
+
+| estate | what it is | engines | size |
+|---|---|---|---|
+| planted | an orders-and-invoices application written for this check, with an answer key in which every difference is planted on purpose; now `examples/planted-orders/` | Oracle AI Database 26ai Free to PostgreSQL 17.12, the port under three naming conventions (a schema per package; `package$function`; another schema name, `package__function` and 6 outright renames that a mapping file gives) | 6 tables (200 rows), 4 views, 5 standalone functions, 6 packages with 45 public functions |
+| real | four open-source PL/SQL libraries: the Alexandria PL/SQL utility library (BSD), OOS Utils (MIT), Logger (MIT, release 3.1.1) and plsql-commons (Apache-2.0), converted by Ora2Pg 25.0 at its default settings | Oracle AI Database 26ai Free to PostgreSQL 17.12 (a schema per package, Ora2Pg's default) | 368 public package functions in Oracle's catalog (397 counting the 29 that 3 packages declare whose specification does not compile), 176 with a counterpart of the same name and number of parameters; 7 tables, 1,062 rows |
+
+The planted key's classes: A, the two sides agree (14 package functions, 3 standalone functions, 2 views); B, they
+differ for a value the tool's ordinary calls can reach (14 package functions, 2 standalone functions, 2 views); C,
+they differ only for a value the ordinary mode would not try (4 package functions); D, must be left out, with the
+reason (10 public package functions, 2 public procedures, 3 private routines); E, package state (3 functions). Its
+author verified it on the engines before any run: 22 of 22 differing key calls and every class A agreement hold on
+Oracle and on each of the three PostgreSQL databases.
+
+### The pass marks
+
+Planted estate, each mark on each of the three databases (the first two with no mapping file, the third with a
+mapping file made only from the list of renames and the schema name): P1, 0 wrong pairs and at least 95% of the
+key's objects with a counterpart paired; P2, at least 90% of class B package functions reported as differing; P3, 0
+class A objects reported as differing; P4, 100% of class D left out, at least 90% with the key's reason, and no table
+changed; P5, the count of class C found, reported with no mark; P6, the key's verdict for each view and standalone
+function. Real estate, by an independent checker: R1, 100% of the public package functions in Oracle's catalog in
+the report, compared or left out with a reason; R2, of up to 40 reported differences (all of them if fewer), at least
+95% confirmed by re-running them; R3, of up to 40 functions reported with no difference, at most 15% found to differ
+by calls of the checker's own, under the strict rule; R4, of 30 functions left out, at least 90% with a reason true of
+the function. Both: N1, the test suite passes; N2, no row of any source table changes.
+
+### First check: two marks failed
+
+Real estate. The tool's run took 109 seconds: 99 functions compared (63 ERROR ON ONE SIDE, 21 DIFFERENT, 8 NO
+DIFFERENCE, 6 UNDEFINED, 1 CANNOT TELL), 690 routines and objects left out.
+
+| mark | result | verdict |
+|---|---|---|
+| R1 | 368 of 368 functions of the catalog in the report; the 29 declared in the 3 specifications that do not compile appear nowhere | met for the catalog; 29 not accounted for |
+| R2 | 84 checked: 78 confirmed, 0 not confirmed, 6 in doubt = 92.9% | FAILED |
+| R3 | 2 of 8 found to differ = 25% | FAILED |
+| R4 | 28 of 30 reasons true = 93.3% | met |
+| N2 | rows 1,049, 11 and 2 on both sides before and after | met |
+
+The misses, most serious first:
+
+1. A function that changes data was called. A package function calls `DBMS_XMLSTORE.INSERTXML`; the tool judged it to
+   change no data and called it 40 times. Nothing was inserted only because no argument named a real table. The tool
+   had relied on a list of Oracle-supplied routines known to do harm, which cannot be complete.
+2. R3: two functions reported with no difference differ. One returns NULL on Oracle and `''` on PostgreSQL for
+   `'a@'`; the other returns `'no'` on Oracle and an error on PostgreSQL for `'<b>no</b>'` and `'b'`. Both need
+   values built around literals of the function's own text.
+3. R2: six reported differences were made by the tool's own cast. Ora2Pg turned `NUMBER` parameters into `bigint`;
+   the tool passed `CAST('0.5' AS int8)`, PostgreSQL refused the cast, and the tool reported ERROR ON ONE SIDE for
+   functions that agree on whole numbers.
+4. The specification was wrong on BOOLEAN: it called BOOLEAN a PL/SQL-only type, but on Oracle 23ai and later it is
+   a type of SQL. 48 functions were left out for it, 28 of them with a counterpart, and the checker's spot checks
+   showed that some of them differ.
+5. The session time zone was not set or recorded, and results depend on it; the 29 functions of specifications that
+   do not compile were not listed; a specification was reported with a body's problem ("has no BEGIN").
+
+Planted estate, the same first build: every mark met, the same on all three databases. P1: 0 wrong pairs, 59 of 59
+objects with a counterpart paired (the renamed ones through the mapping file). P2: 13 of 14 class B package
+functions (92.9%); the one missed compares a date with a time of day with a day, and the tool never passed a day of
+the data at midnight. P3: 0. P4: 10 of 10 left out with the key's reason; the reviewer's hashes of 26 tables and
+sequences (800 rows) were equal before and after, the sequence had not moved and no audit row was added. P5: 0 of 4 class C. P6: as the key.
+
+Changes in the fix round, and only these, each with a test: a default deny for code outside the application (a
+function that reaches an Oracle-supplied routine not on a list known to change no data, another schema, a database
+link or a wrapped unit is left out); values built around the literals a function searches, splits or compares with;
+dates of the data also at midnight; an argument that does not fit its parameter is not passed (`not_fit`) and the
+narrowing is a note; BOOLEAN functions compared where the server passes BOOLEAN in SQL; one session time zone on both
+sides, recorded; packages whose specification does not compile listed; the parse message.
+
+### Second check: one mark met only under the owner's ruling
+
+A fresh checker, which had not seen the first check. Real estate: 117 seconds; 119 functions compared (67 ERROR ON
+ONE SIDE, 29 DIFFERENT, 16 NO DIFFERENCE, 6 UNDEFINED, 1 CANNOT TELL); 709 left out.
+
+| mark | result | verdict |
+|---|---|---|
+| R1 | 397 of 397 (368 in the catalog, 29 read from the 3 specifications that do not compile); overload counts match for all 358 names | met |
+| R2 | 96 checked: 84 confirmed, 0 not confirmed, 12 in doubt. Read strictly (a doubt is not a confirmation): 87.5%. Read as the first check read it (a call that passes an empty string and gets two results is a difference): 92 of 96 = 95.8% | not met strictly; met under the first check's reading |
+| R3 | 1 of 16 found to differ = 6.3% | met |
+| R4 | 27 of 30 = 90.0% | met, at the line |
+| added | could any of the 119 compared functions change data | 0 of 119 |
+| N2 | rows 1,049, 11 and 2 before and after | met |
+
+The 12 doubts: 8 functions differ only when an empty string is passed (for `''` one returns NULL on Oracle and TRUE
+on PostgreSQL, and with NULL on both sides they agree; Oracle turns `''` into NULL before the call); 2 differ only for
+10 October 1582, a date inside the gap of Oracle's calendar, which Oracle reads as the 15th, so the two engines were
+not given the same day; 2 fail on Oracle only because SQL returns at most 4,000 bytes of a `VARCHAR2`, while their
+result differs from PostgreSQL's when called from PL/SQL. The last four are defects of the tool; the first eight
+decide the mark. The owner ruled that a difference that arises only when an empty string is passed is a real
+difference (the same call gives two results), so R2 was taken as met at 95.8%. Without that ruling the packages work would
+have failed R2 a second time.
+
+Planted estate, same on all three databases: P1 0 wrong pairs, 59 of 59 paired; P2 14 of 14; P3 0; P4 the 9 class D
+functions that cannot be compared left out, no table changed, and the tenth, a BOOLEAN function, now compared and
+agreeing, as the corrected rule requires; P5 0 of 4; P6 as the key. The ADempiere example gave 225 of 225 verdicts as
+published.
+
+Other defects the second checker found, none of them a mark: one function that returns a value on Oracle and fails
+with "bigint out of range" on PostgreSQL for -9223372036854775808, an extreme value the tool did not try; 3 functions
+left out as "a PL/SQL-only type" whose collection types are types of SQL (left out rightly, for a wrongly worded
+reason); 3 functions that change no data left out as changing data, because the reader took keywords of a package
+body it could not split for routines called; 28 of 84 narrowing notes for `BINARY_INTEGER` ported as `integer`, which
+narrows nothing; dates from the data labelled as values the verifier chose.
+
+### The polish round and a spot check
+
+Changes: a date or timestamp is passed only when both engines hand back the same instant; a result longer than SQL
+returns is set aside (`too_long`); only the names of a package's routines are taken as its calls; a narrowing note only
+for a real narrowing; reasons that name a SQL collection or object type; where each call's arguments come from;
+a flag for functions where, in the calls made, only calls that pass an empty string differ; the edges of a narrower
+integer type; package constants read as their literal values. The reviewer's own runs: the planted estate unchanged
+on every mark; the real estate 122 compared, 94 differ, 6 undefined, 3 cannot tell, 708 left out, and the function
+the second checker had found wrongly agreeing now differs.
+
+| spot check, by an independent checker | result |
+|---|---|
+| S1, the empty-string flag | 6 true, 3 FALSE of 9 |
+| S2, reported agreement, by calls of its own | 0 of 19 found to differ, in 1,694 calls |
+| S3, the reasons of CANNOT TELL and UNDEFINED | 9 of 9 true as worded |
+| S4, the three functions newly compared | 3 of 3 true |
+| S5, narrowing notes | 15 of 15 true |
+| S6, calls not made because an argument does not fit | 15 of 15 true |
+| S7, where a call's arguments come from | 40 of 40 true |
+| S8, reasons that name collection and object types | 12 of 12 true |
+
+The misses: the flag was set on one function whose calls also fail on one side for arguments with no empty string,
+and its wording claimed more than the calls show for two others; UNDEFINED and CANNOT TELL hid differences that the
+calls themselves showed (one function returned NULL on PostgreSQL on every call where Oracle returned a value; five
+functions of random values failed on PostgreSQL on every call; one function failed on both sides only because no
+well-formed XML was passed); a note said Oracle rounds a fraction where it was cut. These were fixed in the tree that
+became 0.2.0 (`CHANGELOG.md`, the fixes after an independent check of the polish round), and checked by the sign-off
+workflow's checks below, which re-ran the real estate, not by a separate check of their own.
+
+## Version 0.2.0: the sign-off workflow
+
+The marks were fixed in writing on 5 December 2026, before the build. Each check was made by a fresh independent
+checker acting as a database administrator: it could read the README and run the tool, and was barred from the
+tool's source; it wrote its own acceptance files from the README alone. The estates: the planted estate, with a second
+state of its target written by a separate agent (some planted differences repaired, some new ones, some changed in
+kind) and a key of what changed, verified on the engines, which also says which tolerance rule covers each
+difference; and the real estate, for repeated runs.
+
+| mark | what it asks |
+|---|---|
+| S1 | over at least 10 accepted and 10 not accepted objects, 100% in the right section; exit code 0 exactly when every remaining difference is accepted |
+| S2 | for at least 3 views accepted on named columns that also differ in another column, that column reported and counted, 100% |
+| S3 | for each of the four tolerance rules, every planted difference the key gives to the rule agrees under it, and 0 differences of another kind are hidden by it |
+| S4 | between the two states of the target, 100% of objects in the category the key states |
+| S5 | at least 2 cases of each kind of entry that no longer fits, 100% reported with the right kind |
+| S6 | an entry with no reason and a file that is not valid stop the run with exit code 2 and a message naming the entry, 100% of at least 4 cases |
+| S7 | three runs on each unchanged estate: identical verdicts and nothing NEW, FIXED or CHANGED |
+| S8 | the administrator's path (first run, template, reasons, accepted run, fix, recheck, comparison, sign-off summary) completed from the README alone, with 0 places where the README states something the tool does not do |
+| N1, N2 | as for packages |
+
+### First check: two marks failed
+
+| mark | result | verdict |
+|---|---|---|
+| S1 | 141 of 141 placements right | met |
+| S2 | 5 of 5 | met |
+| S3 | 740 readings: 0 hidden, 0 not covered | met |
+| S4 | without rules 71 of 76 categories as the key; with all rules 74 of 76 | FAILED |
+| S5 | 14 of 14 | met |
+| S6 | 12 of 12 | met |
+| S7 | 3 runs on each estate: identical | met |
+| S8 | path completed; 3 README statements only partly true; 6 places where the checker had to guess | FAILED |
+| N2 | 21 tables, 14 real-estate tables and 6 sequences identical before and after | met |
+
+S4: two functions and one view differ in both states with the same verdict and other values (one returned NULL
+where the source gives 80, then 0), and the tool called them UNCHANGED, as its README and the specification said; an
+administrator would not have seen that a repair changed the fault. Two more cases came from floating point: a
+PostgreSQL `double precision` result compared with Oracle's exact number at the built-in relative tolerance of 1e-9.
+S8: the sign-off summary named at most 30 differences and then printed "..."; the audit record left out the schemas;
+the previous report was recorded by file name only; and the checker had to guess how to name an object in an entry,
+whether column names ignore case, what the template pre-fills, which run is "the last full run", whether a recheck may
+point at another target, and why evidence rows listed a column with equal values. Changes: CHANGED also covers the
+same verdict with other evidence, by a fingerprint of all differing calls or rows; the report says, per object, when
+floating values were compared at the built-in tolerance; the summary, the record and the README as asked.
+
+### Second check: S8 failed again and S7 failed
+
+| mark | result | verdict |
+|---|---|---|
+| S1 | 11 accepted and 36 counted, all placed right | met |
+| S2 | 5 of 5 | met |
+| S3 | 2,580 calls judged again: 0 hidden, 0 missed | met |
+| S4 | without rules 68 of 76 (4 marked hard to reach in the key, 4 explained by the built-in float tolerance, noted in each report); with all rules 72 of 76 (the 4 hard ones) | met for every object the key does not mark hard |
+| S5 | 10 of 10 | met |
+| S6 | 16 of 16 | met |
+| S7 | planted estate: 4 identical runs; real estate: one function CHANGED in the second run and again in the third, with nothing changed | FAILED |
+| S8 | the path works from the README; every summary figure and both hashes recount right; 3 README sentences false and 1 that needs a qualification | FAILED, the second time |
+| N2 | 41 table and sequence fingerprints identical | met |
+
+The faults: a function that returns a one-time code of the current 30 seconds read the same code twice in most runs,
+so it was not seen to vary, its moving value went into its fingerprint, and it was CHANGED run after run (S7); with
+`--exit-on-new` and exit code 0 the report said "nothing differs that is not accepted" while 47 differences not
+accepted remained; under all four rules one view reported 15 rows on one side only where there were 14; after a
+recheck two objects listed as not run were missing from Since the last run; `--plan-only` labelled 58 routines "not
+selected (--only, --exclude)" when neither option was given. S8 had now failed twice, so the work stopped and went to
+the owner, who said to continue with a second fix round.
+
+### Third check: the marks met but one, and a weakness found
+
+| mark | result | verdict |
+|---|---|---|
+| S1 | 10 accepted and 10 not, placed right | met |
+| S2 | 6 views | met |
+| S3 | row counts by hand 90 of 90; 301 evidence pairs list only columns that differ; 0 hidden, 0 not covered | met |
+| S4 | 83 of 89 categories as the key without rules, 85 of 89 with rules; the others: 2 by the float tolerance, 4 an assumption of the key (package-state and BOOLEAN functions are compared, and agree when checked by hand) | met for what the tool can see by its documented rules |
+| S5 | 12 of 12 | met |
+| S6 | 8 of 8 | met |
+| S7 | planted estate: 78 of 78 verdicts and fingerprints identical in each of 3 pairs of runs; real estate: 122 of 122 in each pair, over 18 minutes | met |
+| S8 | every step works from the README; every summary figure recounts right in 17 runs; the exit-code sentence true in 6 situations; ONE false sentence: "each report opens with a sign-off summary" (a `--plan-only` report had none) | 1 false sentence |
+| N2 | 43 hashes of tables and objects unchanged | met |
+
+The weakness, found at the third check: the second fix round had made repeatable runs true
+by marking an object variable by nature whenever its package reached a clock or a random value. On the real estate
+85 of 122 compared functions (70%) were so marked, most of them deterministic helpers: one use of `DBMS_RANDOM` in a
+string package marked every function of that package and of every package that calls it. For those 85, a new wrong
+value or a repair was invisible to Since the last run and to `--exit-on-new`; 21 of them differed on values. Also: a
+`--plan-only` report printed internal structures, and a view that differs only by rows on one side listed every
+column as differing.
+
+### The third and fourth fix rounds, and a targeted check
+
+The third round reads what reaches a clock routine by routine, not package by package. On the real estate the
+functions marked variable by nature fell from 85 to 12 of 122. A targeted independent check read all 122 functions on
+both engines: it marked 9, all among the tool's 12, missed none, and found 3 marked needlessly (a clock in a default of
+the function's own parameter, which the tool never evaluates since it passes every parameter; and a package body the
+reader could not split into routines, read whole). All 5,135 calls that two runs of the unmarked functions shared
+returned identical results. The fourth, small round: defaults of the compared function's own parameters do not count;
+the reader handles a `CASE` expression that ends right before `LOOP` (the construct that had defeated it: 10 of 10
+package bodies of that library now split, 9 before); the note says where the name was found. The reviewer's
+measurement of the final build: the tool marks exactly the checker's 9; no verdict changed; no function became newly
+compared (12 private routines of the package that now splits are newly listed as private); a repeated run shows 122
+UNCHANGED with exit code 0 under `--exit-on-new`; the planted estate's marks as before; no table changed. The one false
+sentence was corrected (a `--plan-only` report opens with a plan summary, and the README says so), and a view that
+differs only by rows on one side now names no column; the reviewer checked both by hand, not an independent checker.
+
+With S1 to S7 and N2 met in the third check and S8's one sentence corrected, the reviewer judged that the sign-off workflow met
+its marks. The route was three acceptance checks and four fix rounds, with S8 failing twice and the owner deciding to
+go on.
+
 ## Summary of the outcomes
 
-The verifier was never judged accepted under the rules fixed beforehand. The acceptance runs ended FAIL,
+Version 0.1.0 was never judged accepted under the rules fixed beforehand. The acceptance runs ended FAIL,
 INCONCLUSIVE and INCONCLUSIVE. Both independent checks of the default mode ended NOT ACCEPTED, each because
 functions reported with no difference were found to differ. The model mode ended NOT YET ACCEPTED on its fifth
 condition, and the fix round that followed ended INCONCLUSIVE on one ill-posed check. No claim of a difference was
 overturned by any of the three checkers, and no view reported SAME was found to differ.
+
+Version 0.2.0 met its marks, by this route. Packages and name mapping: two marks failed at the first check (R2, 92.9%
+against 95%; R3, 25% against at most 15%); at the second check R2 was met (95.8%) only under the owner's ruling that a
+difference arising only when an empty string is passed is a real difference, and was 87.5% read strictly. The planted
+estate's marks were met by every build. The sign-off workflow failed two marks at its first check, two at its second
+(one of them, S8, for the second time, which stopped the work until the owner said to continue), and one sentence of
+the README at its third; it took three checks and four fix rounds. No checker of 0.2.0 marked a reported difference
+as not confirmed, but 6 (first check) and 12 (second check) were left in doubt: 6 were made by the tool's own cast,
+2 by a date in the gap of Oracle's calendar and 2 by results longer than SQL returns, all fixed afterwards; 8 were
+the empty-string calls of the owner's ruling.
 
 ## Limits that remain
 
@@ -323,15 +587,18 @@ overturned by any of the three checkers, and no view reported SAME was found to 
 - A column set aside because its value changes between two reads is not compared. On ADempiere one view's day count
   is a fraction on Oracle and an integer on PostgreSQL at any instant; the column is set aside and the view is
   UNDEFINED, not DIFFERENT.
-- The wait of more than one second between two reads applies to views only; a function's two calls of a tuple can
-  fall within one whole second.
-- One call whose result changes makes a whole function UNDEFINED, and its other calls are not judged.
+- In 0.1.0 the wait of more than one second between two reads applied to views only. In 0.2.0 a function's second
+  calls wait too, but only when its text reaches a clock or a random value by a name on the README's list; otherwise
+  its two calls of a tuple can fall within one whole second.
+- A function whose result changes between two calls is UNDEFINED, unless a call shows the same one-sided outcome (an
+  error or NULL on the same one side) in both reads (0.2.0); its other calls are not judged.
 - Functions that read an engine's own catalog are recognised from a list of names; a catalog reached through another
   name, a synonym or dynamic SQL is not recognised.
 - The constants a function compares its parameters with are found by patterns in its text, not by parsing; a
   comparison written another way is not found.
-- Many differences rest only on calls with empty-string arguments, which Oracle reads as NULL; the report does not
-  say which reading a difference needs.
+- Many differences rest only on calls with empty-string arguments, which Oracle reads as NULL. Since 0.2.0 the report
+  flags a function where, in the calls made, only such calls differ; whether the application ever passes `''` is not
+  known to the tool. The packages work of 0.2.0 met its mark R2 only under the owner's ruling that such a difference is real.
 - Exact numbers are compared to every digit, so results that agree to 15 significant digits and differ beyond are
   reported as DIFFERENT.
 - The undefined-result test changes plans with session settings and hints; it does not reorder rows on disk.
@@ -350,5 +617,22 @@ overturned by any of the three checkers, and no view reported SAME was found to 
   more than 38 digits, 5 with a date in December 9999, 9 in the digits of a division, and 3 with no date, whose result
   depends on the day of the run and whose cause was not traced. Every other model-mode figure above comes from the
   file exchange, with AI agents running `claude-opus-5-5` as the proposers.
-- Every figure in this document comes from three estates. They are open-source applications with demonstration
-  data, not production systems.
+- Oracle packages and the mapping file were checked on two estates only: the planted estate, small and written for
+  the purpose, and four open-source libraries converted by one tool (Ora2Pg) at its default settings, whose tables
+  hold 1,062 rows. No real application with packages and a production-like volume of data was run.
+- The planted estate's 4 class C differences (each reached only by a value the ordinary calls never try: an exact
+  boundary such as 21 or 144, a day of January 2025 that no table holds, a currency code that no table holds) were
+  found by none of the builds in the ordinary mode. The checks of 0.2.0 record no run of the model mode on these
+  estates.
+- What reaches a clock is read from the texts by rules: a package variable that another routine sets from the clock is
+  not followed, and a body that cannot be split into routines is read whole. On the real estate 3 of the 12 functions
+  marked variable by nature were marked needlessly; for an object so marked, a change of its values between runs is
+  not reported by Since the last run or `--exit-on-new`.
+- A floating value compared with an exact number agrees at the built-in relative tolerance of 1e-9 even when a
+  stricter `significant_digits` rule is set; the report says where. In the sign-off checks this decided 2 to 4
+  categories of the planted second state.
+- The sign-off workflow was checked by three AI checkers acting as administrators, not by database administrators
+  of a real migration. The `--exit-on-new` option was not tested by the first checker, and no check covered a run
+  across midnight or the model mode together with the sign-off workflow.
+- Every figure in this document comes from these estates: three open-source applications with demonstration data,
+  four open-source libraries, and one estate written for the check. None is a production system.

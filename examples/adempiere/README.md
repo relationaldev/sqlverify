@@ -39,18 +39,19 @@ that you accept them, with `--accept-oracle-license` or the environment variable
 
 - Docker, running. The two images are pulled when they are missing: the Oracle image is about 3.9 GB, PostgreSQL's
   about 0.5 GB.
-- Memory: the two containers used at most 3,087 MB together in the last run (Oracle 2,511 MB, PostgreSQL 790 MB,
+- Memory: the two containers used at most 3,027 MB together in the last run (Oracle 2,457 MB, PostgreSQL 774 MB,
   sampled every 10 seconds with `docker stats`); they are limited to 5 GB and 4 GB.
-- Disk, besides the images: 601 MB in the working folder (the download and the two extracted dumps), and 7,458 MB
-  in the two Docker volumes while it runs (Oracle 5,514 MB, PostgreSQL 1,944 MB, as `du` counts them), removed at
-  the end.
+- Disk, besides the images: 602 MB in the working folder (the download, the two extracted dumps, the logs and the
+  report), and 7,463 MB in the two Docker volumes while it runs (Oracle 5,507 MB, PostgreSQL 1,956 MB, as `du` counts
+  them), removed at the end.
 - Python 3.12 or later with sqlverify installed with the drivers `[postgres,oracle]`, as in the README's Install.
 - Network: GitHub, and the two image registries if an image is missing. GitHub's API allows 60 requests an hour
   without a sign-in; one run makes 5.
 
 ## Run it
 
-With the environment of the README's Install active, from any folder:
+With the environment of the README's Install active and `SQLVERIFY_HOME` naming the clone of the repository (both
+in the README's Install), from any folder:
 
 ```sh
 python3 "$SQLVERIFY_HOME/examples/adempiere/run_example.py" --workdir ~/sqlverify-adempiere --accept-oracle-license
@@ -70,9 +71,11 @@ listed), 2 when the run could not be made.
 
 ## What you should see
 
-The last run took 293 seconds on an Apple-silicon Mac, with both images already present: 35 s to download, 65 s
-to start and load both databases, 21 s to create the functions and views, and 171 s for sqlverify itself (59 s of
-it copying the 2.1 million rows and checking them on both sides). The summary it printed:
+The last run, with sqlverify 0.2.0 on 7 December 2026, took 299 seconds on an Apple-silicon Mac, with both images
+already present and the download already in the working folder from an earlier run (checked in 2 s; the download
+itself took 35 s in an earlier run): 70 s to start and load both databases, 22 s to create the functions and views,
+and 204 s for sqlverify itself (59 s of it copying the 2.1 million rows and checking them on both sides). The summary
+it printed (the folder of the reports shortened to `...`):
 
 ```text
 sqlverify: 178 views, 47 functions compared; 40 differ (30 with a named cause); 6 undefined on this data, 46 cannot tell; 16 left out; exit code 1; reports in .../report
@@ -99,7 +102,15 @@ deleted afterwards.
 
 Verdicts that read the clock can change with the moment of the run: a view or function is `UNDEFINED ON THIS DATA`
 when its own result changes between two reads, and the run waits more than a second between them so that Oracle's
-whole-second clock moves. In the two complete runs of this example on 5 December 2026 every verdict was the same.
+whole-second clock moves. In the two complete runs of this example on 5 December 2026 every verdict was the same,
+and the run with 0.2.0 gave the same 225 verdicts again.
+
+Against the `expected.json` of version 0.1.0, version 0.2.0 gives the same verdict for all 225 objects, and three
+functions lose one cause label each: `addweeks` and `firstof` lose `oracle-julian-calendar-before-1582` (0.2.0 names
+that cause only when every differing call passes a date before 1582-10-05; these two functions also differ on later
+dates), and `charat` loses `pg-integer-parameter-refuses-decimal` (0.2.0 no
+longer passes a fraction to an integer parameter: such a call is listed as not made). The `expected.json` in this
+folder is that of 0.2.0.
 
 ## Limits of this example
 
@@ -109,5 +120,5 @@ whole-second clock moves. In the two complete runs of this example on 5 December
 - The demonstration data is small: 46 of the 178 views return no row, and many functions read tables that are empty.
 - 4 Oracle scripts and 2 PostgreSQL scripts of functions do not compile as shipped at this commit, and 5 Oracle views
   are not created; their objects are left out or exist on one side only.
-- `expected.json` was made from a run of this script with sqlverify 0.1.0; another version of sqlverify, of an image
+- `expected.json` was made from a run of this script with sqlverify 0.2.0; another version of sqlverify, of an image
   or of ADempiere can give other verdicts.

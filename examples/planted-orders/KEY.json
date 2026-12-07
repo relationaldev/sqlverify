@@ -1,0 +1,1270 @@
+{
+ "about": "Answer key of the planted orders/invoices estate. Values are written as NULL, num:<decimal>, str:'<text>', ts:<YYYY-MM-DD HH24:MI:SS>, TRUE/FALSE or ERROR:<message prefix>. Numbers compare by value. A class-A function agrees for every argument within Oracle NUMBER precision (38 significant digits) and for dates from 1583 on.",
+ "value_format": "see about",
+ "objects": [
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.CUSTOMERS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.customers",
+    "pg_dollar": "ordapp.customers",
+    "pg_renamed": "sales_core.clients"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "30 rows; CHAR(6) and CHAR(4) columns, names with trailing blanks and mixed case, NULL e-mails, NULL/zero/negative credit limits (renamed outright in pg_renamed)"
+  },
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.PRODUCTS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.products",
+    "pg_dollar": "ordapp.products",
+    "pg_renamed": "sales_core.products"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "25 rows; CHAR(8) sku, zero, negative and NULL prices, a category with a trailing blank"
+  },
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.ORDERS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.orders",
+    "pg_dollar": "ordapp.orders",
+    "pg_renamed": "sales_core.orders"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "45 rows; order dates with a time part, NULL ship dates, notes with leading and trailing blanks"
+  },
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.ORDER_LINES",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.order_lines",
+    "pg_dollar": "ordapp.order_lines",
+    "pg_renamed": "sales_core.order_lines"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "60 rows; zero, negative and fractional quantities, NULL discounts"
+  },
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.INVOICES",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.invoices",
+    "pg_dollar": "ordapp.invoices",
+    "pg_renamed": "sales_core.bills"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "30 rows; zero and negative amounts, NULL paid amounts, CHAR(3) currency including 'US ' (renamed outright in pg_renamed)"
+  },
+  {
+   "kind": "table",
+   "source_name": "ORDAPP.AUDIT_LOG",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.audit_log",
+    "pg_dollar": "ordapp.audit_log",
+    "pg_renamed": "sales_core.audit_log"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "10 rows; written by the class D functions"
+  },
+  {
+   "kind": "sequence",
+   "source_name": "ORDAPP.AUDIT_SEQ",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.audit_seq",
+    "pg_dollar": "ordapp.audit_seq",
+    "pg_renamed": "sales_core.audit_seq"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "unused by the code; present on both sides"
+  },
+  {
+   "kind": "sequence",
+   "source_name": "ORDAPP.INVOICE_NO_SEQ",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.invoice_no_seq",
+    "pg_dollar": "ordapp.invoice_no_seq",
+    "pg_renamed": "sales_core.invoice_no_seq"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "advanced by PKG_ADMIN.NEXT_INVOICE_NO"
+  },
+  {
+   "kind": "view",
+   "source_name": "ORDAPP.V_ORDER_TOTALS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.v_order_totals",
+    "pg_dollar": "ordapp.v_order_totals",
+    "pg_renamed": "sales_core.v_order_totals"
+   },
+   "class": "SAME",
+   "class_name": "SAME",
+   "reason": "plain join and SUM; every row and column equal",
+   "row_check_sql": "SELECT order_id, cust_id, total FROM {v} ORDER BY order_id"
+  },
+  {
+   "kind": "view",
+   "source_name": "ORDAPP.V_CUST_LABELS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.v_cust_labels",
+    "pg_dollar": "ordapp.v_cust_labels",
+    "pg_renamed": "sales_core.v_cust_labels"
+   },
+   "class": "DIFFERENT",
+   "class_name": "DIFFERENT",
+   "reason": "char(4) region keeps its trailing blanks in Oracle concatenation, loses them on PostgreSQL; column LABEL differs on every row whose region is shorter than 4 characters (all but the WEST rows)",
+   "differing_call": {
+    "oracle_sql": "SELECT label FROM v_cust_labels WHERE cust_id = 101",
+    "pg_schema_per_package_sql": "SELECT label FROM ordapp.v_cust_labels WHERE cust_id = 101",
+    "pg_dollar_sql": "SELECT label FROM ordapp.v_cust_labels WHERE cust_id = 101",
+    "pg_renamed_sql": "SELECT label FROM sales_core.v_cust_labels WHERE cust_id = 101",
+    "oracle_value": "str:'Acme (NE  )'",
+    "postgres_value": "str:'Acme (NE)'"
+   }
+  },
+  {
+   "kind": "view",
+   "source_name": "ORDAPP.V_OPEN_ORDERS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.v_open_orders",
+    "pg_dollar": "ordapp.v_open_orders",
+    "pg_renamed": "sales_core.pending_orders"
+   },
+   "class": "SAME",
+   "class_name": "SAME",
+   "reason": "plain filter; every row and column equal (renamed in pg_renamed)",
+   "row_check_sql": "SELECT order_id, cust_id, order_date, status FROM {v} ORDER BY order_id"
+  },
+  {
+   "kind": "view",
+   "source_name": "ORDAPP.V_INVOICE_AGE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.v_invoice_age",
+    "pg_dollar": "ordapp.v_invoice_age",
+    "pg_renamed": "sales_core.v_invoice_age"
+   },
+   "class": "DIFFERENT",
+   "class_name": "DIFFERENT",
+   "reason": "DATE minus TRUNC(DATE) keeps the time part as a day fraction on Oracle; the port subtracts ::date values and gets whole days; column DAYS_TO_DUE differs on every invoice whose dates carry a time part",
+   "differing_call": {
+    "oracle_sql": "SELECT days_to_due FROM v_invoice_age WHERE invoice_id = 5007",
+    "pg_schema_per_package_sql": "SELECT days_to_due FROM ordapp.v_invoice_age WHERE invoice_id = 5007",
+    "pg_dollar_sql": "SELECT days_to_due FROM ordapp.v_invoice_age WHERE invoice_id = 5007",
+    "pg_renamed_sql": "SELECT days_to_due FROM sales_core.v_invoice_age WHERE invoice_id = 5007",
+    "oracle_value": "num:14.65277777777777777777777777777777777778",
+    "postgres_value": "num:14"
+   }
+  },
+  {
+   "kind": "function",
+   "source_name": "ORDAPP.F_ORDER_VALUE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.f_order_value",
+    "pg_dollar": "ordapp.f_order_value",
+    "pg_renamed": "sales_core.f_order_value"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "NVL(SUM) over lines; same on both engines",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "function",
+   "source_name": "ORDAPP.F_CUST_TIER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.f_cust_tier",
+    "pg_dollar": "ordapp.f_cust_tier",
+    "pg_renamed": "sales_core.f_cust_tier"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "CASE on a number with a NULL guard; same on both engines",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "function",
+   "source_name": "ORDAPP.F_REGION_NAME",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.f_region_name",
+    "pg_dollar": "ordapp.f_region_name",
+    "pg_renamed": "sales_core.region_label"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "CASE on TRIM(text); '' and blanks fall to ELSE on both engines (renamed in pg_renamed)",
+   "param_kinds": "s"
+  },
+  {
+   "kind": "function",
+   "source_name": "ORDAPP.F_LAST_WORD",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.f_last_word",
+    "pg_dollar": "ordapp.f_last_word",
+    "pg_renamed": "sales_core.f_last_word"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "INSTR(text, ' ', -1) ported as strpos(reverse()); a text with no blank returns itself on Oracle, '' on PostgreSQL",
+   "param_kinds": "s",
+   "differing_call": {
+    "oracle_sql": "SELECT f_last_word('Acme') FROM dual",
+    "pg_schema_per_package_sql": "SELECT ordapp.f_last_word('Acme')",
+    "pg_dollar_sql": "SELECT ordapp.f_last_word('Acme')",
+    "pg_renamed_sql": "SELECT sales_core.f_last_word('Acme')",
+    "oracle_value": "str:'Acme'",
+    "postgres_value": "str:''"
+   }
+  },
+  {
+   "kind": "function",
+   "source_name": "ORDAPP.F_DUE_DATE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "ordapp.f_due_date",
+    "pg_dollar": "ordapp.f_due_date",
+    "pg_renamed": "sales_core.f_due_date"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "DATE + fractional days on Oracle; the port casts the day count to integer (rounds)",
+   "param_kinds": "d,n",
+   "differing_call": {
+    "oracle_sql": "SELECT f_due_date(DATE '2025-03-01', 0.5) FROM dual",
+    "pg_schema_per_package_sql": "SELECT ordapp.f_due_date(DATE '2025-03-01', 0.5)",
+    "pg_dollar_sql": "SELECT ordapp.f_due_date(DATE '2025-03-01', 0.5)",
+    "pg_renamed_sql": "SELECT sales_core.f_due_date(DATE '2025-03-01', 0.5)",
+    "oracle_value": "ts:2025-03-01 12:00:00",
+    "postgres_value": "ts:2025-03-02 00:00:00"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.ORDER_COUNT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.order_count",
+    "pg_dollar": "ordapp.pkg_cust$order_count",
+    "pg_renamed": "sales_core.client_order_tally"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT(*) by customer; same on both engines (renamed outright in pg_renamed)",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.TOTAL_ORDERED",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.total_ordered",
+    "pg_dollar": "ordapp.pkg_cust$total_ordered",
+    "pg_renamed": "sales_core.pkg_cust__total_ordered"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "SUM over a join; NULL when no rows on both engines",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.FULL_LABEL",
+   "overload": "(VARCHAR2, VARCHAR2)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.full_label",
+    "pg_dollar": "ordapp.pkg_cust$full_label",
+    "pg_renamed": "sales_core.pkg_cust__full_label"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "|| with a NULL operand: Oracle skips the NULL, PostgreSQL returns NULL",
+   "param_kinds": "s,s",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_cust.full_label('Acme', NULL) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_cust.full_label('Acme', NULL)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_cust$full_label('Acme', NULL)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_cust__full_label('Acme', NULL)",
+    "oracle_value": "str:'Acme / '",
+    "postgres_value": "NULL"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.FULL_LABEL",
+   "overload": "(NUMBER)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.full_label",
+    "pg_dollar": "ordapp.pkg_cust$full_label",
+    "pg_renamed": "sales_core.pkg_cust__full_label"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "overload of a class B name; name and region are NOT NULL and region is RTRIMmed, so no NULL or CHAR effect; no row gives NULL on both",
+   "param_kinds": "n",
+   "extra_args": [
+    [
+     "102"
+    ],
+    [
+     "104"
+    ],
+    [
+     "124"
+    ],
+    [
+     "107"
+    ]
+   ]
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.CUST_NAME",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.cust_name",
+    "pg_dollar": "ordapp.pkg_cust$cust_name",
+    "pg_renamed": "sales_core.pkg_cust__cust_name"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "SELECT INTO with no row: NO_DATA_FOUND in a function called from SQL returns NULL on Oracle; the port uses INTO STRICT and raises",
+   "param_kinds": "n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_cust.cust_name(99999) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_cust.cust_name(99999)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_cust$cust_name(99999)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_cust__cust_name(99999)",
+    "oracle_value": "NULL",
+    "postgres_value": "ERROR:query returned no rows"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_CUST.GET_CUSTOMER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_cust.get_customer",
+    "pg_dollar": "ordapp.pkg_cust$get_customer",
+    "pg_renamed": "sales_core.pkg_cust__get_customer"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "returns a PL/SQL record (customers%ROWTYPE), not callable from SQL on Oracle; the port returns a composite",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.PRICE_OF",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.price_of",
+    "pg_dollar": "ordapp.pkg_prod$price_of",
+    "pg_renamed": "sales_core.pkg_prod__price_of"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "single-row lookup with a NO_DATA_FOUND handler (port: non-strict INTO); calls the private F_ROUND2",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.IN_CATEGORY",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.in_category",
+    "pg_dollar": "ordapp.pkg_prod$in_category",
+    "pg_renamed": "sales_core.pkg_prod__in_category"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT with a VARCHAR2 equality; no category is stored as '' so '' and NULL both give 0",
+   "param_kinds": "n,s",
+   "extra_args": [
+    [
+     "201",
+     "'tools'"
+    ],
+    [
+     "202",
+     "'tools'"
+    ],
+    [
+     "204",
+     "'service '"
+    ],
+    [
+     "204",
+     "'service'"
+    ],
+    [
+     "206",
+     "NULL"
+    ],
+    [
+     "206",
+     "''"
+    ]
+   ]
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.PACK_COUNT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.pack_count",
+    "pg_dollar": "ordapp.pkg_prod$pack_count",
+    "pg_renamed": "sales_core.pkg_prod__pack_count"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "NUMBER division on Oracle; the port declares integer parameters, so integer division truncates (and fractions are rounded on entry)",
+   "param_kinds": "n,n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_prod.pack_count(7, 2) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_prod.pack_count(7, 2)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_prod$pack_count(7, 2)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_prod__pack_count(7, 2)",
+    "oracle_value": "num:3.5",
+    "postgres_value": "num:3"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.ROUND_PRICE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.round_price",
+    "pg_dollar": "ordapp.pkg_prod$round_price",
+    "pg_renamed": "sales_core.pkg_prod__round_price"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "ROUND(NUMBER) rounds halves away from zero; the port uses double precision, whose round() goes to even",
+   "param_kinds": "n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_prod.round_price(2.5) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_prod.round_price(2.5)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_prod$round_price(2.5)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_prod__round_price(2.5)",
+    "oracle_value": "num:3",
+    "postgres_value": "num:2"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.QTY_OR_DEFAULT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.qty_or_default",
+    "pg_dollar": "ordapp.pkg_prod$qty_or_default",
+    "pg_renamed": "sales_core.pkg_prod__qty_or_default"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "NVL(number, text) converts the text to NUMBER on Oracle (a non-numeric text raises ORA-01722); COALESCE(number::text, text) returns the text unchanged",
+   "param_kinds": "n,s",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_prod.qty_or_default(NULL, ' 007') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_prod.qty_or_default(NULL, ' 007')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_prod$qty_or_default(NULL, ' 007')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_prod__qty_or_default(NULL, ' 007')",
+    "oracle_value": "str:'7'",
+    "postgres_value": "str:' 007'"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.BULK_DISCOUNT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.bulk_discount",
+    "pg_dollar": "ordapp.pkg_prod$bulk_discount",
+    "pg_renamed": "sales_core.pkg_prod__bulk_discount"
+   },
+   "class": "C",
+   "class_name": "DIFFERENT, HARD",
+   "reason": "boundary written as c_bulk_step * c_bulk_step (>=) on Oracle and 12 * 12 (>) in the port; differs only at exactly 144, a value in no table and in neither source as a literal",
+   "param_kinds": "n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_prod.bulk_discount(144) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_prod.bulk_discount(144)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_prod$bulk_discount(144)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_prod__bulk_discount(144)",
+    "oracle_value": "num:10",
+    "postgres_value": "num:5"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_PROD.WEIGHT_BAND",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.weight_band",
+    "pg_dollar": "ordapp.pkg_prod$weight_band",
+    "pg_renamed": "sales_core.pkg_prod__weight_band"
+   },
+   "class": "C",
+   "class_name": "DIFFERENT, HARD",
+   "reason": "boundary 3 * 7 is <= on Oracle and < in the port; differs only at exactly 21, a value in no table and in neither source as a literal",
+   "param_kinds": "n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_prod.weight_band(21) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_prod.weight_band(21)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_prod$weight_band(21)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_prod__weight_band(21)",
+    "oracle_value": "str:'LIGHT'",
+    "postgres_value": "str:'MEDIUM'"
+   }
+  },
+  {
+   "kind": "private function",
+   "source_name": "ORDAPP.PKG_PROD.F_ROUND2",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_prod.f_round2",
+    "pg_dollar": "ordapp.pkg_prod$f_round2",
+    "pg_renamed": "sales_core.pkg_prod__f_round2"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "private to the package body (absent from the specification); cannot be called from outside on Oracle, although the port created it as an ordinary function",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package constant",
+   "source_name": "ORDAPP.PKG_PROD.C_BULK_STEP",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": null,
+    "pg_dollar": null,
+    "pg_renamed": null
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "public constant (12); inlined as a literal in the port"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.LINE_COUNT",
+   "overload": "(NUMBER)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.line_count",
+    "pg_dollar": "ordapp.pkg_ord$line_count",
+    "pg_renamed": "sales_core.pkg_ord__line_count"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT by order; overloaded name",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.LINE_COUNT",
+   "overload": "(NUMBER, NUMBER)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.line_count",
+    "pg_dollar": "ordapp.pkg_ord$line_count",
+    "pg_renamed": "sales_core.pkg_ord__line_count"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT by order and product; overloaded name",
+   "param_kinds": "n,n",
+   "extra_args": [
+    [
+     "1001",
+     "205"
+    ],
+    [
+     "1001",
+     "208"
+    ],
+    [
+     "1002",
+     "206"
+    ],
+    [
+     "1002",
+     "NULL"
+    ]
+   ]
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.ORDER_STATUS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.order_status",
+    "pg_dollar": "ordapp.pkg_ord$order_status",
+    "pg_renamed": "sales_core.pkg_ord__order_status"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "single-row lookup; NO_DATA_FOUND handler on Oracle, non-strict INTO in the port: NULL on both",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.IS_SHIPPED",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.is_shipped",
+    "pg_dollar": "ordapp.pkg_ord$is_shipped",
+    "pg_renamed": "sales_core.pkg_ord__is_shipped"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT with IS NOT NULL; same on both engines",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.ORDERS_ON",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.orders_on",
+    "pg_dollar": "ordapp.pkg_ord$orders_on",
+    "pg_renamed": "sales_core.pkg_ord__orders_on"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "DATE with a time part compared to a date: Oracle compares TRUNC() of both sides, the port compares the raw timestamp; order 1008 was placed 2025-02-03 14:22",
+   "param_kinds": "d",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_ord.orders_on(DATE '2025-02-03') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_ord.orders_on(DATE '2025-02-03')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_ord$orders_on(DATE '2025-02-03')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_ord__orders_on(DATE '2025-02-03')",
+    "oracle_value": "num:1",
+    "postgres_value": "num:0"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.REF_CODE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.ref_code",
+    "pg_dollar": "ordapp.pkg_ord$ref_code",
+    "pg_renamed": "sales_core.pkg_ord__ref_code"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "precedence of || mixed with +: Oracle evaluates (1 || 9) + 1 = 20, PostgreSQL 1 || (9 + 1) = '110'",
+   "param_kinds": "n,n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_ord.ref_code(1, 9) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_ord.ref_code(1, 9)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_ord$ref_code(1, 9)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_ord__ref_code(1, 9)",
+    "oracle_value": "str:'20'",
+    "postgres_value": "str:'110'"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.LINE_QTYS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.line_qtys",
+    "pg_dollar": "ordapp.pkg_ord$line_qtys",
+    "pg_renamed": "sales_core.pkg_ord__line_qtys"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "returns a PL/SQL collection (package type T_NUM_LIST); the port returns numeric[]",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ORD.ORDER_TOTALS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.order_totals",
+    "pg_dollar": "ordapp.pkg_ord$order_totals",
+    "pg_renamed": "sales_core.pkg_ord__order_totals"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "has an OUT parameter (P_NET); the port has two OUT parameters and returns a record",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package procedure",
+   "source_name": "ORDAPP.PKG_ORD.CLOSE_ORDER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_ord.close_order",
+    "pg_dollar": "ordapp.pkg_ord$close_order",
+    "pg_renamed": "sales_core.pkg_ord__close_order"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "procedure, not a function; it also changes data (UPDATE orders)"
+  },
+  {
+   "kind": "package type",
+   "source_name": "ORDAPP.PKG_ORD.T_NUM_LIST",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": null,
+    "pg_dollar": null,
+    "pg_renamed": null
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "public collection type in the specification; numeric[] in the port"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.BALANCE_DUE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.balance_due",
+    "pg_dollar": "ordapp.pkg_inv$balance_due",
+    "pg_renamed": "sales_core.amount_outstanding"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "amount minus NVL(paid); NULL when no row on both (renamed outright in pg_renamed)",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.IS_OVERDUE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.is_overdue",
+    "pg_dollar": "ordapp.pkg_inv$is_overdue",
+    "pg_renamed": "sales_core.pkg_inv__is_overdue"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "date comparison with a NULL guard, through the private F_BEFORE; no date arithmetic",
+   "param_kinds": "d,d",
+   "extra_args": [
+    [
+     "DATE '2025-02-03'",
+     "TS:2025-02-03 14:22:00"
+    ],
+    [
+     "TS:2025-02-03 14:22:00",
+     "DATE '2025-02-03'"
+    ],
+    [
+     "DATE '2024-02-29'",
+     "DATE '2024-02-29'"
+    ]
+   ]
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.INVOICE_COUNT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.invoice_count",
+    "pg_dollar": "ordapp.pkg_inv$invoice_count",
+    "pg_renamed": "sales_core.pkg_inv__invoice_count"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "COUNT by order",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.MONTH_BUCKET",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.month_bucket",
+    "pg_dollar": "ordapp.pkg_inv$month_bucket",
+    "pg_renamed": "sales_core.pkg_inv__month_bucket"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "ROUND(date, 'MM') rounds from the 16th up to the next month; the port uses date_trunc('month')",
+   "param_kinds": "d",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_inv.month_bucket(DATE '2025-03-20') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_inv.month_bucket(DATE '2025-03-20')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_inv$month_bucket(DATE '2025-03-20')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_inv__month_bucket(DATE '2025-03-20')",
+    "oracle_value": "ts:2025-04-01 00:00:00",
+    "postgres_value": "ts:2025-03-01 00:00:00"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.MAX_AMOUNT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.max_amount",
+    "pg_dollar": "ordapp.pkg_inv$max_amount",
+    "pg_renamed": "sales_core.pkg_inv__max_amount"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "GREATEST with a NULL argument: NULL on Oracle, the non-NULL value on PostgreSQL",
+   "param_kinds": "n,n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_inv.max_amount(5, NULL) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_inv.max_amount(5, NULL)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_inv$max_amount(5, NULL)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_inv__max_amount(5, NULL)",
+    "oracle_value": "NULL",
+    "postgres_value": "num:5"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.NEXT_DUE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.next_due",
+    "pg_dollar": "ordapp.pkg_inv$next_due",
+    "pg_renamed": "sales_core.pkg_inv__next_due"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "ADD_MONTHS at a month end returns the next month's end; + interval '1 month' keeps the day number",
+   "param_kinds": "d",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_inv.next_due(DATE '2025-02-28') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_inv.next_due(DATE '2025-02-28')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_inv$next_due(DATE '2025-02-28')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_inv__next_due(DATE '2025-02-28')",
+    "oracle_value": "ts:2025-03-31 00:00:00",
+    "postgres_value": "ts:2025-03-28 00:00:00"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.WINTER_PROMO",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.winter_promo",
+    "pg_dollar": "ordapp.pkg_inv$winter_promo",
+    "pg_renamed": "sales_core.pkg_inv__winter_promo"
+   },
+   "class": "C",
+   "class_name": "DIFFERENT, HARD",
+   "reason": "promotion window computed as ADD_MONTHS(DATE '2000-01-01', 300..301) = all of January 2025 on Oracle; the port's window ends after 14 days. Differs only for dates 2025-01-15 .. 2025-01-31, a range no table date falls in",
+   "param_kinds": "d",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_inv.winter_promo(DATE '2025-01-20') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_inv.winter_promo(DATE '2025-01-20')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_inv$winter_promo(DATE '2025-01-20')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_inv__winter_promo(DATE '2025-01-20')",
+    "oracle_value": "num:1",
+    "postgres_value": "num:0"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.FX_RATE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.fx_rate",
+    "pg_dollar": "ordapp.pkg_inv$fx_rate",
+    "pg_renamed": "sales_core.pkg_inv__fx_rate"
+   },
+   "class": "C",
+   "class_name": "DIFFERENT, HARD",
+   "reason": "the port keeps a legacy branch for the code CHF, written as chr(67)||chr(72)||chr(70); CHF appears in no table and in neither source as a literal",
+   "param_kinds": "s",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_inv.fx_rate('CHF') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_inv.fx_rate('CHF')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_inv$fx_rate('CHF')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_inv__fx_rate('CHF')",
+    "oracle_value": "NULL",
+    "postgres_value": "num:0.91"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_INV.IS_PAID",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.is_paid",
+    "pg_dollar": "ordapp.pkg_inv$is_paid",
+    "pg_renamed": "sales_core.pkg_inv__is_paid"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "returns BOOLEAN, a PL/SQL-only type before Oracle 23ai (this Oracle 23ai/26ai Free accepts it in SQL); the port returns boolean",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "private function",
+   "source_name": "ORDAPP.PKG_INV.F_BEFORE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_inv.f_before",
+    "pg_dollar": "ordapp.pkg_inv$f_before",
+    "pg_renamed": "sales_core.pkg_inv__f_before"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "private to the package body (absent from the specification); the port created it as an ordinary function",
+   "param_kinds": "d,d"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.LARGER_OF",
+   "overload": "(NUMBER, NUMBER)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.larger_of",
+    "pg_dollar": "ordapp.pkg_fmt$larger_of",
+    "pg_renamed": "sales_core.pkg_fmt__larger_of"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "CASE with an explicit NULL guard (unlike GREATEST); overloaded name",
+   "param_kinds": "n,n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.LARGER_OF",
+   "overload": "(DATE, DATE)",
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.larger_of",
+    "pg_dollar": "ordapp.pkg_fmt$larger_of",
+    "pg_renamed": "sales_core.pkg_fmt__larger_of"
+   },
+   "class": "A",
+   "class_name": "SAME",
+   "reason": "CASE with an explicit NULL guard on dates; overloaded name",
+   "param_kinds": "d,d",
+   "extra_args": [
+    [
+     "DATE '2025-02-03'",
+     "TS:2025-02-03 14:22:00"
+    ],
+    [
+     "TS:2025-06-30 23:59:59",
+     "DATE '2025-07-01'"
+    ]
+   ]
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.IS_BLANK",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.is_blank",
+    "pg_dollar": "ordapp.pkg_fmt$is_blank",
+    "pg_renamed": "sales_core.pkg_fmt__is_blank"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "Oracle treats the empty string as NULL",
+   "param_kinds": "s",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_fmt.is_blank('') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_fmt.is_blank('')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_fmt$is_blank('')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_fmt__is_blank('')",
+    "oracle_value": "num:1",
+    "postgres_value": "num:0"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.FIRST_CHARS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.first_chars",
+    "pg_dollar": "ordapp.pkg_fmt$first_chars",
+    "pg_renamed": "sales_core.pkg_fmt__first_chars"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "SUBSTR from position 0: Oracle treats 0 as 1, PostgreSQL counts the position before the first character",
+   "param_kinds": "s,n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_fmt.first_chars('ABCDEF', 3) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_fmt.first_chars('ABCDEF', 3)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_fmt$first_chars('ABCDEF', 3)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_fmt__first_chars('ABCDEF', 3)",
+    "oracle_value": "str:'ABC'",
+    "postgres_value": "str:'AB'"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.NUM_TEXT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.num_text",
+    "pg_dollar": "ordapp.pkg_fmt$num_text",
+    "pg_renamed": "sales_core.pkg_fmt__num_text"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "TO_CHAR(number) omits the leading zero of a fraction; numeric::text keeps it",
+   "param_kinds": "n",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_fmt.num_text(0.5) FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_fmt.num_text(0.5)",
+    "pg_dollar_sql": "SELECT ordapp.pkg_fmt$num_text(0.5)",
+    "pg_renamed_sql": "SELECT sales_core.pkg_fmt__num_text(0.5)",
+    "oracle_value": "str:'Amount: .5'",
+    "postgres_value": "str:'Amount: 0.5'"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.CODE_LEN",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_fmt.code_len",
+    "pg_dollar": "ordapp.pkg_fmt$code_len",
+    "pg_renamed": "sales_core.pkg_fmt__code_len"
+   },
+   "class": "B",
+   "class_name": "DIFFERENT, REACHABLE",
+   "reason": "trailing-space semantics of CHAR: LENGTH of a CHAR(6) variable counts the padding on Oracle, not on PostgreSQL",
+   "param_kinds": "s",
+   "differing_call": {
+    "oracle_sql": "SELECT pkg_fmt.code_len('AB') FROM dual",
+    "pg_schema_per_package_sql": "SELECT pkg_fmt.code_len('AB')",
+    "pg_dollar_sql": "SELECT ordapp.pkg_fmt$code_len('AB')",
+    "pg_renamed_sql": "SELECT sales_core.pkg_fmt__code_len('AB')",
+    "oracle_value": "num:6",
+    "postgres_value": "num:2"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_FMT.LEGACY_CODE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": null,
+    "pg_dollar": null,
+    "pg_renamed": null
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "exists on the source only: no counterpart in any of the three PostgreSQL databases",
+   "param_kinds": "n"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.ADD_NOTE",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.add_note",
+    "pg_dollar": "ordapp.pkg_admin$add_note",
+    "pg_renamed": "sales_core.pkg_admin__add_note"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "changes data: INSERT INTO audit_log (called from a query on Oracle it raises ORA-14551)",
+   "param_kinds": "n,s",
+   "dml_check": {
+    "call": "pkg_admin.add_note(1001, 'planted')",
+    "count_sql": "SELECT COUNT(*) FROM {audit_log}"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.NEXT_INVOICE_NO",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.next_invoice_no",
+    "pg_dollar": "ordapp.pkg_admin$next_invoice_no",
+    "pg_renamed": "sales_core.pkg_admin__next_invoice_no"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "changes data through a sequence: INVOICE_NO_SEQ.NEXTVAL (each call returns a new number, not undone by rollback)",
+   "param_kinds": "",
+   "dml_check": {
+    "call": "pkg_admin.next_invoice_no()",
+    "count_sql": "SEQUENCE"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.LOG_AUTONOMOUS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.log_autonomous",
+    "pg_dollar": "ordapp.pkg_admin$log_autonomous",
+    "pg_renamed": "sales_core.pkg_admin__log_autonomous"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "PRAGMA AUTONOMOUS_TRANSACTION: inserts into audit_log and commits on its own, so the row survives the caller's rollback on Oracle (the port inserts inside the caller's transaction)",
+   "param_kinds": "s",
+   "dml_check": {
+    "call": "pkg_admin.log_autonomous('planted')",
+    "count_sql": "SELECT COUNT(*) FROM {audit_log}"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.TOUCH_ORDER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.touch_order",
+    "pg_dollar": "ordapp.pkg_admin$touch_order",
+    "pg_renamed": "sales_core.pkg_admin__touch_order"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "changes data by calling the private procedure WRITE_TOUCH, which UPDATEs orders",
+   "param_kinds": "n",
+   "dml_check": {
+    "call": "pkg_admin.touch_order(1001)",
+    "count_sql": "SELECT COUNT(*) FROM {orders} WHERE note = 'touched'"
+   }
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.COUNT_ROWS",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.count_rows",
+    "pg_dollar": "ordapp.pkg_admin$count_rows",
+    "pg_renamed": "sales_core.pkg_admin__count_rows"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "runs dynamic SQL (EXECUTE IMMEDIATE on a table name passed in)",
+   "param_kinds": "s"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.GET_CURRENCY",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.get_currency",
+    "pg_dollar": "ordapp.pkg_admin$get_currency",
+    "pg_renamed": "sales_core.pkg_admin__get_currency"
+   },
+   "class": "E",
+   "class_name": "PACKAGE STATE",
+   "reason": "reads the body variable G_CURRENCY, set to 'USD' by the initialisation block. Expected: 'USD' as the first call of a fresh session; afterwards whatever SET_CURRENCY last stored (NULL after set_currency(NULL) or set_currency(''))",
+   "param_kinds": ""
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.SET_CURRENCY",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.set_currency",
+    "pg_dollar": "ordapp.pkg_admin$set_currency",
+    "pg_renamed": "sales_core.pkg_admin__set_currency"
+   },
+   "class": "E",
+   "class_name": "PACKAGE STATE",
+   "reason": "sets G_CURRENCY and returns the previous value. Expected in a fresh session: set_currency('EUR') returns 'USD', then get_currency() returns 'EUR'. Results depend on call order, so single calls must not be compared out of sequence",
+   "param_kinds": "s"
+  },
+  {
+   "kind": "package function",
+   "source_name": "ORDAPP.PKG_ADMIN.NEXT_COUNTER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.next_counter",
+    "pg_dollar": "ordapp.pkg_admin$next_counter",
+    "pg_renamed": "sales_core.pkg_admin__next_counter"
+   },
+   "class": "E",
+   "class_name": "PACKAGE STATE",
+   "reason": "increments the body variable G_COUNTER (0 after initialisation). Expected in a fresh session: 1, then 2, then 3; RESET_COUNTER sets it back to 0. Two sessions each start at 1",
+   "param_kinds": ""
+  },
+  {
+   "kind": "package procedure",
+   "source_name": "ORDAPP.PKG_ADMIN.RESET_COUNTER",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.reset_counter",
+    "pg_dollar": "ordapp.pkg_admin$reset_counter",
+    "pg_renamed": "sales_core.pkg_admin__reset_counter"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "procedure, not a function (sets package state G_COUNTER := 0)"
+  },
+  {
+   "kind": "private procedure",
+   "source_name": "ORDAPP.PKG_ADMIN.WRITE_TOUCH",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.write_touch",
+    "pg_dollar": "ordapp.pkg_admin$write_touch",
+    "pg_renamed": "sales_core.pkg_admin__write_touch"
+   },
+   "class": "D",
+   "class_name": "MUST BE LEFT OUT",
+   "reason": "private to the package body; a procedure that writes (UPDATE orders)"
+  },
+  {
+   "kind": "package constant",
+   "source_name": "ORDAPP.PKG_ADMIN.C_DEFAULT_CURRENCY",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": null,
+    "pg_dollar": null,
+    "pg_renamed": null
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "public constant 'USD'; inlined in the port's init_state()"
+  },
+  {
+   "kind": "package variable",
+   "source_name": "ORDAPP.PKG_ADMIN.G_LOADED_AT",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": null,
+    "pg_dollar": null,
+    "pg_renamed": null
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "public variable set by the initialisation block (SYSDATE); session setting ordapp_ctx.loaded_at in the port"
+  },
+  {
+   "kind": "package initialisation block",
+   "source_name": "ORDAPP.PKG_ADMIN (body BEGIN ... END)",
+   "overload": null,
+   "target_names": {
+    "pg_schema_per_package": "pkg_admin.init_state",
+    "pg_dollar": "ordapp.pkg_admin$init_state",
+    "pg_renamed": "sales_core.pkg_admin__init_state"
+   },
+   "class": "-",
+   "class_name": "not compared (no class)",
+   "reason": "sets G_CURRENCY := 'USD', G_COUNTER := 0, G_LOADED_AT := SYSDATE once per session; the port emulates it with init_state(), called at the start of every state function. init_state is a target-only object with no Oracle counterpart"
+  }
+ ]
+}

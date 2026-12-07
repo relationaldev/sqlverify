@@ -1,0 +1,17 @@
+# Made only from the planted estate's pairs.tsv and its schema name.
+[schemas]
+ORDAPP = "sales_core"
+
+[tables]
+CUSTOMERS = "clients"
+INVOICES = "bills"
+
+[views]
+V_OPEN_ORDERS = "pending_orders"
+
+[functions]
+F_REGION_NAME = "region_label"
+
+[package_functions]
+"PKG_CUST.ORDER_COUNT" = "client_order_tally"
+"PKG_INV.BALANCE_DUE" = "amount_outstanding"

@@ -1,0 +1,19 @@
+# The mapping file of the hand port of oracle_packages.sql (postgres_packages.sql rendered with the convention
+# package__function in the schema shop, and the renames below), written for the verifier's tests.
+
+[schemas]
+APP = "shop"
+
+[tables]
+ITEMS = "stock_items"
+
+[views]
+V_ITEMS = "items_v"
+
+[functions]
+F_DOUBLE = "twice_it"
+
+[package_functions]
+"PKG_PRICE.NET" = "net_price_of"
+# an entry that matches nothing: reported, never ignored
+"PKG_PRICE.NO_SUCH_FUNCTION" = "nothing_here"

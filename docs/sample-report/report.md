@@ -1,18 +1,50 @@
 # sqlverify report
 
+## Sign-off summary
+
+**Not clean for sign-off.** 9 objects differ and are not accepted.
+
 | | |
 |---|---|
-| source | `mssql://sa@127.0.0.1:14339/AdventureWorks?schema=person,humanresources,production,purchasing,sales` |
+| differences not accepted | 9: humanresources.vjobcandidate (view, DIFFERENT), humanresources.vjobcandidateeducation (view, DIFFERENT), humanresources.vjobcandidateemployment (view, DIFFERENT), person.vadditionalcontactinfo (view, SHAPE), production.vproductmodelcatalogdescription (view, DIFFERENT), production.vproductmodelinstructions (view, SHAPE), sales.vpersondemographics (view, DIFFERENT), sales.vsalespersonsalesbyfiscalyears (view, DIFFERENT), sales.vstorewithdemographics (view, DIFFERENT) |
+| of them, functions where, in the calls made, only calls that pass an empty string differ | 0 |
+| calls that found those differences, arguments from | - |
+| differences accepted | 0 |
+| of them, new, changed or appeared since the last run (an administrator reviews each: its entry still accepts it) | no previous report given |
+| agreeing only under a rule | 0 objects |
+| tolerance rules in force | none |
+| since the last run | no previous report given |
+| not decided (counted apart) | 0 undefined on this data, 0 cannot tell |
+| variable by nature (their values depend on the clock or on chance: between runs only their stable part is compared) | 0 objects, of which 0 differ and are not accepted |
+| objects where floating values agreed only at the built-in tolerance | 0 (of 0 objects with floating values compared; relative tolerance 1e-09) |
+| function calls not compared | 0 set aside as too long, 0 not made (an argument does not fit) |
+| left out, not run | 1 left out (see Left out), 0 not run |
+| acceptance entries that no longer fit | 0 |
+| exit code | 1: 9 objects differ |
+| sqlverify | 0.2.0 |
+| source | `mssql://sa@127.0.0.1:14330/AdventureWorks?schema=person,humanresources,production,purchasing,sales`, Microsoft SQL Server 16.0.4325.4, Developer Edition (64-bit); database collation SQL_Latin1_General_CP1_CI_AS, compatibility level 120; schemas read: person, humanresources, production, purchasing, sales |
+| target | `postgres://postgres@127.0.0.1:54320/adventureworks?schema=person,humanresources,production,purchasing,sales`, PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation C; schemas read: person, humanresources, production, purchasing, sales |
+| run | 2026-12-07 12:16:34 UTC to 2026-12-07 12:17:16 UTC |
+| acceptance file | none |
+| mapping file | none |
+| previous report | none |
+| rows held identically | 759240 rows in 68 of 68 tables |
+
+| | |
+|---|---|
+| source | `mssql://sa@127.0.0.1:14330/AdventureWorks?schema=person,humanresources,production,purchasing,sales` |
 | source engine | Microsoft SQL Server 16.0.4325.4, Developer Edition (64-bit); database collation SQL_Latin1_General_CP1_CI_AS, compatibility level 120 |
-| target | `postgres://postgres@127.0.0.1:54339/adventureworks?schema=person,humanresources,production,purchasing,sales` |
+| target | `postgres://postgres@127.0.0.1:54320/adventureworks?schema=person,humanresources,production,purchasing,sales` |
 | target engine | PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation C |
-| run | 2026-12-05 09:41:00 UTC to 2026-12-05 09:41:41 UTC (41.0 s) |
+| run | 2026-12-07 12:16:34 UTC to 2026-12-07 12:17:16 UTC (41.3 s) |
+| session time zone | UTC (set on both sides); source: this engine has no session time zone; target reports UTC |
 | rows | copied from the source, then verified |
-| sqlverify | 0.1.0 |
+| sqlverify | 0.2.0 |
+| tolerance rules in force | none (every reading is the strict one) |
 
 ## Result
 
-Exit code **1**: something differs.
+Exit code **1**: 9 objects differ.
 
 | verdict | views | functions | meaning |
 |---|---|---|---|
@@ -29,7 +61,7 @@ Objects that differ (DIFFERENT, SHAPE, ERROR ON ONE SIDE): **9**, of which 7 wit
 
 ## Rows
 
-copied from the source, then verified in 17.6 s. Tables: identical 68. Rows held identically: 759240.
+copied from the source, then verified in 17.5 s. Tables: identical 68. Rows held identically: 759240.
 
 ## Objects that differ (9)
 
@@ -46,36 +78,30 @@ Rows: source 13, target 13; rows on one side only: source 13, target 13; columns
 | 1 | Name.Prefix | '' | NULL |
 | 1 | Name.Middle | '' | NULL |
 | 1 | Name.Suffix | '' | NULL |
-| 1 | Skills | ' I am an experienced and versatile machinist who can ope... | ' I am an experienced and versatile machinist who can ope... |
 | 1 | Addr.Type | 'Home' | NULL |
 | 1 | Addr.Loc.CountryRegion | 'US ' | NULL |
 | 1 | Addr.Loc.State | 'MI ' | NULL |
 | 1 | Addr.Loc.City | 'Saginaw' | NULL |
 | 1 | Addr.PostalCode | '53900' | NULL |
-| 1 | EMail | '[email removed]' | '[email removed]' |
 | 1 | WebSite | '' | NULL |
-| 2 | Name.Prefix | 'Mr.' | 'Mr.' |
+| 2 | Name.Prefix | '' | NULL |
 | 2 | Name.Middle | '' | NULL |
 | 2 | Name.Suffix | '' | NULL |
-| 2 | Skills | '3 years recent experience as a go-cart production line m... | '3 years recent experience as a go-cart production line m... |
-| 2 | Addr.Type | 'Home' | NULL |
+| 2 | Addr.Type | '家庭' | NULL |
 | 2 | Addr.Loc.CountryRegion | 'US ' | NULL |
-| 2 | Addr.Loc.State | 'FL ' | NULL |
-| 2 | Addr.Loc.City | 'Orlando' | NULL |
-| 2 | Addr.PostalCode | '37811' | NULL |
-| 2 | EMail | '[email removed]' | '[email removed]' |
-| 2 | WebSite | 'http://www.Wingtiptoys.com' | 'http://www.Wingtiptoys.com' |
-| 3 | Name.Prefix | 'Mr.' | 'Mr.' |
+| 2 | Addr.Loc.State | 'CO ' | NULL |
+| 2 | Addr.Loc.City | 'Denver' | NULL |
+| 2 | Addr.PostalCode | '80521' | NULL |
+| 2 | WebSite | '' | NULL |
 | 3 | Name.Middle | '' | NULL |
 | 3 | Name.Suffix | '' | NULL |
-| 3 | Skills | ' Expert in C# and Visual Basic 6.0. 7 years experience i... | ' Expert in C# and Visual Basic 6.0. 7 years experience i... |
-| 3 | Addr.Type | 'Home' | NULL |
-| 3 | Addr.Loc.CountryRegion | 'US ' | NULL |
-| 3 | Addr.Loc.State | 'WA ' | NULL |
-| 3 | Addr.Loc.City | 'Issaquah' | NULL |
-| 3 | Addr.PostalCode | '89027' | NULL |
-| 3 | EMail | '[email removed]' | '[email removed]' |
-| 3 | WebSite | 'http://www.TreyResearch.net' | 'http://www.TreyResearch.net' |
+| 3 | Addr.Type | 'บ้าน ' | NULL |
+| 3 | Addr.Loc.CountryRegion | 'ประเทศไทย ' | NULL |
+| 3 | Addr.Loc.State | 'กรุงเทพมหานคร ' | NULL |
+| 3 | Addr.Loc.City | 'ราชเทว' | NULL |
+| 3 | Addr.PostalCode | '10400' | NULL |
+| 3 | EMail | '' | NULL |
+| 3 | WebSite | '' | NULL |
 
 ### humanresources.vjobcandidateeducation (view): DIFFERENT
 
@@ -98,34 +124,34 @@ Rows: source 16, target 16; rows on one side only: source 16, target 16; columns
 | 1 | Edu.Loc.CountryRegion | 'US ' | NULL |
 | 1 | Edu.Loc.State | 'IA ' | NULL |
 | 1 | Edu.Loc.City | 'Ames' | NULL |
-| 2 | Edu.Level | 'Bachelor' | NULL |
-| 2 | Edu.StartDate | 1993-09-04 00:00:00 | NULL |
-| 2 | Edu.EndDate | 1997-06-03 00:00:00 | NULL |
-| 2 | Edu.Degree | 'Bachelor of Science' | NULL |
-| 2 | Edu.Major | 'Industrial Engineering' | NULL |
+| 2 | Edu.Level | '学士' | NULL |
+| 2 | Edu.StartDate | 1990-09-05 00:00:00 | NULL |
+| 2 | Edu.EndDate | 1994-05-22 00:00:00 | NULL |
+| 2 | Edu.Degree | '理学士' | NULL |
+| 2 | Edu.Major | '机械工程' | NULL |
 | 2 | Edu.Minor | '' | NULL |
-| 2 | Edu.GPA | '3.4' | NULL |
+| 2 | Edu.GPA | '3.2' | NULL |
 | 2 | Edu.GPAScale | '4' | NULL |
-| 2 | Edu.School | 'Everglades State College' | NULL |
+| 2 | Edu.School | 'Midwest State University' | NULL |
 | 2 | Edu.Loc.CountryRegion | 'US ' | NULL |
-| 2 | Edu.Loc.State | 'FL ' | NULL |
-| 2 | Edu.Loc.City | 'Tampa Bay' | NULL |
-| 3 | Edu.Level | 'High School' | NULL |
-| 3 | Edu.StartDate | 1989-08-27 00:00:00 | NULL |
-| 3 | Edu.EndDate | 1993-06-12 00:00:00 | NULL |
-| 3 | Edu.Degree | 'Diploma' | NULL |
-| 3 | Edu.Major | '' | NULL |
+| 2 | Edu.Loc.State | 'IA ' | NULL |
+| 2 | Edu.Loc.City | 'Des Moines' | NULL |
+| 3 | Edu.Level | 'ปริญญาตร' | NULL |
+| 3 | Edu.StartDate | 1986-09-03 00:00:00 | NULL |
+| 3 | Edu.EndDate | 1990-05-10 00:00:00 | NULL |
+| 3 | Edu.Degree | 'บธบ' | NULL |
+| 3 | Edu.Major | 'บริหารธุรกิจ ' | NULL |
 | 3 | Edu.Minor | '' | NULL |
-| 3 | Edu.GPA | '3.8' | NULL |
+| 3 | Edu.GPA | '3.6' | NULL |
 | 3 | Edu.GPAScale | '4' | NULL |
-| 3 | Edu.School | 'Evergreen High School' | NULL |
-| 3 | Edu.Loc.CountryRegion | 'US ' | NULL |
-| 3 | Edu.Loc.State | 'FL ' | NULL |
-| 3 | Edu.Loc.City | 'Orlando' | NULL |
+| 3 | Edu.School | 'มหาวิทยาลัยรามคำแหง' | NULL |
+| 3 | Edu.Loc.CountryRegion | 'ประเทศไทย ' | NULL |
+| 3 | Edu.Loc.State | 'กรุงเทพมหานคร' | NULL |
+| 3 | Edu.Loc.City | 'รามคำแหง' | NULL |
 
 ### humanresources.vjobcandidateemployment (view): DIFFERENT
 
-6 rows differ (6 on the source only, 6 on the target only).
+rows on one side only: 6 on the source, 6 on the target (no row of one side is a row of the other with some values changed: no column differs).
 Cause (from the cause table, `port-parallel-unnest`): several UNNEST(xpath(...)) in one select list are paired by position. Matched because the target has several UNNEST(xpath(...)) in one select list.
 
 Rows: source 30, target 30; rows on one side only: source 6, target 6; columns that differ: -.
@@ -147,10 +173,7 @@ Rows: source 6, target 6; rows on one side only: source 6, target 6; columns tha
 |---|---|---|---|
 | 1 | Saddle | 'Anatomic design and made from durable leather for a full... | ' and made from durable leather for a full-day of riding ... |
 | 1 | Pedal | 'Top-of-the-line clipless pedals with adjustable tension.' | ' clipless pedals with adjustable tension.' |
-| 1 | BikeFrame | 'Each frame is hand-crafted in our Bothell facility to th... | 'Each frame is hand-crafted in our Bothell facility to th... |
-| 2 | Saddle | 'Made from synthetic leather and features gel padding for... | 'Made from synthetic leather and features gel padding for... |
 | 2 | Pedal | 'Expanded platform so you can ride in any shoes; great fo... | ' so you can ride in any shoes; great for all-around ridi... |
-| 2 | BikeFrame | 'Our best value frame utilizing the same, ground-breaking... | 'Our best value frame utilizing the same, ground-breaking... |
 | 3 | Saddle | 'Lightweight  kevlar racing saddle.' | ' kevlar racing saddle.' |
 | 3 | Pedal | 'Top-of-the-line clipless pedals with adjustable tension.' | ' clipless pedals with adjustable tension.' |
 | 3 | BikeFrame | 'Our lightest and best quality  aluminum frame made from ... | ' aluminum frame made from the newest alloy; 			it is wel... |
@@ -165,41 +188,8 @@ Rows: source 19972, target 19972; rows on one side only: source 19972, target 19
 | row | column | source | target |
 |---|---|---|---|
 | 1 | TotalPurchaseYTD | 0 | NULL |
-| 1 | DateFirstPurchase | NULL | NULL |
-| 1 | BirthDate | NULL | NULL |
-| 1 | MaritalStatus | NULL | NULL |
-| 1 | YearlyIncome | NULL | NULL |
-| 1 | Gender | NULL | NULL |
-| 1 | TotalChildren | NULL | NULL |
-| 1 | NumberChildrenAtHome | NULL | NULL |
-| 1 | Education | NULL | NULL |
-| 1 | Occupation | NULL | NULL |
-| 1 | HomeOwnerFlag | NULL | NULL |
-| 1 | NumberCarsOwned | NULL | NULL |
 | 2 | TotalPurchaseYTD | 0 | NULL |
-| 2 | DateFirstPurchase | NULL | NULL |
-| 2 | BirthDate | NULL | NULL |
-| 2 | MaritalStatus | NULL | NULL |
-| 2 | YearlyIncome | NULL | NULL |
-| 2 | Gender | NULL | NULL |
-| 2 | TotalChildren | NULL | NULL |
-| 2 | NumberChildrenAtHome | NULL | NULL |
-| 2 | Education | NULL | NULL |
-| 2 | Occupation | NULL | NULL |
-| 2 | HomeOwnerFlag | NULL | NULL |
-| 2 | NumberCarsOwned | NULL | NULL |
 | 3 | TotalPurchaseYTD | 0 | NULL |
-| 3 | DateFirstPurchase | NULL | NULL |
-| 3 | BirthDate | NULL | NULL |
-| 3 | MaritalStatus | NULL | NULL |
-| 3 | YearlyIncome | NULL | NULL |
-| 3 | Gender | NULL | NULL |
-| 3 | TotalChildren | NULL | NULL |
-| 3 | NumberChildrenAtHome | NULL | NULL |
-| 3 | Education | NULL | NULL |
-| 3 | Occupation | NULL | NULL |
-| 3 | HomeOwnerFlag | NULL | NULL |
-| 3 | NumberCarsOwned | NULL | NULL |
 
 ### sales.vsalespersonsalesbyfiscalyears (view): DIFFERENT
 
@@ -210,11 +200,9 @@ Rows: source 14, target 14; rows on one side only: source 14, target 14; columns
 
 | row | column | source | target |
 |---|---|---|---|
-| 1 | FullName | 'Michael G Blythe' | 'Michael G Blythe' |
 | 1 | 2002 | NULL | 2399593.1525 |
 | 1 | 2003 | NULL | 3765459.2009 |
 | 1 | 2004 | NULL | 3065087.7284 |
-| 2 | FullName | 'Linda C Mitchell' | 'Linda C Mitchell' |
 | 2 | 2002 | NULL | 3013884.3922 |
 | 2 | 2003 | NULL | 4064078.2392 |
 | 2 | 2004 | NULL | 3283568.8466 |
@@ -246,10 +234,9 @@ Rows: source 10, target 19972; rows on one side only: source 7, target 19969; co
 
 | row | column | source | target |
 |---|---|---|---|
-| 1 | BusinessEntityID | 291 | 20777 |
-| 1 | FirstName | 'Gustavo' | 'Crystal' |
-| 1 | MiddleName | NULL | NULL |
-| 1 | LastName | 'Achong' | 'Hu' |
+| 1 | BusinessEntityID | 291 | 9999 |
+| 1 | FirstName | 'Gustavo' | 'Gabrielle' |
+| 1 | LastName | 'Achong' | 'Mitchell' |
 | 1 | TelephoneNumber | '425-555-1112' | NULL |
 | 1 | TelephoneSpecialInstructions | 'Call only after 5:00 p.m.' | NULL |
 | 1 | Street | '123 Oak' | NULL |
@@ -261,12 +248,12 @@ Rows: source 10, target 19972; rows on one side only: source 7, target 19969; co
 | 1 | EMailAddress | '[email removed]' | NULL |
 | 1 | EMailSpecialInstructions | 'For urgent issues, do not send e-mail. Instead use this ... | NULL |
 | 1 | EMailTelephoneNumber | '425-555-1111' | NULL |
-| 1 | rowguid | 'd4c132d3-fcb5-4231-9dd5-888a54bec693' | '1773c8f3-2cc7-4826-a7f5-30d3f36543cd' |
-| 1 | ModifiedDate | 2015-04-15 16:33:33.06 | 2013-10-16 00:00:00 |
-| 2 | BusinessEntityID | 293 | 20776 |
-| 2 | FirstName | 'Catherine' | 'Crystal' |
-| 2 | MiddleName | 'R.' | NULL |
-| 2 | LastName | 'Abel' | 'Zheng' |
+| 1 | rowguid | 'd4c132d3-fcb5-4231-9dd5-888a54bec693' | 'd79c0cfb-8887-44a5-bd5e-7c9df0cee8a7' |
+| 1 | ModifiedDate | 2015-04-15 16:33:33.06 | 2011-08-07 00:00:00 |
+| 2 | BusinessEntityID | 293 | 9998 |
+| 2 | FirstName | 'Catherine' | 'Carolyn' |
+| 2 | MiddleName | 'R.' | 'L' |
+| 2 | LastName | 'Abel' | 'Munoz' |
 | 2 | TelephoneNumber | '206-555-2222' | NULL |
 | 2 | TelephoneSpecialInstructions | 'On weekends, contact the manager at this number.' | NULL |
 | 2 | Street | 'P.O Box 5' | NULL |
@@ -277,15 +264,13 @@ Rows: source 10, target 19972; rows on one side only: source 7, target 19969; co
 | 2 | HomeAddressSpecialInstructions | 'This is an alternative address for billing only.' | NULL |
 | 2 | EMailAddress | '[email removed]' | NULL |
 | 2 | EMailSpecialInstructions | 'Do not send e-mail for urgent issues. Use telephone inst... | NULL |
-| 2 | EMailTelephoneNumber | NULL | NULL |
-| 2 | rowguid | 'd54e0552-c226-4c22-af3b-762ca854cdd3' | '386e35e8-97b3-43e4-9b5f-9594c2ff5cea' |
-| 2 | ModifiedDate | 2015-04-15 16:33:33.077 | 2014-01-14 00:00:00 |
-| 3 | BusinessEntityID | 295 | 20775 |
-| 3 | FirstName | 'Kim' | 'Crystal' |
-| 3 | MiddleName | NULL | 'S' |
-| 3 | LastName | 'Abercrombie' | 'He' |
+| 2 | rowguid | 'd54e0552-c226-4c22-af3b-762ca854cdd3' | '4d77ad19-aee0-481f-a563-7b8b9a1de94e' |
+| 2 | ModifiedDate | 2015-04-15 16:33:33.077 | 2011-08-03 00:00:00 |
+| 3 | BusinessEntityID | 295 | 9997 |
+| 3 | FirstName | 'Kim' | 'Maria' |
+| 3 | MiddleName | NULL | 'D' |
+| 3 | LastName | 'Abercrombie' | 'Mitchell' |
 | 3 | TelephoneNumber | '605-555-9877' | NULL |
-| 3 | TelephoneSpecialInstructions | NULL | NULL |
 | 3 | Street | '990 5th Avenue' | NULL |
 | 3 | City | 'Redmond' | NULL |
 | 3 | StateProvince | 'WA' | NULL |
@@ -294,16 +279,15 @@ Rows: source 10, target 19972; rows on one side only: source 7, target 19969; co
 | 3 | HomeAddressSpecialInstructions | 'Use this address for billing only.' | NULL |
 | 3 | EMailAddress | '[email removed]' | NULL |
 | 3 | EMailSpecialInstructions | 'Do not send e-mails for urgent issues. Use telephone ins... | NULL |
-| 3 | EMailTelephoneNumber | NULL | NULL |
-| 3 | rowguid | 'f7cbdb48-0b44-470e-9f37-7060446fbfb9' | 'cd0b82d0-3409-4497-a65f-a68e75ee26cb' |
-| 3 | ModifiedDate | 2015-04-15 16:33:33.077 | 2014-03-12 00:00:00 |
+| 3 | rowguid | 'f7cbdb48-0b44-470e-9f37-7060446fbfb9' | '55a9bfed-7fc2-498a-9d41-b6ecab0fb945' |
+| 3 | ModifiedDate | 2015-04-15 16:33:33.077 | 2013-02-23 00:00:00 |
 
 ### production.vproductmodelinstructions (view): SHAPE
 
-rows: source 131, target 0; values differ in ProductModelID, Name, Instructions, LocationID, SetupHours, MachineHours, LaborHours, LotSize.
+rows: source 131, target 0; rows on one side only: 131 on the source, 0 on the target (no row of one side is a row of the other with some values changed: no column differs).
 Cause (from the cause table, `port-xml-fragment-namespace`): XML fragments re-queried as if they carried no namespace declaration. Matched because the target queries XML fragments with unprefixed paths and selects nothing.
 
-Rows: source 131, target 0; rows on one side only: source 131, target 0; columns that differ: ProductModelID, Name, Instructions, LocationID, SetupHours, MachineHours, LaborHours, LotSize, Step, rowguid, ModifiedDate.
+Rows: source 131, target 0; rows on one side only: source 131, target 0; columns that differ: -.
 - only source: ProductModelID=10, Name='LL Touring Frame', Instructions='                 Adventure..., LocationID=10, SetupHours=0.1, MachineHours=2, LaborHours=2, LotSize=100, Step='Remove the frame from the ..., rowguid='66c63844-2a24-473c-96d5-d3..., ModifiedDate=2015-04-15 16:34:28.98
 - only source: ProductModelID=10, Name='LL Touring Frame', Instructions='                 Adventure..., LocationID=10, SetupHours=0.1, MachineHours=2, LaborHours=2, LotSize=100, Step='                         A..., rowguid='66c63844-2a24-473c-96d5-d3..., ModifiedDate=2015-04-15 16:34:28.98
 - only source: ProductModelID=10, Name='LL Touring Frame', Instructions='                 Adventure..., LocationID=10, SetupHours=0.1, MachineHours=2, LaborHours=2, LotSize=100, Step='                         I..., rowguid='66c63844-2a24-473c-96d5-d3..., ModifiedDate=2015-04-15 16:34:28.98
@@ -331,3 +315,11 @@ Rows: source 131, target 0; rows on one side only: source 131, target 0; columns
 | object | kind | reason |
 |---|---|---|
 | sales.vsalespersonsalesbyfiscalyearsdata | view | only on the target |
+
+## Unmatched objects (0 on the source, 1 on the target)
+
+Objects found on one side only, each with the most similar name among the unmatched objects of the other side, when one is close. A pair the rules do not find can be given in a mapping file (--mapping).
+
+| side | kind | name | nearest name on the other side |
+|---|---|---|---|
+| target | view | sales.vsalespersonsalesbyfiscalyearsdata | - |

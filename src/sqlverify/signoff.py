@@ -1,0 +1,291 @@
+"""After the comparisons: the acceptance file applied, the comparison with the last run, the exit code, and the
+sign-off summary that heads both reports.
+
+Exit code (the last step of a run that could be made):
+    0  no object differs (under the rules in force) unless an entry of the acceptance file accepts it;
+    1  at least one object differs and is not accepted; with --exit-on-new, at least one object differs, is not
+       accepted, and is NEW, CHANGED or APPEARED since the previous report;
+    2  the run could not be made (set by the command line: a usage or file error, a connection that failed).
+Without --accept and --exit-on-new this is the exit code of 0.1.0: 1 when an object differs.
+
+The run is clean for sign-off when no object differs that is not accepted, every object paired on both sides was
+run (no --recheck, --only, --exclude, and both views and functions), and no table changed during the function calls.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+
+from . import acceptance, functions, history
+from .verdicts import CANNOT, DIFFERS, UNDEFINED
+
+
+def _day(stamp: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(str(stamp)[:10])
+    except ValueError:
+        return dt.datetime.now(dt.timezone.utc).date()
+
+
+def finish(res: dict, s: Any) -> None:
+    objs = res["objects"]
+    if s.acceptance is not None:
+        acceptance.apply(s.acceptance, res, _day(res["started"]))
+    if s.previous is not None:
+        res["since_last_run"] = history.compare(s.previous, res)
+    differ = [o for o in objs if o["verdict"] in DIFFERS]
+    counted = [o for o in differ if not o.get("accepted")]
+    if s.exit_on_new and "since_last_run" in res:
+        rows = {(r["kind"], acceptance.norm_name(r["name"])): r for r in res["since_last_run"]["objects"]}
+        counted = [o for o in counted if history.counted_since(rows[(o["kind"], acceptance.norm_name(o["name"]))])]
+    res["exit_code"] = 1 if counted else 0
+    res["exit_code_meaning"] = exit_meaning(res, s, [o for o in differ if not o.get("accepted")], counted)
+    if s.acceptance is not None:
+        res["summary"]["accepted"] = sum(bool(o.get("accepted")) for o in objs)
+        res["summary"]["differ_not_accepted"] = len(differ) - res["summary"]["accepted"]
+    res["signoff"] = summary(res, s, differ, counted)
+
+
+def exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
+    """What the exit code says, for the options in force: with --exit-on-new, the differences not accepted that it
+    does not count are named by their category in Since the last run (never "nothing differs")."""
+    code = res["exit_code"]
+    since = res.get("since_last_run")
+    if s.exit_on_new and since is not None:
+        if code == 1:
+            return "%d objects differ, are not accepted, and are new or changed since the previous report (of %d " \
+                   "differences not accepted)" % (len(counted), len(not_accepted))
+        if not not_accepted:
+            return "nothing differs that is not accepted"
+        rows = {(r["kind"], acceptance.norm_name(r["name"])): r for r in since["objects"]}
+        cats: dict[str, int] = {}
+        for o in not_accepted:
+            c = rows[(o["kind"], acceptance.norm_name(o["name"]))]["category"]
+            cats[c] = cats.get(c, 0) + 1
+        return "nothing new or changed since the previous report differs that is not accepted; %d differences not " \
+               "accepted remain, none new or changed (%s): --exit-on-new does not count them" % (
+                   len(not_accepted), ", ".join("%s %d" % (c, cats[c]) for c in history.CATEGORIES if c in cats))
+    signing = s.acceptance is not None or s.exit_on_new
+    if code == 1:
+        return ("%d objects differ and are not accepted" % len(counted)) if signing else \
+            "%d objects differ" % len(counted)
+    return "nothing differs that is not accepted" if signing else "nothing differs"
+
+
+def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
+    objs = res["objects"]
+    not_accepted = sorted((o for o in differ if not o.get("accepted")), key=lambda o: (o["kind"], o["name"]))
+    rows = res.get("rows", {})
+    tables = rows.get("tables", [])
+    partial = []
+    if res.get("not_selected"):
+        partial.append("%d objects paired on both sides were not run (%s)" % (
+            len(res["not_selected"]), ", ".join(sorted({x["why"].split(":")[0] for x in res["not_selected"]}))))
+    if set(res["settings"].get("objects", [])) != {"views", "functions"}:
+        partial.append("only %s were compared (--objects)" % ", ".join(res["settings"]["objects"]))
+    why = []
+    if not_accepted:
+        why.append("%d objects differ and are not accepted" % len(not_accepted))
+    why += partial
+    if res.get("tables_after_calls", {}).get("changed"):
+        why.append("tables changed during the function calls")
+    per: dict[str, int] = {}
+    for o in objs:
+        for r, n in (o.get("agree_only_under") or {}).items():
+            per[r] = per.get(r, 0) + n
+    since = res.get("since_last_run")
+    out: dict[str, Any] = {
+        "clean": not why,
+        "why_not_clean": why,
+        "exit_code": res["exit_code"],
+        "exit_code_meaning": res["exit_code_meaning"],
+        "differences_not_accepted": len(not_accepted),
+        "not_accepted": [_not_accepted(o) for o in not_accepted],
+        # of the functions that differ and are not accepted: those where, in the calls made, only calls that pass an
+        # empty string differ,
+        # and where the arguments of their calls that found the difference come from (`values_from`)
+        "differ_only_with_empty_string": sum(bool(o.get("differs_only_with_empty_string")) for o in not_accepted
+                                             if o["kind"] == "function"),
+        "differing_calls_by_origin": _by_origin(o for o in not_accepted if o["kind"] == "function"),
+        "accepted": sum(bool(o.get("accepted")) for o in objs),
+        # accepted objects whose difference is new, changed (another verdict or other evidence) or appeared since the
+        # last run: an entry keeps accepting them, so an administrator reviews each (None without a previous report)
+        "accepted_changed_since_last_run": None if since is None else [
+            {"kind": r["kind"], "name": r["name"], "category": r["category"], "detail": r.get("detail", "")}
+            for r in since["objects"] if r.get("accepted") and r.get("differs_now") and
+            r["category"] in history.COUNTED],
+        "agreeing_only_under_a_rule": sum(o["verdict"] not in DIFFERS and (o.get("strict") or {}).get("verdict")
+                                          in DIFFERS for o in objs),
+        "value_pairs_agreeing_only_under": {r["rule"]: per.get(r["rule"], 0) for r in res.get("rules_in_force", [])},
+        "rules_in_force": res.get("rules_in_force", []),
+        "since_last_run": None if since is None else {
+            "new": since["counts"][history.NEW], "changed": since["counts"][history.CHANGED],
+            "fixed": since["counts"][history.FIXED],
+            "appeared_and_differ": sum(r["category"] == history.APPEARED and r.get("differs_now")
+                                       for r in since["objects"]),
+            "disappeared": since["counts"][history.DISAPPEARED],
+            # every object in not_selected is NOT RUN NOW; the rest of NOT RUN NOW are of a kind not compared now
+            "not_run_now": since["counts"][history.NOT_RUN_NOW],
+            "not_run_now_kind_not_compared": sum(bool(r.get("kind_not_compared")) for r in since["objects"])},
+        "undefined": sum(o["verdict"] == UNDEFINED for o in objs),
+        # objects whose text reaches a clock or a random value: between runs only their stable part is compared
+        "variable_by_nature": sum(bool(o.get("variable_by_nature")) for o in objs),
+        "variable_by_nature_and_differ_not_accepted": sum(bool(o.get("variable_by_nature")) for o in not_accepted),
+        "cannot_tell": sum(o["verdict"] == CANNOT for o in objs),
+        "cannot_tell_too_long": sum(functions.cannot_tell_too_long(o) for o in objs),
+        "objects_with_float_values_compared": sum(bool(o.get("float_tolerance")) for o in objs),
+        "objects_agreeing_only_at_float_tolerance": sum(bool((o.get("float_tolerance") or {}).get(
+            "agreed_only_at_tolerance")) for o in objs),
+        "calls_set_aside_too_long": sum((o.get("outcomes") or {}).get(functions.SET_ASIDE, 0) for o in objs),
+        "calls_not_made_argument_does_not_fit": sum((o.get("outcomes") or {}).get(functions.NOT_FIT, 0)
+                                                    for o in objs),
+        "left_out": len(res.get("left_out", [])),
+        "not_run": len(res.get("not_selected", [])),
+        "entries_no_longer_fit": len(res.get("no_longer_fit", [])),
+        "record": {
+            "tool_version": res["tool"]["version"],
+            "source": {"endpoint": res["source"]["endpoint"], "engine_version": res["source"].get("version"),
+                       "schemas": list(res["source"].get("schemas") or [])},
+            "target": {"endpoint": res["target"]["endpoint"], "engine_version": res["target"].get("version"),
+                       "schemas": list(res["target"].get("schemas") or []),
+                       "package_schemas": list(res["target"].get("package_schemas") or [])},
+            "started": res.get("started"), "finished": res.get("finished"),
+            "acceptance_file": None if s.acceptance is None else {
+                "file": s.acceptance.describe()["file"], "path": s.acceptance.path, "sha256": s.acceptance.sha256},
+            "mapping_file": None if s.mapping is None else {"file": s.mapping.path,
+                                                            "sha256": getattr(s.mapping, "sha256", "")},
+            "previous_report": None if s.previous is None else {"file": s.previous.describe()["file"],
+                                                                "path": s.previous.path,
+                                                                "sha256": s.previous.sha256},
+            "rows_held_identically": rows.get("rows_held_identically"),
+            "tables_held_identically": sum(t.get("status") == "identical" for t in tables),
+            "tables_on_both_sides": len(tables),
+        },
+    }
+    return out
+
+
+def _not_accepted(o: dict) -> dict:
+    d: dict[str, Any] = {"kind": o["kind"], "name": o["name"], "verdict": o["verdict_text"]}
+    if o["kind"] == "function":
+        if o.get("differs_only_with_empty_string"):
+            d["differs_only_with_empty_string"] = True
+        by = history.found_by_origin(o)
+        if by:
+            d["differing_calls_by_origin"] = by
+    return d
+
+
+def _by_origin(objs: Any) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for o in objs:
+        for k, n in history.found_by_origin(o).items():
+            out[k] = out.get(k, 0) + n
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+# ---------------------------------------------------------------- the start of an acceptance file
+
+HEADER = """\
+# Acceptance file written by sqlverify %(version)s (--write-acceptance) from the run started %(started)s.
+# One [[accept]] table per object that differs and is not accepted. It cannot be used as it is: every entry needs
+# a reason and who accepted it (by); an entry left with an empty reason stops the run (exit code 2). Delete the
+# entries you do not accept: their objects keep counting. until = YYYY-MM-DD makes an entry lapse after that day.
+"""
+
+
+def _toml_str(s: str) -> str:
+    out = []
+    for ch in str(s):
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ord(ch) < 0x20 or ord(ch) == 0x7f:
+            out.append("\\u%04x" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _comment(s: str) -> str:
+    return " ".join(str(s).split())[:200]
+
+
+def template(res: dict, s: Any) -> str:
+    """The text of an acceptance file: the rules in force and the entries of the file given (if any), then one entry
+    per object that differs and is not accepted, with an empty reason and by."""
+    L = [HEADER % {"version": res["tool"]["version"], "started": res.get("started", "?")}]
+    rules = s.acceptance.rules if s.acceptance is not None else None
+    L.append("[rules]")
+    L.append("# every rule is off unless set here; see the README, Tolerance rules")
+    L.append(("significant_digits = %d" % rules.significant_digits) if rules is not None and
+             rules.significant_digits else "# significant_digits = 15")
+    for k in ("trailing_blanks", "empty_string_as_null", "timestamps_to_the_second"):
+        on = rules is not None and getattr(rules, k)
+        L.append(("%s = true" % k) if on else "# %s = true" % k)
+    L.append("")
+    status = {}
+    if s.acceptance is not None:
+        status = {e["entry"]: e for e in (res.get("acceptance") or {}).get("entries", [])}
+        for e in s.acceptance.entries:
+            st = status.get(e.index, {})
+            L.append("# entry %d of %s: %s%s" % (e.index, s.acceptance.describe()["file"],
+                                                 st.get("status", "?"),
+                                                 (": " + _comment(st["detail"])) if st.get("detail") else ""))
+            L += _entry_lines(e.object, e.kind, e.columns, e.reason, e.by, e.until.isoformat() if e.until else None)
+    named = {(e.kind, acceptance.norm_name(e.object)) for e in (s.acceptance.entries if s.acceptance else [])}
+    for o in sorted(res["objects"], key=lambda o: (o["kind"], o["name"])):
+        if o["verdict"] not in DIFFERS or o.get("accepted"):
+            continue
+        n = acceptance.norm_name(o["name"])
+        if (o["kind"], n) in named or ("", n) in named:
+            continue  # its entry is above, with why it does not accept the object now
+        cols = []
+        if o["kind"] == "view" and o["verdict"] == "DIFFERENT":
+            cols = list((o.get("evidence") or {}).get("differing_columns") or [])
+        L.append("# %s: %s" % (o["verdict_text"], _comment(o.get("reason", ""))))
+        L += _function_notes(o)
+        L += _entry_lines(o["name"], o["kind"], cols, "", "", None)
+    undecided = [o for o in sorted(res["objects"], key=lambda o: (o["kind"], o["name"]))
+                 if functions.cannot_tell_too_long(o)]
+    if undecided:  # not differences: nothing to accept, listed so that a reader does not take them for agreements
+        L.append("# Not differences, so no entry: CANNOT TELL because every call that could be judged was set aside "
+                 "as too long")
+        L += ["#   %s" % _comment(o["name"]) for o in undecided]
+        L.append("")
+    return "\n".join(L).rstrip("\n") + "\n"
+
+
+def _function_notes(o: dict) -> list[str]:
+    """Comment lines for a function's entry: where the arguments of the calls that found the difference come from,
+    whether, in the calls made, only calls that pass an empty string differ, and the calls not compared."""
+    if o["kind"] != "function":
+        return []
+    L = []
+    by = history.found_by_origin(o)
+    if by:
+        L.append("# calls that found the difference, by where their arguments come from: %s" % _comment(
+            ", ".join("%s %d" % kv for kv in by.items())))
+    if o.get("differs_only_with_empty_string"):
+        L.append("# in the calls made, only calls that pass an empty string ('') differ; the rule empty_string_as_null "
+                 "concerns "
+                 "returned values and does not cover what a function received")
+    nc = functions.set_aside_or_not_made(o)
+    if nc:
+        L.append("# calls not compared: %s" % ", ".join(
+            "%d %s" % (n, history.UNCOMPARED[k]) for k, n in nc.items()))
+    return L
+
+
+def _entry_lines(obj: str, kind: str, cols: list, reason: str, by: str, until: str | None) -> list[str]:
+    L = ["[[accept]]", "object = %s" % _toml_str(obj)]
+    if kind:
+        L.append("kind = %s" % _toml_str(kind))
+    if cols:
+        L.append("columns = [%s]" % ", ".join(_toml_str(c) for c in cols))
+    L.append("reason = %s" % _toml_str(reason))
+    L.append("by = %s" % _toml_str(by))
+    L.append(("until = %s" % until) if until else "# until = 2027-12-31")
+    L.append("")
+    return L

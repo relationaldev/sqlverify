@@ -59,6 +59,7 @@ class Param:
     type: str  # as the catalog names it (shown in reports)
     mode: str = "IN"
     cast_type: str = ""  # PostgreSQL: the type a literal is cast to (keeps the full value of a bpchar argument)
+    has_default: bool = False  # the parameter has a default value (Oracle DEFAULT, PostgreSQL pronargdefaults)
 
 
 @dataclass
@@ -73,6 +74,30 @@ class Function:
     returns_set: bool = False
     overload: str = ""  # an engine-specific id of the overload (Oracle overload number, PostgreSQL oid)
     kind: str = "function"
+    package: str = ""  # Oracle: the package that declares the routine ('' for a standalone function)
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.schema.lower(), self.name.lower())
+
+    @property
+    def qualified(self) -> str:
+        """schema.name, or schema.package.name for a routine of a package, as the catalog writes them."""
+        return ".".join(x for x in (self.schema, self.package, self.name) if x)
+
+
+@dataclass
+class Package:
+    """An Oracle package: its specification and body texts, their states, and its public routines (from the
+    catalog: ALL_PROCEDURES and ALL_ARGUMENTS), each a Function with `package` set and kind function or procedure."""
+    schema: str
+    name: str
+    spec: str = ""
+    body: str = ""
+    spec_status: str = "VALID"
+    body_status: str = ""  # '' when the package has no body
+    routines: list = field(default_factory=list)  # [Function], in the order of the specification
+    pipelined: set = field(default_factory=set)  # subprogram ids of pipelined table functions
 
     @property
     def key(self) -> tuple[str, str]:
@@ -89,6 +114,10 @@ class Catalog:
     view_deps: dict = field(default_factory=dict)  # view key -> set of keys it reads directly (tables, views)
     func_deps: dict = field(default_factory=dict)  # (schema, name) of a function -> set of keys it reads
     sources: list = field(default_factory=list)  # [(name, unit type, text)]: functions, procedures, packages, triggers
+    packages: dict = field(default_factory=dict)  # Oracle: (schema, name) lower case -> Package
+    synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
+    # owner is '@' + the link for a synonym over a database link
+    supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
 
 
 class Engine:
@@ -96,10 +125,14 @@ class Engine:
 
     engine = ""
     dialect = ""  # sqlglot's dialect name
+    # None when SQL on this server can pass and return BOOLEAN values; else why not (Oracle before 23ai)
+    boolean_note: str | None = None
 
     def __init__(self, endpoint: Any):
         self.ep = endpoint
         self.version = ""
+        # the session's time zone as the server reports it, set by the adapters that have one
+        self.session: dict = {"session_time_zone": None, "note": "this engine has no session time zone"}
 
     # ---- life cycle
     def open(self) -> None:
@@ -132,6 +165,15 @@ class Engine:
     # ---- names
     def default_schemas(self) -> list[str]:
         raise NotImplementedError
+
+    def schema_names(self) -> list[str]:
+        """Every schema of the database that is not the engine's own (to find a schema per package); [] where the
+        adapter does not list them."""
+        return []
+
+    def reset_package_state(self) -> None:
+        """Start the next call from the packages' initial state (Oracle); nothing on other engines."""
+        return None
 
     def quote(self, name: str) -> str:
         return '"%s"' % name.replace('"', '""')
@@ -170,3 +212,9 @@ class Engine:
 
     def literal(self, value: Any, param: Param) -> str:
         raise NotImplementedError
+
+    def fits(self, value: Any, param: Param) -> str:
+        """'' when the value can be given to the parameter as it is; else what kind of value cannot be ('a
+        fraction', 'outside the range of bigint', ...). A value that does not fit is never passed: the call is not
+        made, and the report says so apart from the calls made."""
+        return ""

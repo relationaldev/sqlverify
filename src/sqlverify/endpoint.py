@@ -11,7 +11,9 @@ SQLVERIFY_SOURCE_PASSWORD or SQLVERIFY_TARGET_PASSWORD).
 from __future__ import annotations
 
 import os
+import re
 import urllib.parse
+import zoneinfo
 from dataclasses import dataclass, field
 
 SCHEMES = {"postgresql": "postgres", "postgres": "postgres", "oracle": "oracle", "mssql": "mssql",
@@ -28,11 +30,37 @@ class Endpoint:
     password: str = field(repr=False, default="")
     database: str = ""  # PostgreSQL, SQL Server and Db2: the database; Oracle: the service name
     schemas: list[str] = field(default_factory=list)
+    time_zone: str = "UTC"  # the session time zone set on connecting (`check_time_zone`)
 
     def describe(self) -> str:
         """The endpoint without its password, for reports."""
         sch = "?schema=" + ",".join(self.schemas) if self.schemas else ""
         return "%s://%s@%s:%d/%s%s" % (self.engine, self.user, self.host, self.port, self.database, sch)
+
+
+OFFSET = re.compile(r"^[+-](\d\d):([0-5]\d)$")
+
+
+def check_time_zone(zone: str) -> str:
+    """The session time zone as given: UTC, an offset (+05:30, -05:00) or a region name (Europe/Paris), which must be
+    one Python's zoneinfo knows (each engine must know it too: a zone an engine refuses stops the run). Raises
+    ValueError."""
+    z = (zone or "").strip()
+    if z.upper() == "UTC":
+        return "UTC"
+    m = OFFSET.match(z)
+    if m:
+        if int(m.group(1)) > 14:
+            raise ValueError("the time zone offset %s is out of range (-14:00 to +14:00)" % z)
+        return z
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+)*", z):
+        raise ValueError("--time-zone takes UTC, an offset such as +05:30, or a region name such as Europe/Paris; "
+                         "not %r" % zone)
+    try:
+        zoneinfo.ZoneInfo(z)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError) as e:
+        raise ValueError("unknown time zone %r (%s)" % (zone, e)) from e
+    return z
 
 
 def parse(url: str, password_env: str) -> Endpoint:

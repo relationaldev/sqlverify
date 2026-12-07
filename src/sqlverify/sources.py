@@ -27,6 +27,18 @@ CHANGE = [
     ("DDL", r"\b(create|alter|drop)\s+(or\s+replace\s+)?(global\s+|local\s+)?(temporary\s+|temp\s+)?"
             r"(table|index|sequence|view|function|procedure|trigger)\b"),
 ]
+# PostgreSQL routines whose effect outlives the rollback of the call's transaction (another database, files of the
+# server, session-level locks, other sessions, the server's configuration): a function that calls one is left out
+OUTSIDE = {
+    "postgres": [("a call to another database (dblink)", r"\bdblink\w*\s*\("),
+                 ("a file of the server (lo_import, lo_export, pg_file_write)",
+                  r"\b(?:lo_import|lo_export|pg_file_write|pg_file_rename|pg_file_unlink)\s*\("),
+                 ("a session-level advisory lock, held after the rollback", r"\bpg_(?:try_)?advisory_(?:lock|lock_shared|"
+                  r"unlock|unlock_shared|unlock_all)\s*\("),
+                 ("an action on other sessions or on the server", r"\bpg_(?:terminate_backend|cancel_backend|"
+                  r"reload_conf|rotate_logfile|switch_wal|create_restore_point|promote|log_backend_memory_contexts)"
+                  r"\s*\(")],
+}
 DYNAMIC = {
     "oracle": r"\bexecute\s+immediate\b|\bdbms_sql\b",
     "postgres": r"\bexecute\s+(?!procedure\b|function\b)",
@@ -69,14 +81,16 @@ def direct_reasons(src: str, engine: str) -> list[str]:
     # the statement that created the unit (SQL Server and Db2 keep it with the source) is not a change of data
     c = HEADER.sub(" ", clean(src), count=1)
     out = [name for name, pat in CHANGE if re.search(pat, c)]
+    out += ["%s, which acts outside the call" % name for name, pat in OUTSIDE.get(engine, []) if re.search(pat, c)]
     if re.search(DYNAMIC.get(engine, DYNAMIC["oracle"]), c):
         out.append("dynamic SQL")
     return out
 
 
-def closure(units: dict[str, str], engine: str) -> dict[str, list[str]]:
-    """units: lower-case name -> source. Returns name -> reasons, following calls to other units to any depth."""
-    direct = {n: direct_reasons(s, engine) for n, s in units.items()}
+def closure(units: dict[str, str], engine: str, extra: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    """units: lower-case name -> source. Returns name -> reasons, following calls to other units to any depth. extra:
+    reasons of a unit's own text found elsewhere (Oracle: `builtins.unit_reasons`, calls outside the application)."""
+    direct = {n: direct_reasons(s, engine) + list((extra or {}).get(n, [])) for n, s in units.items()}
     words = {n: set(re.findall(r"[a-z_][a-z0-9_$#]*", clean(s))) for n, s in units.items()}
     calls = {n: sorted((words[n] & set(units)) - {n}) for n in units}
     memo: dict[str, list[str]] = {}
@@ -360,6 +374,28 @@ def param_aliases(src: str, names: list[str]) -> list[list[str]]:
     return out
 
 
+_XML_PARSERS = (  # ways a text is handed to an XML parser or constructor; {a} stands for the parameter
+    r"\b(?:sys\s*\.\s*)?xmltype\s*\(\s*(?:xmldata\s*=>\s*)?{a}(?![\w$#])",  # Oracle XMLTYPE(p)
+    r"\bxmltype\s*\.\s*createxml\s*\(\s*(?:xmldata\s*=>\s*)?{a}(?![\w$#])",  # Oracle XMLTYPE.CREATEXML(p)
+    r"\bxmlparse\s*\(\s*(?:document|content)\s+{a}(?![\w$#])",  # XMLPARSE(DOCUMENT p), both engines
+    r"(?<![\w$#]){a}\s*::\s*xml\b",  # PostgreSQL p::xml
+    r"\bcast\s*\(\s*{a}\s+as\s+(?:sys\s*\.\s*)?xml(?:type)?\b",  # CAST(p AS xml) / CAST(p AS XMLTYPE)
+    r"\bxml_is_well_formed(?:_document|_content)?\s*\(\s*{a}(?![\w$#])",  # PostgreSQL's well-formedness check
+)
+
+
+def xml_parsed(src: str, names: list[str]) -> list[bool]:
+    """Per parameter (by position), whether the function's source hands it to an XML parser or constructor
+    (`_XML_PARSERS`: XMLTYPE, XMLTYPE.CREATEXML, XMLPARSE, ::xml, CAST AS XML or XMLTYPE, xml_is_well_formed), under
+    its own name or an alias (`param_aliases`). Comments and the insides of string literals are ignored."""
+    text = re.sub(r"'(?:[^']|'')*'", "''", strip_comments(src or ""))
+    out = []
+    for al in param_aliases(src or "", names):
+        pats = [p.format(a="(?<![\\w$#])" + re.escape(a)) for p in _XML_PARSERS for a in al if a]
+        out.append(any(re.search(p, text, re.I) for p in pats))
+    return out
+
+
 def compared_constants(src: str, names: list[str]) -> list[list[tuple[str, str]]]:
     """Per parameter (by position), the literals the source compares it with, in the order they first occur, at
     most MAX_CONSTANTS: `p = lit`, `lit = p` (and <>, !=, <, >, <=, >=, LIKE), `p [NOT] IN (lit, ...)`, `p BETWEEN
@@ -419,3 +455,91 @@ def stem_names(name: str) -> list[str]:
     if re.match(r"^p[a-z]", n) and len(n) > 3:
         return [n, n[1:]]
     return [n]
+
+
+# ---------------------------------------------------------------- literals a function searches, splits or compares with
+
+SEARCH_FUNCS = {"instr", "instrb", "instrc", "substr", "substrb", "replace", "translate", "regexp_like",
+                "regexp_substr", "regexp_instr", "regexp_replace", "regexp_count", "regexp_match", "regexp_matches",
+                "regexp_split_to_array", "regexp_split_to_table", "strpos", "position", "split_part", "ltrim",
+                "rtrim", "btrim", "trim", "starts_with", "concat", "decode", "nvl", "coalesce", "nullif"}
+_COMPARE = {"=", "<", ">", "!", "^", "~", "like", "ilike", "similar"}
+_REGEX_META = r"[.^$*+?()\[\]{}|\\]+"
+MAX_LITERALS = 6  # literal pieces per function, in the order they first occur
+MAX_LITERAL_LEN = 20
+
+
+def _literal_text(raw: str) -> str:
+    """The value of a string literal token as written in the source ('a''b', N'x', q'[x]', E'x')."""
+    s = raw
+    if s[:1] in "nNeE" and s[1:2] in ("'", "q", "Q"):
+        s = s[1:]
+    if s[:1] in "qQ" and len(s) >= 4:
+        return s[3:-2]
+    return s[1:-1].replace("''", "'")
+
+
+def search_literals(src: str) -> list[str]:
+    """The pieces of text that a function's source searches for, splits at, compares with or replaces: every string
+    literal written as an argument of INSTR, SUBSTR, REPLACE, TRANSLATE, a REGEXP function, STRPOS, POSITION,
+    SPLIT_PART, TRIM and the like (`SEARCH_FUNCS`), next to a comparison or LIKE, or next to a concatenation (||).
+    A LIKE pattern gives the pieces between its wildcards, a regular expression the pieces between its
+    metacharacters. Pieces of 1 to MAX_LITERAL_LEN characters, each once, at most MAX_LITERALS."""
+    from .plsql import tokens
+    t = tokens(src or "")
+    out: list[str] = []
+    for i, x in enumerate(t):
+        if x.kind != "s":
+            continue
+        prev = t[i - 1].v if i > 0 else ""
+        nxt = t[i + 1].v if i + 1 < len(t) else ""
+        depth, j, func = 0, i - 1, ""
+        while j >= 0:
+            if t[j].kind == "p" and t[j].v == ")":
+                depth += 1
+            elif t[j].kind == "p" and t[j].v == "(":
+                if depth == 0:
+                    func = t[j - 1].v if j > 0 and t[j - 1].kind == "w" else ""
+                    break
+                depth -= 1
+            j -= 1
+        like = prev in ("like", "ilike", "similar") or (prev == "to" and i > 1 and t[i - 2].v == "similar")
+        regex = func.startswith("regexp_") or prev == "~" or (prev == "*" and i > 1 and t[i - 2].v == "~")
+        if not (prev in _COMPARE or nxt in _COMPARE or prev == "|" or nxt == "|" or func in SEARCH_FUNCS or like):
+            continue
+        value = _literal_text(src[x.start:x.end])
+        if like:
+            pieces = re.split(r"[%_]+", value)
+        elif regex:
+            pieces = re.split(_REGEX_META, value)
+        else:
+            pieces = [value]
+        for p in pieces:
+            if 1 <= len(p) <= MAX_LITERAL_LEN and p not in out:
+                out.append(p)
+    return out[:MAX_LITERALS]
+
+
+def wrappings(src: str, names: list[str]) -> list[list[tuple[str, str]]]:
+    """Per parameter (by position), the literals its value is wrapped in by a concatenation in the source:
+    `'<' || p_tag || '>'` gives ('<', '>') for p_tag; `p || '%'` gives ('', '%'). In the order found, each once."""
+    from .plsql import tokens
+    t = tokens(src or "")
+    al = [{a.lower() for a in x} for x in param_aliases(src or "", names)]
+    out: list[list[tuple[str, str]]] = [[] for _ in names]
+
+    def cat_lit(i: int, step: int) -> str | None:
+        """The literal concatenated on one side of token i (step -1: before it, +1: after it), or None."""
+        a, b, c = i + step, i + 2 * step, i + 3 * step
+        if 0 <= c < len(t) and t[a].v == "|" and t[b].v == "|" and t[c].kind == "s":
+            return _literal_text(src[t[c].start:t[c].end])
+        return None
+    for i, x in enumerate(t):
+        if x.kind not in ("w", "q") or (i > 0 and t[i - 1].v == "."):
+            continue
+        for k, names_k in enumerate(al):
+            if x.v in names_k:
+                pre, post = cat_lit(i, -1), cat_lit(i, 1)
+                if (pre or post) and (pre or "", post or "") not in out[k]:
+                    out[k].append((pre or "", post or ""))
+    return out

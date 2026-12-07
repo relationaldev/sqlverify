@@ -1,6 +1,8 @@
 """The README fixes the first fresh reader reported (second run): the Python version, the clone step, where the
 environment and the report go, the summary line, the URL scheme; and the written rule for dates and times.
 Third run: the install lines work as written in zsh and bash (run in both shells below), and are given once.
+Release 0.2.0: the package is installed from the package index; the clone of the repository is a block of its own,
+for the examples.
 Documentation pass: every fenced command block (```sh) is checked against the rules of an interactive zsh and bash
 (no comment, no history expansion, nothing a shell would expand as a pattern or a placeholder, every variable set
 before it is read, both shells parse it); the options the README names are those the command line accepts."""
@@ -110,24 +112,31 @@ def _install_lines() -> list[str]:
     return _first_block_after("\n## Install\n")
 
 
+def _clone_lines() -> list[str]:
+    """The second command block of the section Install (the clone of the repository, for the examples)."""
+    return _first_block_after("The examples (`examples/`) and the tests (`tests/`) are not part")
+
+
 def test_install_lines_given_once() -> None:
     lines = _install_lines()
-    assert lines == [REPO_CLONE, 'export SQLVERIFY_HOME="$HOME/sqlverify"', "python3 -m venv ~/sqlverify-venv",
-                     ". ~/sqlverify-venv/bin/activate", 'pip install "${SQLVERIFY_HOME}[postgres,oracle,mssql]"',
-                     "sqlverify --version"]
+    assert lines == ["python3 -m venv ~/sqlverify-venv", ". ~/sqlverify-venv/bin/activate",
+                     'pip install "sqlverify[postgres,oracle,mssql]"', "sqlverify --version"]
+    assert _clone_lines() == [REPO_CLONE, 'export SQLVERIFY_HOME="$HOME/sqlverify"']
     cmds = _commands()
-    for line in lines:
+    for line in lines + _clone_lines():
         assert cmds.count(line) == 1, line
     for start in ("export SQLVERIFY_HOME", "python3 -m venv", "pip install", "sqlverify --version"):
         assert len([c for c in cmds if start in c]) == 1, start
+    assert "https://pypi.org/project/sqlverify/" in README
 
 
 def test_install_lines_are_written_for_zsh_and_bash() -> None:
-    # zsh reads "$SQLVERIFY_HOME[...]" as a subscript (the second run's fresh reader); an interactive zsh does not
-    # read "#" as a comment, so a comment would be passed to pip or to sqlverify as arguments
-    assert not [l for l in _install_lines() if "#" in l]
+    # zsh reads unquoted brackets as a file pattern ("no matches found"); an interactive zsh does not read "#" as a
+    # comment, so a comment would be passed to pip or to sqlverify as arguments
+    assert not [l for l in _install_lines() + _clone_lines() if "#" in l]
     installs = re.findall(r'pip install "[^"]*"', README)
-    assert installs and all(i.startswith('pip install "${SQLVERIFY_HOME}[') for i in installs), installs
+    assert installs and all(i.startswith('pip install "sqlverify[') for i in installs), installs
+    assert not [c for c in _commands() if c.startswith("pip install") and '"' not in c]
 
 
 SHELLS = {"zsh": ["zsh", "-f"], "zsh interactive": ["zsh", "-f", "-i"],
@@ -139,11 +148,27 @@ def pip_cache(tmp_path_factory: pytest.TempPathFactory) -> str:
     return str(tmp_path_factory.mktemp("pip-cache"))
 
 
+@pytest.fixture(scope="module")
+def local_wheel(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A folder holding a wheel of this package, built from a copy (pip leaves no build files in the repository)."""
+    base = tmp_path_factory.mktemp("wheel")
+    pkg, out = os.path.join(str(base), "pkg"), os.path.join(str(base), "wheels")
+    shutil.copytree(os.path.join(ROOT, "src"), os.path.join(pkg, "src"),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
+    for f in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
+        shutil.copy(os.path.join(ROOT, f), pkg)
+    p = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-q", "-w", out, pkg], capture_output=True,
+                       text=True, timeout=600, env=dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1"))
+    assert p.returncode == 0, (p.stdout + p.stderr)[-3000:]
+    return out
+
+
 @pytest.mark.parametrize("shell", list(SHELLS))
-def test_install_lines_run_as_written(shell: str, tmp_path: os.PathLike, pip_cache: str) -> None:
-    """The Install lines after the clone, unchanged, fed to the shell; HOME is a new folder holding a copy of the
-    package where the clone would put it, so the environment is new. Needs the package index (skipped without it);
-    takes about a minute per shell."""
+def test_install_lines_run_as_written(shell: str, tmp_path: os.PathLike, pip_cache: str, local_wheel: str) -> None:
+    """The Install lines, unchanged, fed to the shell in a new HOME, so the environment is new. pip is also shown a
+    wheel of this package (PIP_FIND_LINKS), so that the line installs this version even before it is on the package
+    index (when the index holds the same version, pip may take either). Needs the package index (skipped without it)
+    for the drivers; takes about a minute per shell."""
     exe = shutil.which(SHELLS[shell][0])
     if not exe:
         pytest.skip("%s is not installed" % SHELLS[shell][0])
@@ -152,23 +177,17 @@ def test_install_lines_run_as_written(shell: str, tmp_path: os.PathLike, pip_cac
     except OSError:
         pytest.skip("the package index cannot be reached")
     home, shim = (os.path.join(str(tmp_path), d) for d in ("home", "bin"))
-    pkg = os.path.join(home, "sqlverify")
     os.makedirs(home)
     os.makedirs(shim)
-    shutil.copytree(os.path.join(ROOT, "src"), os.path.join(pkg, "src"),
-                    ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
-    for f in ("pyproject.toml", "README.md"):
-        shutil.copy(os.path.join(ROOT, f), pkg)
     # "python3" must be 3.12 or later (Install); the shim names this test's own interpreter
     os.symlink(os.path.realpath(getattr(sys, "_base_executable", sys.executable)), os.path.join(shim, "python3"))
-    lines = _install_lines()
-    assert lines[0] == REPO_CLONE
-    script = "\n".join(lines[1:]) + "\n"
+    from sqlverify import __version__
+    script = "\n".join(_install_lines()) + "\n"
     env = {"HOME": home, "PATH": shim + ":/usr/bin:/bin", "PIP_CACHE_DIR": pip_cache, "LANG": "en_US.UTF-8",
-           "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+           "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_FIND_LINKS": local_wheel}
     p = subprocess.run([exe] + SHELLS[shell][1:], input=script, capture_output=True, text=True, env=env, timeout=900)
     out = p.stdout + p.stderr
-    assert "sqlverify 0.1.0" in p.stdout, out[-3000:]
+    assert "sqlverify %s" % __version__ in p.stdout, out[-3000:]
     assert "ERROR" not in out and "command not found" not in out and "Invalid requirement" not in out, out[-3000:]
     assert os.path.exists(os.path.join(home, "sqlverify-venv", "bin", "sqlverify"))
 
@@ -296,10 +315,10 @@ def test_the_shell_rules_catch_what_they_should() -> None:
 
 
 def test_every_code_block_is_fenced_with_its_language() -> None:
-    """Every block is fenced and says what it holds (sh: commands; text: output; json: a file), so that no command
+    """Every block is fenced and says what it holds (sh: commands; text: output; json, toml: a file), so that no command
     escapes the checks below; no indented code block remains."""
     langs = [m.group(1) for m in FENCE.finditer(README)]
-    assert langs and set(langs) <= {"sh", "text", "json"}, langs
+    assert langs and set(langs) <= {"sh", "text", "json", "toml"}, langs
     assert README.count("```") == 2 * len(langs)
     outside = FENCE.sub("", README)
     assert not [l for l in outside.splitlines() if l.startswith("    ")]
@@ -309,7 +328,7 @@ def test_every_command_block_is_safe_to_type_into_zsh_and_bash() -> None:
     """Every ```sh block, in the README's order (a variable must be set by an earlier command of the README)."""
     known: set[str] = set()
     blocks = _blocks("sh")
-    assert len(blocks) == 14, len(blocks)
+    assert len(blocks) == 21, len(blocks)
     for b in blocks:
         assert _shell_faults(b, known) == [], b
 
@@ -353,8 +372,47 @@ def test_every_option_the_readme_names_is_accepted_and_every_option_is_named() -
     named = set(re.findall(r"`(--[a-z][a-z0-9-]*)", README))
     assert named - accepted == OTHER_TOOLS_OPTIONS, sorted(named - accepted)
     cmds = _sqlverify_commands()
-    assert len(cmds) == 5, cmds
+    assert len(cmds) == 10, cmds
     for words in cmds:
         assert {w for w in words if w.startswith("-")} <= accepted, words
         if words != ["--version"]:
             cli.build_parser().parse_args(words)  # exits with 2 on an option or value it does not accept
+
+
+# ---------------------------------------------------------------- phase 2: the sign-off workflow
+
+def test_the_acceptance_file_example_is_one_the_tool_reads(tmp_path: os.PathLike) -> None:
+    from sqlverify import acceptance
+    from sqlverify import signoff
+    blocks = _blocks("toml")
+    full = [b for b in blocks if "[rules]" in b]
+    assert len(full) == 1 and len(blocks) == 2
+    # the other block is an entry as --write-acceptance writes it (pre-filled kind and columns, empty reason and by)
+    entry = [b for b in blocks if "[rules]" not in b][0]
+    assert "\n".join(signoff._entry_lines("c_invoice_v", "view", ["DISCOUNT", "TOTAL"], "", "", None)).strip() in entry
+    p = os.path.join(str(tmp_path), "accept.toml")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(full[0])
+    a = acceptance.load(p)
+    assert a.rules.in_force() == ["significant_digits", "trailing_blanks", "empty_string_as_null",
+                                  "timestamps_to_the_second"]
+    assert [e.object for e in a.entries] == ["c_invoice_linetax_v", "pkg_price.label(number)", "rv_c_invoiceline"]
+    for key in acceptance.ENTRY_KEYS + acceptance.RULE_KEYS:
+        assert "`%s`" % key in README, key
+    for kind in acceptance.NO_FIT_KINDS:
+        assert "`%s`" % kind in README, kind
+
+
+def test_the_summary_line_of_a_signoff_run_is_what_the_cli_prints() -> None:
+    res = {"summary": {"compared": {"view": 16, "function": 8}, "differ": 10, "differ_with_cause": 1, "undefined": 3,
+                       "cannot_tell": 0, "accepted": 2, "differ_not_accepted": 8, "agree_only_under_rules": 7},
+           "since_last_run": {"counts": {"NEW": 2, "CHANGED": 3, "FIXED": 2}}, "left_out": [{}], "exit_code": 1}
+    line = cli.summary_line(res, "run2")
+    assert line in [l for b in _blocks("text") for l in b.splitlines()]
+
+
+def test_the_categories_and_exit_codes_in_the_readme_are_the_tools() -> None:
+    from sqlverify import history
+    for c in history.CATEGORIES:
+        assert "| %s |" % c in README or "| NOT RUN NOW, NOT RUN BEFORE |" in README, c
+    assert "| **0** |" in README and "| **1** |" in README and "| **2** |" in README

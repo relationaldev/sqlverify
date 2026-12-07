@@ -146,16 +146,19 @@ def _approx(v: Any) -> Any:
     return v
 
 
-def multiset_diff(rows1: list, rows2: list, tol: bool = True) -> tuple[list, list]:
+def multiset_diff(rows1: list, rows2: list, tol: bool = True, matched: list | None = None) -> tuple[list, list]:
     """Rows of each side not matched by a row of the other (multisets). Linear in the number of rows: exact keys
-    first; leftovers are paired at the float tolerance within buckets of approximate keys."""
+    first; leftovers are paired at the float tolerance within buckets of approximate keys. matched, when given,
+    receives the pairs of rows matched only at the tolerance."""
     c1 = collections.Counter(row_key(r) for r in rows1)
     c2 = collections.Counter(row_key(r) for r in rows2)
     if c1 == c2:
         return [], []
     left1, left2 = c1 - c2, c2 - c1
-    only1 = [json.loads(k) for k, n in left1.items() for _ in range(n)]
-    only2 = [json.loads(k) for k, n in left2.items() for _ in range(n)]
+    # in the order of their keys, not the order in which an engine returned them: the same rows are matched and shown
+    # on every run
+    only1 = [json.loads(k) for k, n in sorted(left1.items()) for _ in range(n)]
+    only2 = [json.loads(k) for k, n in sorted(left2.items()) for _ in range(n)]
     if not tol or not only1 or not only2:
         return only1, only2
     buckets: dict[str, list] = collections.defaultdict(list)
@@ -167,6 +170,8 @@ def multiset_diff(rows1: list, rows2: list, tol: bool = True) -> tuple[list, lis
         for i, b in enumerate(cand):
             if rows_equal(r, b, True):
                 cand.pop(i)
+                if matched is not None:
+                    matched.append((r, b))
                 break
         else:
             rest1.append(r)
@@ -185,6 +190,8 @@ class Comparison:
     only_source: list = field(default_factory=list)
     only_target: list = field(default_factory=list)
     differing_columns: list = field(default_factory=list)  # column names whose values differ
+    float_pairs: int = 0  # value pairs compared as floating values (a float against a float or an exact number)
+    float_loose: list = field(default_factory=list)  # [(a, b)] such pairs that agreed only at REL_TOL
 
     @property
     def values_equal(self) -> bool:
@@ -226,8 +233,22 @@ def compare_results(scols: list, srows: list, tcols: list, trows: list) -> Compa
         return out
 
     ns, nt = norm(srows), norm(trows)
-    cmp.only_source, cmp.only_target = multiset_diff(ns, nt)
-    if cmp.only_source or cmp.only_target:
+    loose_rows: list = []
+    cmp.only_source, cmp.only_target = multiset_diff(ns, nt, matched=loose_rows)
+    fcols = [i for i, (s, t) in enumerate(zip(scols, tcols)) if modes[i] != "skip" and
+             "float" in (type_family(s[1]), type_family(t[1]))]
+    if fcols:
+        left = collections.Counter(row_key(r) for r in cmp.only_source)
+        for r in ns:  # the source rows matched by a target row, exactly or at the tolerance
+            k = row_key(r)
+            if left[k]:
+                left[k] -= 1
+                continue
+            cmp.float_pairs += sum(r[i] is not None for i in fcols)
+        for a, b in loose_rows:
+            cmp.float_loose += [(a[i], b[i]) for i in fcols if a[i] is not None and b[i] is not None and
+                                not values_equal(a[i], b[i], tol=False)]
+    if (cmp.only_source or cmp.only_target) and not rows_only(cmp.only_source, cmp.only_target):
         names = [c[0] for c in scols]
         for i, name in enumerate(names):
             a = collections.Counter(row_key([r[i]]) for r in cmp.only_source)
@@ -235,6 +256,24 @@ def compare_results(scols: list, srows: list, tcols: list, trows: list) -> Compa
             if a != b:
                 cmp.differing_columns.append(name)
     return cmp
+
+
+def rows_only(only_s: list, only_t: list) -> bool:
+    """The rows left over differ as whole rows only: one side has no row left over (extra or missing rows), or, with
+    two columns or more, no row of one side holds in any column a value (not NULL) that a row of the other side holds
+    in that column, so no row of one side can be a row of the other with some values changed. Such a difference names
+    no differing column: it is rows on one side only. (With one column, a row left over on each side is read as a
+    value that changed.)"""
+    if not only_s or not only_t:
+        return True
+    n = min(len(only_s[0]), len(only_t[0]))
+    if n < 2:
+        return False
+    for i in range(n):
+        a = {row_key([r[i]]) for r in only_s if r[i] is not None}
+        if any(row_key([r[i]]) in a for r in only_t if r[i] is not None):
+            return False
+    return True
 
 
 def pair_rows(only_s: list, only_t: list, differing: list[int], limit: int = 5) -> list[tuple[list, list]]:

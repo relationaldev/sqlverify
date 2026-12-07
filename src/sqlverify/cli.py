@@ -1,7 +1,9 @@
 """The command line: `sqlverify --source URL --target URL --out DIR`.
 
-Exit codes: 0 nothing differs; 1 something differs (DIFFERENT, SHAPE or ERROR ON ONE SIDE); 2 the run could not be
-made (a connection failed, an argument is wrong, an unexpected error)."""
+Exit codes: 0 nothing differs that is not accepted (under the tolerance rules in force); 1 something differs
+(DIFFERENT, SHAPE or ERROR ON ONE SIDE) and no entry of the acceptance file accepts it (with --exit-on-new: and it is
+new or changed since the previous report); 2 the run could not be made (a connection failed, an argument or a file
+is wrong, an unexpected error)."""
 from __future__ import annotations
 
 import argparse
@@ -10,8 +12,8 @@ import os
 import sys
 import traceback
 
-from . import __version__, report
-from .endpoint import parse
+from . import __version__, acceptance, history, naming, report, signoff
+from .endpoint import check_time_zone, parse
 from .runner import CannotRun, Settings, run
 
 
@@ -39,6 +41,26 @@ def build_parser() -> argparse.ArgumentParser:
                     help="seconds per view read (default %(default)s)")
     ap.add_argument("--plan-only", action="store_true", help="connect, read both catalogs, pair the objects and "
                     "make sure of the rows (copying them with --copy-rows); compare no view or function")
+    ap.add_argument("--mapping", default=None, metavar="FILE", help="a TOML file of names that differ between the "
+                    "two sides: [schemas], [tables], [views], [functions], [package_functions] (see the README)")
+    ap.add_argument("--package-naming", default="auto", choices=("auto",) + tuple(naming.CONVENTIONS),
+                    help="how the target names an Oracle package's functions: schema (package.function), dollar "
+                         "(package$function), underscore (package_function), double-underscore (package__function); "
+                         "auto (default) detects it per package from the target")
+    ap.add_argument("--time-zone", default="UTC", metavar="ZONE",
+                    help="the session time zone set on both sides before anything is read or called: UTC "
+                         "(default), an offset such as +05:30, or a region name such as Europe/Paris")
+    so = ap.add_argument_group("sign-off (see the README: Accepting differences and the sign-off)")
+    so.add_argument("--accept", default=None, metavar="FILE", help="an acceptance file (TOML): accepted "
+                    "differences ([[accept]], each with a reason and who accepted it) and tolerance rules ([rules])")
+    so.add_argument("--previous", default=None, metavar="REPORT", help="the report.json of an earlier run: the "
+                    "report gains the section Since the last run (NEW, FIXED, CHANGED, ...)")
+    so.add_argument("--exit-on-new", action="store_true", help="exit code 1 only for differences that are new or "
+                    "changed since the previous report (--previous or --recheck) and not accepted")
+    so.add_argument("--recheck", default=None, metavar="REPORT", help="run only the objects that were not in "
+                    "agreement in the report.json given; it is also the previous report unless --previous names one")
+    so.add_argument("--write-acceptance", default=None, metavar="FILE", help="after the run, write an acceptance file "
+                    "with one entry per difference not accepted, each with an empty reason (FILE must not exist)")
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("--version", action="version", version="sqlverify " + __version__)
     mm = ap.add_argument_group("model mode (off unless --model-mode is given; see the README: what leaves the machine)")
@@ -108,19 +130,51 @@ def model_settings(a: argparse.Namespace) -> object | None:
 
 def summary_line(res: dict, out: str) -> str:
     """The one line printed when a run ends. Objects that differ (the exit code) are counted apart from those
-    undefined on this data and those that cannot be told."""
+    undefined on this data and those that cannot be told. With --accept, how many of those that differ are accepted
+    and how many objects agree only under a rule; with --previous or --recheck, the counts since the last run."""
     sm = res["summary"]
+    so = ""
+    if "accepted" in sm:
+        so += "%d accepted, %d not accepted; " % (sm["accepted"], sm["differ_not_accepted"])
+    if "agree_only_under_rules" in sm:
+        so += "%d agree only under the rules; " % sm["agree_only_under_rules"]
+    if res.get("since_last_run"):
+        c = res["since_last_run"]["counts"]
+        so += "since the last run: %d new, %d changed, %d fixed; " % (c["NEW"], c["CHANGED"], c["FIXED"])
     mm = ""
     if res.get("model_mode"):  # only with --model-mode
         m = res["model_mode"]
         mm = "model mode: %d functions to the proposer, %d proposed calls made, %d rejected, %d gained a " \
              "difference; " % (m["functions_sent"], m["proposed_made"], m["rejected"],
                                len(m["functions_gained_difference"]))
-    return ("sqlverify: %s compared; %d differ (%d with a named cause); %d undefined on this data, %d cannot tell; "
+    return ("sqlverify: %s compared; %d differ (%d with a named cause); %s%d undefined on this data, %d cannot tell; "
             "%d left out; %sexit code %d; reports in %s" % (
                 ", ".join("%d %ss" % (n, k) for k, n in sm["compared"].items()) or "nothing", sm["differ"],
-                sm.get("differ_with_cause", 0), sm.get("undefined", 0), sm.get("cannot_tell", 0),
+                sm.get("differ_with_cause", 0), so, sm.get("undefined", 0), sm.get("cannot_tell", 0),
                 len(res["left_out"]), mm, res["exit_code"], out))
+
+
+def signoff_settings(a: argparse.Namespace) -> dict:
+    """The sign-off options read and checked before any connection: {"acceptance", "previous", "recheck",
+    "exit_on_new"}. Raises ValueError (exit code 2) on a usage error or a file that cannot be used."""
+    if a.exit_on_new and not (a.previous or a.recheck):
+        raise ValueError("--exit-on-new needs --previous or --recheck (the report to compare with)")
+    if a.plan_only:
+        used = [o for o, v in (("--previous", a.previous), ("--recheck", a.recheck), ("--exit-on-new", a.exit_on_new),
+                               ("--write-acceptance", a.write_acceptance)) if v]
+        if used:
+            raise ValueError("%s cannot be used with --plan-only (it compares nothing)" % used[0])
+    if a.write_acceptance:
+        if os.path.exists(a.write_acceptance):
+            raise ValueError("--write-acceptance %s: the file exists; give a new file name (an acceptance file is "
+                             "never overwritten)" % a.write_acceptance)
+        d = os.path.dirname(os.path.abspath(a.write_acceptance))
+        if not os.path.isdir(d):
+            raise ValueError("--write-acceptance %s: the folder %s does not exist" % (a.write_acceptance, d))
+    acc = acceptance.load(a.accept) if a.accept else None
+    recheck = history.load(a.recheck) if a.recheck else None
+    previous = history.load(a.previous) if a.previous else recheck
+    return {"acceptance": acc, "previous": previous, "recheck": recheck, "exit_on_new": a.exit_on_new}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,10 +186,12 @@ def main(argv: list[str] | None = None) -> int:
         print("sqlverify: --objects takes views, functions or both", file=sys.stderr)
         return 2
     try:
+        so = signoff_settings(a)
         src, tgt = parse(a.source, a.source_password_env), parse(a.target, a.target_password_env)
         s = Settings(objects=objects, copy_rows=a.copy_rows, only=a.only, exclude=a.exclude,
                      call_timeout_s=a.call_timeout, statement_timeout_s=a.statement_timeout, plan_only=a.plan_only,
-                     model=model_settings(a))
+                     model=model_settings(a), mapping=naming.load(a.mapping) if a.mapping else None,
+                     package_naming=a.package_naming, time_zone=check_time_zone(a.time_zone), **so)
         res = run(src, tgt, s)
     except (CannotRun, ValueError) as e:
         print("sqlverify: could not run: %s" % e, file=sys.stderr)
@@ -144,6 +200,13 @@ def main(argv: list[str] | None = None) -> int:
         print("sqlverify: could not run (unexpected error): %s" % e, file=sys.stderr)
         traceback.print_exc()
         return 2
+    for e in (res.get("mapping") or {}).get("entries", []):  # an entry that matches nothing is never ignored
+        if e["status"] != "applied":
+            print("sqlverify: mapping file [%s] %s = %s: not applied: %s" % (e["section"], e["source"], e["target"],
+                                                                          e["status"]), file=sys.stderr)
+    for e in res.get("no_longer_fit", []):  # an entry that no longer fits is never applied silently
+        print("sqlverify: acceptance file entry %d (object = %s) does not fit: %s: %s" % (
+            e["entry"], e["object"], e["kind"], e["detail"]), file=sys.stderr)
     os.makedirs(a.out, exist_ok=True)
     report.write_json(res, os.path.join(a.out, "report.json"))
     md = report.markdown(res)
@@ -153,4 +216,13 @@ def main(argv: list[str] | None = None) -> int:
         print(md)
         return 0
     print(summary_line(res, a.out))
+    if a.write_acceptance:
+        try:
+            with open(a.write_acceptance, "x", encoding="utf-8") as f:
+                f.write(signoff.template(res, s))
+        except OSError as e:
+            print("sqlverify: could not write the acceptance file %s: %s" % (a.write_acceptance, e), file=sys.stderr)
+            return 2
+        print("sqlverify: acceptance file written to %s; write a reason and who accepted it (by) in every entry "
+              "before it is used" % a.write_acceptance)
     return int(res["exit_code"])

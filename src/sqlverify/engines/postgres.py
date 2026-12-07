@@ -1,6 +1,6 @@
 """PostgreSQL adapter (psycopg 3).
 
-Session: TimeZone UTC, DateStyle ISO, IntervalStyle postgres, lc_monetary 'C', a statement timeout, no prepared
+Session: TimeZone as given (UTC unless --time-zone names another), DateStyle ISO, IntervalStyle postgres, lc_monetary 'C', a statement timeout, no prepared
 statements. Dates, timestamps, times, intervals, JSON, XML, UUID and money are read as the server's text and put in
 canonical form here (psycopg's own conversions fail on infinity and years beyond 9999 and fold interval months into
 days). money is read as an exact decimal: under lc_monetary 'C' the server prints it as '$1,500,000.00' or
@@ -8,6 +8,7 @@ days). money is read as an exact decimal: under lc_monetary 'C' the server print
 """
 from __future__ import annotations
 
+import decimal
 import re
 import time
 from collections.abc import Iterator
@@ -74,7 +75,11 @@ class PostgresEngine(Engine):
                 time.sleep(2)
         else:
             raise ConnectionError("PostgreSQL %s: %s" % (ep.describe(), last))
-        for st in ("SET TimeZone = 'UTC'", "SET DateStyle = 'ISO, MDY'", "SET IntervalStyle = 'postgres'",
+        zone = getattr(ep, "time_zone", "UTC") or "UTC"
+        # an offset is given as an interval: PostgreSQL reads a text '-05:00' as a POSIX zone, east and west exchanged
+        tz = ("SET TIME ZONE INTERVAL %s HOUR TO MINUTE" % self.string_literal(zone) if zone[:1] in "+-" else
+              "SET TimeZone = %s" % self.string_literal(zone))
+        for st in (tz, "SET DateStyle = 'ISO, MDY'", "SET IntervalStyle = 'postgres'",
                    "SET extra_float_digits = 1", "SET lc_monetary = 'C'",
                    "SET statement_timeout = '%ds'" % self.statement_timeout_s):
             self.conn.execute(st)
@@ -87,6 +92,11 @@ class PostgresEngine(Engine):
             self.conn.execute("SET default_transaction_read_only = on")
         if ep.schemas:
             self.conn.execute("SET search_path = %s" % ", ".join(self.quote(s) for s in ep.schemas + ["public"]))
+        rz = self.run("SELECT current_setting('TimeZone'), (SELECT reset_val FROM pg_settings WHERE name = 'TimeZone')")
+        if rz.ok and rz.rows:
+            self.session = {"session_time_zone": rz.rows[0][0], "server_default_time_zone": rz.rows[0][1],
+                            "note": "TimeZone was set for the session; now(), current_timestamp and the reading of "
+                                    "timestamp with time zone follow it"}
         r = self.run("SELECT version(), datcollate FROM pg_database WHERE datname = current_database()")
         self.version = "%s; database collation %s" % (r.rows[0][0].split(" on ")[0], r.rows[0][1]) if r.ok else ""
 
@@ -167,6 +177,11 @@ class PostgresEngine(Engine):
                      "'information_schema', 'pg_toast') AND n.nspname NOT LIKE 'pg_temp%' ORDER BY 1")
         return [x[0] for x in r.rows]
 
+    def schema_names(self) -> list[str]:
+        r = self.run("SELECT nspname FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', "
+                     "'pg_toast') AND nspname NOT LIKE 'pg_temp%' AND nspname NOT LIKE 'pg_toast_temp%' ORDER BY 1")
+        return [x[0] for x in r.rows] if r.ok else []
+
     def _in(self, schemas: list[str]) -> str:
         return "(%s)" % ", ".join(self.string_literal(s) for s in schemas)
 
@@ -214,20 +229,21 @@ class PostgresEngine(Engine):
                 ARRAY(SELECT quote_ident(tn.nspname) || '.' || quote_ident(tt.typname)
                       FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY u(t, i) JOIN pg_type tt ON tt.oid = u.t
                       JOIN pg_namespace tn ON tn.oid = tt.typnamespace ORDER BY u.i),
-                p.prosrc, l.lanname
+                p.prosrc, l.lanname, p.pronargdefaults
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
             WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
-        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang in r.rows:
+        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef in r.rows:
             modes = list(modes or [])
             names = list(names or [])
             # proargtypes holds the IN, INOUT and VARIADIC parameters; proargnames and proargmodes hold all
             in_names = [n for n, m in zip(names, modes) if m in ("i", "b", "v")] if modes else names
             params = []
+            first_default = len(types) - int(ndef or 0)  # the last pronargdefaults input parameters have defaults
             for i, (t, c) in enumerate(zip(types, casts)):
                 params.append(Param(in_names[i] if i < len(in_names) and in_names[i] else "$%d" % (i + 1), t,
-                                    "IN", c))
+                                    "IN", c, i >= first_default))
             fn = Function(sch, name, params, ret, src or "", lang, True, bool(retset), str(oid),
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
@@ -253,9 +269,88 @@ class PostgresEngine(Engine):
             return "CAST(NULL AS %s)" % typ
         return "CAST(%s AS %s)" % (self.string_literal(plain_text(value)), typ)
 
+    def fits(self, value: Any, param: Param) -> str:
+        """Whether CAST(value AS the parameter's type) succeeds, so that no call fails on the verifier's own cast:
+        decided by rule for the integer, numeric, floating, text and boolean types; tried once on the server (in a
+        rolled-back statement, the result kept) for any other type."""
+        if value is None:
+            return ""
+        typ = (param.cast_type or param.type).strip()
+        base = re.sub(r"^pg_catalog\.", "", typ.lower()).strip('"')
+        text = plain_text(value)
+        num = _decimal(value)
+        if base in INT_RANGE:
+            name, lo, hi = INT_RANGE[base]
+            if num is None:
+                return "not a whole number (%s)" % name
+            if num != num.to_integral_value():
+                return "a fraction (%s holds whole numbers only)" % name
+            if not lo <= num <= hi:
+                return "outside the range of %s" % name
+            if not re.fullmatch(r"\s*[+-]?\d+\s*", text):
+                return "not written as a whole number (%s)" % name
+            return ""
+        if base in ("numeric", "decimal"):
+            return "" if num is not None else "not a number (numeric)"
+        if base in ("float8", "float4", "double precision", "real"):
+            return "" if num is not None or isinstance(value, float) else "not a number (%s)" % base
+        if base in ("text", "varchar", "character varying", "bpchar", "character", "name", "citext"):
+            return ""
+        if base in ("bool", "boolean") and isinstance(value, bool):
+            return ""
+        if base in ("date", "timestamp", "timestamptz", "timestamp without time zone", "timestamp with time zone") \
+                and isinstance(value, str) and value.startswith(("TS:", "D:")) and re.match(r"\w+:\d{4}-", value):
+            return ""  # a date or timestamp of years 1 to 9999, which every one of these types holds
+        key = (typ, text)
+        cache = self.__dict__.setdefault("_fits", {})
+        if key not in cache:
+            r = self.run_rolled_back("SELECT CAST(%s AS %s)" % (self.string_literal(text), typ), 10)
+            cache[key] = "" if r.ok else "not a value of %s (%s)" % (param.type, (r.error or r.limit)[:120])
+        return cache[key]
+
+    def received(self, value: Any, param: Param) -> tuple | None:
+        """For a date or timestamp value and a parameter of a date or timestamp type: what the parameter receives
+        from CAST(literal AS its type), as the server hands it back ("value", canonical value), or ("error", text);
+        asked once per type and literal, in a rolled-back statement. None for any other value or parameter. A date
+        keeps no time of day."""
+        from ..kinds import kind
+        typ = (param.cast_type or param.type).strip()
+        if not (isinstance(value, str) and value.startswith(("TS:", "D:", "TSZ:"))) or kind(typ, "postgres") != "date":
+            return None
+        key = (typ, plain_text(value))
+        cache = self.__dict__.setdefault("_received", {})
+        if key not in cache:
+            r = self.run_rolled_back("SELECT %s" % self.literal(value, param), 10)
+            cache[key] = ("value", r.rows[0][0]) if r.ok and r.rows else ("error", (r.error or r.limit)[:200])
+        return cache[key]
+
     def call_sql(self, fn: Function, args: list) -> str:
         return "SELECT %s(%s)" % (self.qname(fn.schema, fn.name),
                                   ", ".join(self.literal(v, p) for v, p in zip(args, fn.params)))
+
+
+INT_RANGE = {t: (n, -(2 ** (b - 1)), 2 ** (b - 1) - 1) for ts, n, b in (
+    (("int2", "smallint"), "smallint", 16), (("int4", "integer", "int"), "integer", 32),
+    (("int8", "bigint"), "bigint", 64)) for t in ts}
+
+
+def _decimal(v: Any) -> decimal.Decimal | None:
+    """A canonical value as a number, when it is one (an exact or floating number, or a text holding one)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, dict) and "dec" in v:
+        s = v["dec"]
+    elif isinstance(v, (int, float)):
+        s = repr(v)
+    elif isinstance(v, str) and re.fullmatch(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*", v):
+        s = v.strip()
+    else:
+        return None
+    try:
+        d = decimal.Decimal(s)
+    except decimal.InvalidOperation:
+        return None
+    return d if d.is_finite() else None
 
 
 def _need(r: Result) -> None:

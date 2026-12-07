@@ -1,0 +1,363 @@
+"""The phase 1 fix round, offline: what is left out because it reaches code outside the application (default deny),
+BOOLEAN, arguments that do not fit a parameter, the session time zone, packages whose specification does not
+compile, and the values derived from a function's own text and from the days of the data. The catalogs and engines
+are built here by hand."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from sqlverify import builtins, cli, functions, packages, plsql, report, sources
+from sqlverify.endpoint import check_time_zone
+from sqlverify.engines.base import Catalog, Function, Package, Param, Result
+from sqlverify.engines.oracle import OracleEngine
+from sqlverify.engines.postgres import PostgresEngine
+from sqlverify.functions import FnPair, build_tuples, judge, run_calls
+
+
+def _fn(name: str, params: list, returns: str = "NUMBER", package: str = "", sid: int = 1, source: str = "",
+        schema: str = "APP") -> Function:
+    fn = Function(schema, name, [p if isinstance(p, Param) else Param(*p) for p in params], returns, source, "plsql",
+                  True, False, "", "function", package)
+    fn.subprogram_id = sid  # type: ignore[attr-defined]
+    return fn
+
+
+def _pg(schema: str, name: str, types: list[str], returns: str = "numeric", source: str = "select 1") -> Function:
+    return Function(schema, name, [Param("p%d" % i, t, "IN", "pg_catalog." + t) for i, t in enumerate(types)],
+                    returns, source, "sql", True, False, "%s.%s" % (schema, name))
+
+
+def _solo(stmt: str, decl: str = "", params: str = "p_n NUMBER", ptypes: tuple = (("p_n", "NUMBER"),),
+          returns: str = "NUMBER") -> Package:
+    body = "PACKAGE BODY solo AS FUNCTION g(%s) RETURN %s IS %s BEGIN %s END g; END solo;" % (params, returns, decl,
+                                                                                            stmt)
+    pk = Package("APP", "SOLO", "PACKAGE solo AS FUNCTION g(%s) RETURN %s; END solo;" % (params, returns), body,
+                 "VALID", "VALID")
+    pk.routines.append(_fn("G", list(ptypes), returns, "SOLO"))
+    return pk
+
+
+def _cat(*pks: Package, units: dict | None = None, supplied: builtins.Supplied | None = None) -> Catalog:
+    c = Catalog(schemas=["APP"])
+    for pk in pks:
+        c.packages[pk.key] = pk
+        if pk.body:
+            c.units[pk.name.lower()] = pk.body
+    c.units.update(units or {})
+    c.supplied = supplied
+    return c
+
+
+def _left(scat: Catalog, target: Function | None = None, other: set = frozenset(), note: Any = None) -> dict:
+    tc = Catalog(schemas=["app"])
+    tc.functions = [target or _pg("app", "solo$g", ["numeric"])]
+    sel = packages.select("oracle", "postgres", scat, tc, ["app"], [], set(), "auto", None, set(other),
+                          boolean_note=note)
+    rows = {r["name"]: r for r in sel.rows}
+    return {n: r.get("left_out", "") for n, r in rows.items()}
+
+
+# ---------------------------------------------------------------- D1: default deny
+
+@pytest.mark.parametrize("stmt,decl,words", [
+    ("ctx := DBMS_XMLSTORE.newContext('T'); RETURN DBMS_XMLSTORE.insertXML(ctx, 'x');", "ctx NUMBER;",
+     ["whether it changes data is unknown", "DBMS_XMLSTORE.NEWCONTEXT", "Oracle-supplied package DBMS_XMLSTORE"]),
+    ("RETURN SYS.DBMS_XMLSTORE.insertXML(1, 'x');", "", ["SYS.DBMS_XMLSTORE.INSERTXML"]),
+    ("DBMS_LOB.WRITEAPPEND(c, 1, 'x'); RETURN 1;", "c CLOB;", ["DBMS_LOB.WRITEAPPEND"]),
+    ("DBMS_SCHEDULER.RUN_JOB('J'); RETURN 1;", "", ["changes data: source: calls DBMS_SCHEDULER"]),
+    ("RETURN remote_f@far_link(p_n);", "", ["REMOTE_F@FAR_LINK over a database link"]),
+    ("SELECT COUNT(*) INTO v FROM items@far_link; RETURN v;", "v NUMBER;", ["ITEMS@FAR_LINK"]),
+])
+def test_d1_calls_outside_the_list_leave_the_function_out(stmt: str, decl: str, words: list) -> None:
+    why = _left(_cat(_solo(stmt, decl)))["solo.g"]
+    for w in words:
+        assert w in why, why
+
+
+@pytest.mark.parametrize("stmt,decl", [
+    ("RETURN UTL_RAW.LENGTH(UTL_RAW.CAST_TO_RAW(p_n)) + DBMS_UTILITY.GET_HASH_VALUE('a', 1, 10);", ""),
+    ("RETURN DBMS_LOB.GETLENGTH(TO_CLOB(p_n)) + LENGTH(DBMS_CRYPTO.HASH(UTL_RAW.CAST_TO_RAW('a'), 2));", ""),
+    ("DBMS_OUTPUT.PUT_LINE('x'); RAISE_APPLICATION_ERROR(-20001, 'no'); RETURN 1;", ""),
+    ("v := DBMS_RANDOM.VALUE; RETURN UTL_I18N.STRING_TO_RAW('a') || DBMS_ASSERT.ENQUOTE_NAME('a');", "v NUMBER;"),
+])
+def test_d1_calls_on_the_list_are_compared(stmt: str, decl: str) -> None:
+    assert _left(_cat(_solo(stmt, decl)))["solo.g"] == ""
+
+
+def test_d1_a_constant_of_a_listed_package_is_no_call_when_the_catalog_lists_its_routines() -> None:
+    stmt = "RETURN LEAST(DBMS_LOB.LOBMAXSIZE, p_n);"
+    assert "DBMS_LOB.LOBMAXSIZE" in _left(_cat(_solo(stmt)))["solo.g"]  # unknown: left out (the safe choice)
+    sup = builtins.Supplied(known=True, users={"sys"}, packages={"dbms_lob": "SYS"},
+                            routines={"dbms_lob": {"getlength", "writeappend", "substr"}})
+    assert _left(_cat(_solo(stmt), supplied=sup))["solo.g"] == ""
+    # with the catalog known, a name that is not an Oracle-supplied package is a variable or an alias
+    assert _left(_cat(_solo("RETURN utl_rec.x;", "utl_rec t_rec;"), supplied=sup))["solo.g"] == ""
+
+
+def test_d1_reached_through_private_routines_other_packages_synonyms_and_public_synonyms() -> None:
+    body = ("PACKAGE BODY solo AS FUNCTION helper RETURN NUMBER IS BEGIN RETURN DBMS_XMLSTORE.insertXML(1, 'x'); "
+            "END helper; FUNCTION g(p_n NUMBER) RETURN NUMBER IS BEGIN RETURN helper; END g; END solo;")
+    pk = _solo("RETURN 1;")
+    pk.body = body
+    assert "DBMS_XMLSTORE.INSERTXML" in _left(_cat(pk))["solo.g"]  # reached through the private routine HELPER
+    sup = builtins.Supplied(known=True, users={"sys", "mdsys"}, packages={"dbms_xmlstore": "SYS"},
+                            standalone={"area": "MDSYS.OGC_AREA"},
+                            public={"xs": ("SYS", "DBMS_XMLSTORE", "PACKAGE", ""),
+                                    "far": ("OTHER", "PKG", "PACKAGE", ""), "lnk": ("X", "Y", "", "LINK1")})
+    why = _left(_cat(_solo("RETURN xs.insertXML(1, 'x');"), supplied=sup))["solo.g"]
+    assert "XS.INSERTXML" in why and "SYS.DBMS_XMLSTORE" in why
+    assert "MDSYS.OGC_AREA" in _left(_cat(_solo("RETURN area(p_n);"), supplied=sup))["solo.g"]
+    assert _left(_cat(_solo("SELECT area INTO v FROM t; RETURN v;", "v NUMBER;"), supplied=sup))["solo.g"] == ""
+    assert "not read" in _left(_cat(_solo("RETURN far.f(1);"), supplied=sup))["solo.g"]
+    c = _cat(_solo("RETURN syn_f(1);"), supplied=sup)
+    c.synonyms["syn_f"] = ("@LINK2", "F")
+    assert "database link LINK2" in _left(c)["solo.g"]
+
+
+def test_d1_a_package_whose_body_cannot_be_read_or_a_wrapped_unit_is_unknown() -> None:
+    other = Package("APP", "OTHER", "PACKAGE other AS FUNCTION calc RETURN NUMBER; END other;", "", "VALID", "VALID")
+    other.routines.append(_fn("CALC", [], "NUMBER", "OTHER"))
+    why = _left(_cat(_solo("RETURN other.calc;"), other))["solo.g"]
+    assert "the package body of OTHER cannot be read" in why, why
+    wrapped_unit = "FUNCTION hidden wrapped\na000000\n367\nabcd\n"
+    why = _left(_cat(_solo("RETURN hidden(p_n);"), units={"hidden": wrapped_unit}))["solo.g"]
+    assert "calls HIDDEN (the text is wrapped" in why, why
+
+
+class _Eng:
+    def __init__(self, engine: str, boolean_note: str | None = None) -> None:
+        self.engine = engine
+        self.boolean_note = boolean_note
+
+
+def test_d1_standalone_oracle_functions_follow_the_same_rule() -> None:
+    src = "FUNCTION f(p_n NUMBER) RETURN NUMBER IS BEGIN RETURN DBMS_XMLSTORE.insertXML(1, 'x'); END;"
+    pure = "FUNCTION h(p_n NUMBER) RETURN NUMBER IS BEGIN RETURN UTL_RAW.LENGTH(UTL_RAW.CAST_TO_RAW(p_n)); END;"
+    scat = Catalog(schemas=["APP"])
+    scat.functions = [_fn("F", [("p_n", "NUMBER")], source=src), _fn("H", [("p_n", "NUMBER")], source=pure)]
+    scat.units = {"f": src, "h": pure}
+    tcat = Catalog(schemas=["app"])
+    tcat.functions = [_pg("app", "f", ["numeric"]), _pg("app", "h", ["numeric"])]
+    tcat.units = {"f": "select 1", "h": "select 1"}
+    eligible, left, _ = functions.select(_Eng("oracle"), _Eng("postgres"), scat, tcat)
+    assert left["f"].startswith("whether it changes data is unknown: source: ") and "DBMS_XMLSTORE" in left["f"]
+    assert [fp.name for fp in eligible] == ["h"]
+
+
+def test_d1_postgres_routines_that_act_outside_the_rollback_leave_a_function_out() -> None:
+    assert sources.direct_reasons("select dblink_exec('c', 'delete from t')", "postgres")
+    assert sources.direct_reasons("select pg_advisory_lock(1)", "postgres")
+    assert not sources.direct_reasons("select pg_advisory_xact_lock(1)", "postgres")
+
+
+def test_d1_the_lists_are_stated_and_disjoint_from_the_effect_list() -> None:
+    assert not set(builtins.PURE_PACKAGES) & set(builtins.EFFECT_PACKAGES)
+    assert "dbms_xmlstore" not in builtins.PURE_PACKAGES and "dbms_xmlstore" not in builtins.PURE_ROUTINES
+    assert "write" not in builtins.PURE_ROUTINES["dbms_lob"] and "encrypt" not in builtins.PURE_ROUTINES["dbms_crypto"]
+
+
+# ---------------------------------------------------------------- D2: BOOLEAN
+
+def test_d2_boolean_is_compared_when_sql_passes_it_and_left_out_with_the_version_otherwise() -> None:
+    fn = _fn("G", [("p_on", "BOOLEAN"), ("p_s", "VARCHAR2")], "BOOLEAN", "PKG")
+    assert packages.property_reason(fn, False, None) == ""
+    note = "SQL passes BOOLEAN only from Oracle 23ai on, and this server (19.21.0.0.0) refused it (ORA-00904)"
+    why = packages.property_reason(fn, False, note)
+    assert why.startswith("a PL/SQL-only type on this server: BOOLEAN (parameter p_on)") and "19.21" in why
+    # standalone functions follow the same rule
+    scat, tcat = Catalog(schemas=["APP"]), Catalog(schemas=["app"])
+    scat.functions = [_fn("B", [("p", "BOOLEAN")], "BOOLEAN")]
+    scat.units = {"b": "x"}
+    tcat.functions = [_pg("app", "b", ["boolean"], "boolean")]
+    tcat.units = {"b": "x"}
+    e, left, _ = functions.select(_Eng("oracle", note), _Eng("postgres"), scat, tcat)
+    assert not e and "19.21" in left["b"]
+    e, left, _ = functions.select(_Eng("oracle", None), _Eng("postgres"), scat, tcat)
+    assert [fp.name for fp in e] == ["b"]
+
+
+def test_d2_boolean_values_and_typed_nulls_are_written_for_oracle() -> None:
+    eng = OracleEngine.__new__(OracleEngine)
+    fn = _fn("G", [("p_on", "BOOLEAN"), ("p_s", "VARCHAR2")], "VARCHAR2", "PKG")
+    fn.overload = "1"
+    assert eng.call_sql(fn, [True, "a"]) == 'SELECT "APP"."PKG"."G"(TRUE, \'a\') FROM dual'
+    assert eng.call_sql(fn, [None, None]).startswith('SELECT "APP"."PKG"."G"(CAST(NULL AS BOOLEAN), ')
+    assert functions.param_values(fn.params, ["boolean", "text"], [], [[], []], {})[0] == [
+        (None, "NULL"), (True, "true"), (False, "false")]
+
+
+# ---------------------------------------------------------------- D3: arguments that do not fit
+
+def test_d3_the_engines_say_which_values_fit_a_parameter() -> None:
+    pg = PostgresEngine.__new__(PostgresEngine)
+    big = Param("p", "bigint", "IN", "pg_catalog.int8")
+    assert pg.fits({"dec": "0.5"}, big).startswith("a fraction")
+    assert pg.fits({"dec": "12"}, big) == "" and pg.fits(None, big) == "" and pg.fits("12", big) == ""
+    assert pg.fits({"dec": "9223372036854775808"}, big) == "outside the range of bigint"
+    assert pg.fits({"dec": "2147483648"}, Param("p", "integer", "IN", "pg_catalog.int4")).startswith("outside")
+    assert pg.fits(2.0, big).startswith("not written as a whole number")
+    assert pg.fits("abc", Param("p", "numeric", "IN", "pg_catalog.numeric")).startswith("not a number")
+    assert pg.fits({"dec": "0.5"}, Param("p", "text", "IN", "pg_catalog.text")) == ""
+    ora = OracleEngine.__new__(OracleEngine)
+    assert ora.fits({"dec": "0.5"}, Param("p", "PLS_INTEGER")).startswith("a fraction")
+    assert ora.fits({"dec": "2147483648"}, Param("p", "BINARY_INTEGER")) == "outside the range of BINARY_INTEGER"
+    assert ora.fits({"dec": "0.5"}, Param("p", "NUMBER")) == ""
+
+
+class _Side:
+    def __init__(self, engine: str, refuse_fraction: bool = False) -> None:
+        self.engine = engine
+        self.refuse = refuse_fraction
+        self.log: list[str] = []
+
+    def fits(self, value: Any, param: Param) -> str:
+        if self.refuse and isinstance(value, dict) and "." in value.get("dec", ""):
+            return "a fraction (bigint holds whole numbers only)"
+        return ""
+
+    def call_sql(self, fn: Function, args: list) -> str:
+        return "CALL %s" % json.dumps(args)
+
+    def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
+        self.log.append(sql)
+        return Result([("r", "number")], [[{"dec": "2"}]])
+
+    def reset_package_state(self) -> None:
+        pass
+
+
+def test_d3_a_call_whose_argument_does_not_fit_is_not_made_and_not_a_difference() -> None:
+    src, tgt = _Side("oracle"), _Side("postgres", refuse_fraction=True)
+    fp = FnPair("pkg.twice", _fn("TWICE", [("p_n", "NUMBER")], package="PKG"),
+                Function("pkg", "twice", [Param("p_n", "bigint", "IN", "pg_catalog.int8")], "numeric"))
+    tuples = [{"tid": "e0", "origin": "edge", "values": [{"dec": "1"}]},
+              {"tid": "e1", "origin": "edge", "values": [{"dec": "0.5"}]}]
+    calls, unstable, made = run_calls(src, tgt, fp, tuples, 5)
+    assert [c["outcome"] for c in calls] == ["same", "not_fit"] and made == 4
+    assert not [x for x in tgt.log + src.log if "0.5" in x]  # never sent to either side
+    rec = judge({"notes": []}, fp, calls, unstable, 0.0)
+    assert rec["verdict"] == "NO DIFFERENCE IN n CALLS" and "1 more were not made" in rec["reason"]
+    (n,) = rec["narrowed"]
+    assert n["side"] == "target" and n["source_type"] == "NUMBER" and n["target_type"] == "bigint"
+    assert "so a fraction (bigint holds whole numbers only) cannot be passed to the target" in n["note"]
+    md = report.markdown(_res([dict(rec, name="pkg.twice", kind="function", source="s", target="t",
+                                    returns=["NUMBER", "numeric"])], narrowed=[dict(n, function="pkg.twice")]))
+    assert "## Arguments that do not fit a parameter (1 functions)" in md
+    assert "| pkg.twice | function | NO DIFFERENCE IN 1 CALLS |" in md and "| e1 | edge | 0.5 | not called |" in md
+    # every call not fitting: nothing to compare
+    rec = judge({"notes": []}, fp, [c for c in calls if c["outcome"] == "not_fit"], [], 0.0)
+    assert rec["verdict"] == "CANNOT TELL" and "does not fit" in rec["reason"]
+
+
+def _res(objects: list, narrowed: list | None = None, zone: str = "UTC") -> dict:
+    return {"tool": {"version": "x"}, "started": "s", "finished": "f", "seconds": 1, "settings": {"time_zone": zone},
+            "source": {"endpoint": "oracle://a@h:1/s", "version": "v", "session": {
+                "session_time_zone": zone, "database_time_zone": "+00:00", "clock_offset": "+00:00"}},
+            "target": {"endpoint": "postgres://a@h:1/d", "version": "v", "session": {"session_time_zone": zone}},
+            "rows": {"mode": "verified", "summary": {}, "tables": []}, "objects": objects, "left_out": [],
+            "narrowed_parameters": narrowed or [],
+            "summary": {"verdicts": {}, "left_out": {}, "differ": 0, "same_with_type_change": 0}, "exit_code": 0}
+
+
+# ---------------------------------------------------------------- D4: the session time zone
+
+def test_d4_the_time_zone_option_is_checked_and_recorded() -> None:
+    assert check_time_zone("utc") == "UTC" and check_time_zone("+05:30") == "+05:30"
+    assert check_time_zone("Europe/Paris") == "Europe/Paris"
+    for bad in ("+15:00", "Nowhere/Land", "05:00; drop", ""):
+        with pytest.raises(ValueError):
+            check_time_zone(bad)
+    md = report.markdown(_res([], zone="-05:00"))
+    assert "| session time zone | -05:00 (set on both sides); source reports -05:00; database time zone +00:00" in md
+    assert "target reports -05:00 |" in md
+
+
+def test_d4_a_time_zone_that_cannot_be_used_stops_the_run(tmp_path: Any, capsys: pytest.CaptureFixture) -> None:
+    code = cli.main(["--source", "oracle://A@127.0.0.1:1/S", "--target", "postgresql://a@127.0.0.1:1/d",
+                     "--time-zone", "Nowhere/Land", "--out", str(tmp_path)])
+    assert code == 2 and "unknown time zone" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- D5 and D6: a specification that does not compile
+
+BAD_SPEC = """PACKAGE bad AS
+  FUNCTION ok_first(p_n NUMBER) RETURN NUMBER;
+  FUNCTION wrong(p_n NUMBER) RETURN NUMBER IS BEGIN RETURN p_n; END wrong;
+  FUNCTION ok_last(p_s VARCHAR2) RETURN VARCHAR2;
+END bad;"""
+
+
+def test_d6_a_specification_is_read_as_declarations_and_its_problem_named_as_such() -> None:
+    sp = plsql.parse_spec(BAD_SPEC)
+    assert [r.name for r in sp.routines] == ["ok_first", "wrong", "ok_last"]
+    assert "the declaration of the function wrong in the specification is followed by IS" in sp.problem
+    assert "BEGIN" not in sp.problem
+    sp = plsql.parse_spec("PACKAGE bad AS\n  FUNCTION f(p NUMBER) RETURN NUMBER IS\n  FUNCTION g RETURN NUMBER;\nEND;")
+    assert [r.name for r in sp.routines] == ["f", "g"] and "BEGIN" not in sp.problem
+    assert not plsql.parse_spec("PACKAGE ok AS FUNCTION f RETURN NUMBER; END ok;").problem
+
+
+def test_d5_every_function_of_a_package_whose_specification_does_not_compile_is_listed() -> None:
+    pk = Package("APP", "BAD", BAD_SPEC, "", "INVALID", "")
+    rows = _left(_cat(pk))
+    for n in ("bad.ok_first", "bad.wrong", "bad.ok_last"):
+        assert rows[n].startswith("not valid on the source (the package specification does not compile there)")
+    pk = Package("APP", "WORSE", "PACKAGE worse AS FUNCTION (;", "", "INVALID", "")
+    rows = _left(_cat(pk))
+    assert rows["worse.*"].startswith("not valid on the source") and "no routine could be read" in rows["worse.*"]
+
+
+# ---------------------------------------------------------------- D7 and D8: derived values
+
+def test_d7_pieces_of_text_the_source_searches_for() -> None:
+    src = ("v := SUBSTR(p_addr, INSTR(p_addr, '@') + 1); IF p_addr LIKE '%.org' THEN RETURN 'Y'; END IF; "
+           "RETURN REPLACE(v, '-', '_');")
+    assert sources.search_literals(src) == ["@", ".org", "-", "_"]
+    assert sources.search_literals("RETURN 'Y';") == []
+    assert sources.wrappings("INSTR(p_text, '<' || p_tag || '>') + INSTR(p_text, '</' || p_tag || '>')",
+                             ["p_text", "p_tag"]) == [[], [("<", ">"), ("</", ">")]]
+
+
+class _Reader(_Side):
+    dialect = "oracle"
+
+    def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
+        return Result([("x", "number")], [])
+
+    def quote(self, n: str) -> str:
+        return '"%s"' % n
+
+    def qname(self, s: str, n: str) -> str:
+        return '"%s"."%s"' % (s, n)
+
+
+def test_d7_values_around_the_literals_and_wrapped_pairs_are_called_within_a_bound() -> None:
+    src = ("FUNCTION inner_of(p_text VARCHAR2, p_tag VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN "
+           "SUBSTR(p_text, INSTR(p_text, '<' || p_tag || '>'), INSTR(p_text, '</' || p_tag || '>')) || "
+           "SUBSTR(p_text, INSTR(p_text, '@')); END;")
+    fp = FnPair("inner_of", _fn("INNER_OF", [("p_text", "VARCHAR2"), ("p_tag", "VARCHAR2")], "VARCHAR2",
+                                source=src), _pg("app", "inner_of", ["varchar", "varchar"], "varchar"))
+    out = build_tuples(_Reader("oracle"), Catalog(schemas=["APP"]), set(), fp, {}, _Side("postgres"))
+    derived = [t["values"] for t in out["tuples"] if t["origin"] == "derived"]
+    assert 0 < len(derived) <= functions.MAX_DERIVED
+    assert ["<b>no</b>", "b"] in derived and ["<b>", "b"] in derived
+    texts = {v[0] for v in derived}
+    assert {"@", "a@", "@a", "a@b", "a@b@c"} <= texts
+    again = build_tuples(_Reader("oracle"), Catalog(schemas=["APP"]), set(), fp, {}, _Side("postgres"))
+    assert [t["values"] for t in again["tuples"]] == [t["values"] for t in out["tuples"]]  # deterministic
+
+
+def test_d8_days_of_the_data_at_midnight_and_with_a_time_of_day() -> None:
+    fp = FnPair("count_day", _fn("COUNT_DAY", [("p_day", "DATE")]), _pg("app", "count_day", ["timestamp"]))
+    got = functions._derived(_Reader("oracle"), None, Catalog(schemas=["APP"]), {}, fp, ["date"], {},
+                             {0: ["TS:2021-03-04 10:15:00", "TS:2022-11-30 07:45:30"]}, [None], {})
+    vals = [v[0] for v, _ in got]
+    assert vals == ["TS:2021-03-04 10:15:00", "TS:2021-03-04 00:00:00", "TS:2022-11-30 07:45:30",
+                    "TS:2022-11-30 00:00:00"]
+    got = functions._derived(_Reader("oracle"), None, Catalog(schemas=["APP"]), {}, fp, ["date"], {},
+                             {0: ["D:2021-03-04", "TS:2021-05-01 00:00:00"]}, [None], {})
+    vals = [v[0] for v, _ in got]
+    assert vals == ["TS:2021-03-04 00:00:00", "TS:2021-05-01 00:00:00", "TS:2021-03-04 12:30:00"]

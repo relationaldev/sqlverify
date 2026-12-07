@@ -3,7 +3,7 @@
  "adempiere_commit": "a38062c9319707c826518040104c9a438e364e91",
  "source": "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free Version 23.26.4.0.0; NLS_CHARACTERSET AL32UTF8, NLS_DATE_FORMAT DD-MON-RR, NLS_LENGTH_SEMANTICS BYTE",
  "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation C",
- "sqlverify": "0.1.0",
+ "sqlverify": "0.2.0",
  "summary": {
   "views": {
    "SAME ON n": 104,
@@ -29,7 +29,7 @@
   },
   "tables_held_identically": 988,
   "rows_held_identically": 2103091,
-  "sqlverify_seconds": 190.8
+  "sqlverify_seconds": 204.0
  },
  "objects": [
   {
@@ -51,8 +51,7 @@
    "name": "addweeks",
    "verdict": "DIFFERENT",
    "causes": [
-    "hand-function-date-fraction-dropped",
-    "oracle-julian-calendar-before-1582"
+    "hand-function-date-fraction-dropped"
    ]
   },
   {
@@ -144,7 +143,6 @@
    "name": "charat",
    "verdict": "DIFFERENT",
    "causes": [
-    "pg-integer-parameter-refuses-decimal",
     "plsql-empty-string-is-null"
    ]
   },
@@ -211,8 +209,7 @@
    "name": "firstof",
    "verdict": "DIFFERENT",
    "causes": [
-    "oracle-firstof-null-date-part",
-    "oracle-julian-calendar-before-1582"
+    "oracle-firstof-null-date-part"
    ]
   },
   {

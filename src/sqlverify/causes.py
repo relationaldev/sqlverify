@@ -89,13 +89,30 @@ def r_decimal_digits(rec: dict, ctx: dict) -> str:
     return ""
 
 
+def _before_gregorian(c: dict) -> bool:
+    """A call passes a date before 1582-10-05 (the days Oracle's calendar counts in the Julian calendar; 5 to 14
+    October 1582 do not exist there, and such a value is never passed: `functions.instant_problems`)."""
+    for v in c.get("values") or []:
+        m = re.match(r"^(?:TS|D|TSZ):(\d{4})-(\d\d)-(\d\d)", v) if isinstance(v, str) else None
+        if m and (int(m.group(1)), int(m.group(2)), int(m.group(3))) < (1582, 10, 5):
+            return True
+    return False
+
+
 def r_julian(rec: dict, ctx: dict) -> str:
-    for c in rec.get("evidence", {}).get("differing_calls", []):
-        for v in c.get("values") or []:
-            m = re.match(r"^(?:TS|D):(\d{4})-(\d\d)-(\d\d)", v) if isinstance(v, str) else None
-            if m and (int(m.group(1)), int(m.group(2)), int(m.group(3))) < (1582, 10, 15):
-                return "a differing call passes a date before 1582-10-15 (call %s)" % c["tid"]
-    return ""
+    """Only when the calendar explains every difference: each differing call passes a date before 1582-10-05, and
+    the two results are numbers, dates or texts that both sides returned (a count or a day moved by the calendar),
+    not an error or NULL on one side."""
+    differ = [c for c in rec.get("calls", []) if c.get("outcome") == "differs"] or \
+        rec.get("evidence", {}).get("differing_calls", [])
+    if not differ:
+        return ""
+    for c in differ:
+        if not _before_gregorian(c) or c.get("source") is None or c.get("target") is None or \
+                isinstance(c.get("source"), dict) and "error" in c["source"] or \
+                isinstance(c.get("target"), dict) and "error" in c["target"]:
+            return ""
+    return "every differing call passes a date before 1582-10-05 (call %s)" % differ[0]["tid"]
 
 
 def r_time_of_day_lost(rec: dict, ctx: dict) -> str:

@@ -2,7 +2,8 @@
 
 What was measured when real applications, held in two database engines over the same rows, had their views and
 stored functions run on both. The applications are three open-source business applications with their
-demonstration data (ADempiere, Openbravo and Microsoft's AdventureWorks sample); the runs and the checks of them are
+demonstration data (ADempiere, Openbravo and Microsoft's AdventureWorks sample) and, for Oracle packages, four
+open-source PL/SQL libraries converted by a tool (below); the runs and the checks of them are
 described in [`HOW_IT_WAS_CHECKED.md`](HOW_IT_WAS_CHECKED.md), and the ADempiere figures can be reproduced with one
 command ([`examples/adempiere`](../examples/adempiere/README.md)). These are not production systems: the
 demonstration data leaves many views empty and many functions unexercised, so the figures are lower bounds of what
@@ -73,6 +74,66 @@ carried to 40 digits on one engine and 20 on the other. Many others rest on Orac
 of the 21 Openbravo functions that the repaired verifier first found to differ, 12 differ only on calls that pass an
 empty string. Whether such a call can happen in the application is for its owners to judge; the report lists every
 call, so that it can be judged.
+
+## Oracle packages after a converter's default output, before any repair
+
+Four open-source PL/SQL libraries, the Alexandria PL/SQL utility library (BSD), OOS Utils (MIT), Logger (MIT, release
+3.1.1) and plsql-commons (Apache-2.0), were installed into Oracle AI Database 26ai Free with their own install
+scripts and converted to PostgreSQL 17.12 by Ora2Pg 25.0. Ora2Pg ran at its default settings except for the
+connection, the schema, the PostgreSQL version (17) and `USER_GRANTS`; at those defaults it makes a schema per
+package and gives a `NUMBER` without a precision the type `bigint` (its setting `DEFAULT_NUMERIC`). No routine body
+was edited. Three changes were made only so that the output would load: five PL/SQL subtypes, which Ora2Pg wrote as
+a `CREATE DOMAIN` on a `%TYPE` that PostgreSQL rejects, were given their base types; the package file was loaded one
+package at a time, because an unbalanced parenthesis in one procedure made `psql` read the 12 packages after it as one
+statement; and 10 of the 498 package-variable lines Ora2Pg writes for the server's configuration, which hold an Oracle
+expression, were left out. The libraries' tables were loaded with the same 1,062 rows on both sides.
+
+This is a converter's default output on library code with no hand repair: the point where a migration starts, not
+what a finished one delivers.
+
+| | count |
+|---|---|
+| public package functions in Oracle's catalog | 368 (and 29 more declared in 3 package specifications that do not compile on this Oracle) |
+| of them, with a counterpart on PostgreSQL after the conversion (same name, same number of parameters) | 176 |
+| compared by sqlverify (the others are left out with the reason: they change data, run dynamic SQL, reach Oracle-supplied code not known to change no data, have an OUT parameter, ...) | 122 |
+| of the compared, return a different value or fail on one side only for at least one call | 101: 28 return a different value (`DIFFERENT`) and 73 fail on one side only (`ERROR ON ONE SIDE`: 69 on PostgreSQL, 4 on Oracle) |
+| of the compared, show no difference in the calls made | 19 |
+| of the compared, cannot be told | 2 |
+
+These are the counts of version 0.2.0. An earlier build of the same work reported 94 differing, 6 undefined and 3
+that could not be told; the checks described below found that "undefined" hid functions that fail on one side on
+every call, and 0.2.0 reports those as failing.
+
+An independent checker, barred from the tool's source, re-ran 96 of the reported differences in each engine's own
+client: 84 were confirmed, 0 were not, and 12 were in doubt (8 of them differ only when an empty string is passed;
+the other 4 were faults of the tool, since fixed). Three examples of the commonest causes:
+
+- **A `NUMBER` parameter became `bigint`.** A fraction cannot be passed to the PostgreSQL function at all, and an
+  extreme value overflows: a function of the GIS package returns a value on Oracle for -9223372036854775808 and fails
+  on PostgreSQL with "bigint out of range". sqlverify noted 57 such narrowed parameters, every one of them `NUMBER`
+  to `bigint`.
+- **The empty string.** Oracle reads `''` as NULL; PostgreSQL does not. Called with `''`, a string-checking function
+  returns NULL on Oracle and TRUE on PostgreSQL; called with `'a@'`, a function that takes the domain of an e-mail
+  address returns NULL on Oracle and `''` on PostgreSQL.
+- **A built-in routine converted into one that behaves otherwise.** Called with `'<b>no</b>'` and `'b'`, a function
+  that reads the value of an XML tag returns `'no'` on Oracle and fails on PostgreSQL inside its converted `substr`.
+
+How the 101 divide, as far as the report records it (a function is counted under each kind its calls show):
+
+- Of the 73 that fail on one side only: in 37 the converted code calls a function or an operator that does not exist
+  on PostgreSQL with those argument types; in 9 it calls an Oracle-supplied package for which the target has no
+  schema; in 8 it uses a type the conversion did not create; in 6 it names a table that is not in the statement; the
+  rest are single cases. 4 fail on Oracle and not on PostgreSQL.
+- Of the 28 that return a different value: 8 differ, in the calls made, only when an empty string is passed.
+- sqlverify names a cause for 24 of the 101: the empty string read as NULL for 17, the joining of text with NULL
+  for 7, an integer parameter that refuses a decimal for 3, the digits of a division for 1 (a function can have
+  more than one). The other 77 have no named cause: the error text or the two values are the evidence.
+
+To reproduce, in outline: install the four libraries into Oracle Database Free with their own install scripts;
+run Ora2Pg 25.0 against that schema at its default settings (with the connection, the schema and `PG_VERSION 17`),
+make the three loading changes above, and load its output into PostgreSQL 17; copy or load the same rows on both
+sides; then run `sqlverify` with the Oracle schema as the source and the PostgreSQL database as the target (the
+packages' schemas are found from the target; no mapping file is needed).
 
 ## Sampling a function's inputs cannot certify that it is the same
 

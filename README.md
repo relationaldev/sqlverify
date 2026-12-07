@@ -57,45 +57,45 @@ was checked, including the checks it did not pass, is in
 
 Python 3.12 or later (`pyproject.toml` requires 3.12; this version was run on 3.13). In the commands below `python3`
 must be such a Python: check with `python3 --version`, and if it is older, use the name of a newer one instead (for
-example `python3.13`). The package is not on a package index yet; it is installed from its repository.
+example `python3.13`). The package is on the Python Package Index (https://pypi.org/project/sqlverify/):
+
+```sh
+python3 -m venv ~/sqlverify-venv
+. ~/sqlverify-venv/bin/activate
+pip install "sqlverify[postgres,oracle,mssql]"
+sqlverify --version
+```
+
+The last line prints `sqlverify 0.2.0`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
+only the drivers you need: `[postgres,mssql]` is enough for the quickstart below, `[postgres,oracle]` for the two
+examples, and `db2` adds ibm_db. In a new shell, activate the environment again with
+`. ~/sqlverify-venv/bin/activate`.
+
+The drivers are psycopg (PostgreSQL), python-oracledb in thin mode (Oracle; no Oracle client libraries needed) and
+pymssql (SQL Server); ibm_db (Db2) downloads IBM's client driver when it installs.
+
+These lines work as written in zsh (the macOS default) and in bash. Keep the double quotes around the package and its
+brackets: zsh would otherwise read the brackets as a file pattern and stop with "no matches found". The lines carry no
+comments, because an interactive zsh passes a `#` and the words after it to the command. No command block in this
+README carries a comment, for the same reason.
+
+The examples (`examples/`) and the tests (`tests/`) are not part of the installed package. They are in the repository
+(and in the source archive on the package index); the examples below use a clone of it, named by `SQLVERIFY_HOME`:
 
 ```sh
 git clone https://github.com/relationaldev/sqlverify.git "$HOME/sqlverify"
 export SQLVERIFY_HOME="$HOME/sqlverify"
-python3 -m venv ~/sqlverify-venv
-. ~/sqlverify-venv/bin/activate
-pip install "${SQLVERIFY_HOME}[postgres,oracle,mssql]"
-sqlverify --version
 ```
 
-The last line prints `sqlverify 0.1.0`. If you have the package folder already (the folder that holds this README
-and `pyproject.toml`, for example from an unpacked source archive), leave out the first line and write that folder's
-path in the second, in place of `$HOME/sqlverify`. The virtual environment is made outside the package folder, in
-`~/sqlverify-venv`. pip, while it builds the package, leaves `build/` and `src/sqlverify.egg-info` in the package
-folder; they can be deleted after the install. If you may not write into the package folder, copy it first (for
-example `cp -R` to a folder of your own) and give the copy's path in the second line.
-
-These lines work as written in zsh (the macOS default) and in bash. Keep the braces in `${SQLVERIFY_HOME}`: zsh
-reads `$SQLVERIFY_HOME[...]` as a subscript and passes an empty path to pip. The lines carry no comments, because an
-interactive zsh passes a `#` and the words after it to the command. No command block in this README carries a
-comment, for the same reason.
-
-In the brackets, name only the drivers you need: `[postgres,mssql]` is enough for the quickstart below,
-`[postgres,oracle]` for the ADempiere example, and `db2` adds ibm_db. In a new shell, activate the environment again
-with `. ~/sqlverify-venv/bin/activate`.
-
-The drivers are psycopg (PostgreSQL), python-oracledb in thin mode (Oracle; no Oracle client libraries needed) and
-pymssql (SQL Server); ibm_db (Db2) downloads IBM's client driver when it installs.
-`pip install "${SQLVERIFY_HOME}[test]"` adds pytest for the tests in `tests/` (see `CONTRIBUTING.md`).
+To run the tests, see `CONTRIBUTING.md`.
 
 ## Quickstart: AdventureWorks, SQL Server to PostgreSQL, in local containers
 
 This runs Microsoft's AdventureWorks sample (SQL Server) against a community port of it to PostgreSQL. You need
-Docker (the two containers used at most 1.7 GB of memory together in the last run of these steps, sampled every
-few seconds with `docker stats`), Python 3.12 or later, `git`, `curl` and `openssl`. Every command below runs in
-the folder `~/sqlverify-aw` made in step 1: the inputs, the install log and the report go there. Only pip's build
-files go into the package folder (see Install). On an Apple-silicon Mac SQL Server
-runs under emulation (`--platform linux/amd64`), which works.
+Docker (the two containers used at most 1,788 MiB of memory together in the last run of these steps, sampled every
+3 seconds with `docker stats`), Python 3.12 or later, `git`, `curl` and `openssl`. Every command below runs in
+the folder `~/sqlverify-aw` made in step 1: the inputs, the install log and the report go there. On an
+Apple-silicon Mac SQL Server runs under emulation (`--platform linux/amd64`), which works.
 
 **1. The two inputs.** Microsoft's backup and the PostgreSQL port by Lorin Thwaits (MIT licence; the version this
 quickstart was written against is commit `b474991`):
@@ -127,7 +127,8 @@ docker run -d --name $P-mssql --platform linux/amd64 -e ACCEPT_EULA=Y -e MSSQL_P
 ```
 
 The first line below waits until the server accepts connections, which can take from a few seconds to more than a
-minute (5 seconds on an Apple-silicon Mac, under emulation, in the last run of these steps); the second restores the
+minute (less than 7 seconds, the restore included, on an Apple-silicon Mac, under emulation, in the last run of these
+steps); the second restores the
 backup.
 
 ```sh
@@ -163,7 +164,7 @@ them.
 
 **5. Install sqlverify** with the lines in Install above, in this same shell (the drivers `[postgres,mssql]`
 are enough here); if you have followed Install already in this shell, the environment is active and this step is
-done. The environment goes to `~/sqlverify-venv`, outside both folders. Then come back to
+done. The environment goes to `~/sqlverify-venv`, outside `~/sqlverify-aw`. Then come back to
 `~/sqlverify-aw`:
 
 ```sh
@@ -218,7 +219,7 @@ every verdict with `examples/adempiere/expected.json`. It removes its containers
 
 Oracle Database Free is licensed by Oracle under its own terms; the script starts nothing until you state that you
 accept them, with `--accept-oracle-license`. With the environment of Install active (it needs the drivers
-`[postgres,oracle]`):
+`[postgres,oracle]`) and `SQLVERIFY_HOME` naming the clone of the repository (Install):
 
 ```sh
 python3 "$SQLVERIFY_HOME/examples/adempiere/run_example.py" --workdir ~/sqlverify-adempiere --accept-oracle-license
@@ -227,10 +228,31 @@ python3 "$SQLVERIFY_HOME/examples/adempiere/run_example.py" --workdir ~/sqlverif
 What it needs and what it prints are in
 [`examples/adempiere/README.md`](https://github.com/relationaldev/sqlverify/blob/main/examples/adempiere/README.md).
 
+## Oracle packages under three naming conventions: the planted example
+
+`examples/planted-orders/` is a small orders-and-invoices application written for this tool: on Oracle, 6 tables,
+4 views, 5 standalone functions and 6 packages with 45 public functions; and its port to PostgreSQL in three
+databases, one per naming convention of package functions (a schema per package; `package$function`; another schema
+name, `package__function` and six objects renamed outright, paired by `mapping_renamed.toml`). Every difference
+between the two sides was planted on purpose and is recorded in an answer key, `KEY.json`. `run_example.py` starts
+Oracle Database Free and PostgreSQL 17 in two local containers, loads everything, runs sqlverify on each of the three
+databases, scores each run against the key and compares every verdict with `expected.json` (with the same Oracle
+licence flag as above):
+
+```sh
+python3 "$SQLVERIFY_HOME/examples/planted-orders/run_example.py" --workdir ~/sqlverify-planted --accept-oracle-license
+```
+
+What it shows, and what the tool does not find there, is in
+[`examples/planted-orders/README.md`](https://github.com/relationaldev/sqlverify/blob/main/examples/planted-orders/README.md).
+
 ## What it reports
 
 You have one application in two databases: the source (the engine you migrate from) and the target (the engine you
-migrate to). sqlverify lists the views and the scalar functions that exist under the same name in both, runs each on both over the same rows, and gives every object one verdict:
+migrate to). sqlverify lists the views and the scalar functions that exist under the same name in both (or under
+the names a mapping file pairs, and, for the functions of Oracle packages, under the names a conversion tool gives
+them: see Oracle packages and names that differ, below), runs each on both over the same rows, and gives every
+object one verdict:
 
 | verdict | meaning |
 |---|---|
@@ -254,6 +276,11 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
 - on real estates (three open-source applications with their demonstration data): Oracle AI Database 26ai Free to
   PostgreSQL 17.12 on two estates, and SQL Server 2022 to PostgreSQL 17.12 on one;
 - only on a small example of its own: Db2 12.1 as a source, to PostgreSQL;
+- Oracle packages and the mapping file, Oracle AI Database 26ai Free to PostgreSQL 17.12, on two estates: four
+  open-source PL/SQL libraries converted by Ora2Pg 25.0 at its default settings (a schema per package; see
+  `docs/FINDINGS.md`), and the planted estate of `examples/planted-orders/`, an application written for the purpose
+  whose port is under three naming conventions (a schema per package, `package$function`, and another schema with
+  `package__function` and renames given by a mapping file); and on the small examples of the tests;
 - PostgreSQL as a source, and Oracle or SQL Server as a target, are implemented but were not run on any estate or
   example.
 
@@ -266,12 +293,31 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   with, and values chosen by the parameter's type (see How functions are called), not with every possible argument.
 - Functions: only scalar functions that change no data, decided by reading their source on both sides. Functions
   that write (INSERT, UPDATE, DELETE, MERGE, COMMIT, sequences, DDL) or run dynamic SQL are left out and listed.
+  On an Oracle source the rule is default deny: a function that reaches, directly or through any routine it calls,
+  code whose effect the verifier cannot read (an Oracle-supplied routine that is not on the list in Oracle-supplied
+  code below, a schema that is not read, a database link, a wrapped body) is left out and listed with the routine
+  and its package named. Leaving a function out is the safe choice: it is never called. On a PostgreSQL target,
+  routines whose effect outlives a rollback (`dblink`, `lo_import` and `lo_export`, session-level advisory locks,
+  `pg_terminate_backend` and the like) leave a function out too.
   Functions that read the engine's own catalog (Oracle's dictionary views such as `USER_CONSTRAINTS` or `V$SESSION`,
   PostgreSQL's `pg_catalog` and `information_schema`, SQL Server's `sys` and `INFORMATION_SCHEMA`, Db2's `SYSCAT`
   and `SYSIBM`) are left out as not comparable, with the catalog named: two engines never hold their catalogs alike.
   Stored procedures, triggers and table functions are not compared.
+- Packages: only Oracle packages are read, and of them only the functions their specifications declare are
+  compared. Their procedures, their private routines (defined in the body only), functions with an OUT or IN OUT
+  parameter, functions that take or return a PL/SQL-only type (a record, a collection declared in a package, a
+  cursor; BOOLEAN only on Oracle before 23ai), and functions that take or return a collection or object of a SQL type
+  created with `CREATE TYPE` (not one value) are listed with the reason, not compared. Db2 modules and the routines of other engines'
+  packages are not read.
+- Names: a pair of objects is found by the same name, by a rule for the functions of Oracle packages, or by a pair
+  the mapping file gives. Columns are not mapped: a column renamed on the target still makes its table's stored
+  columns differ and its view `SHAPE`.
 - It never writes to the source. On the target it writes only when you pass `--copy-rows`, and only into a
-  PostgreSQL target (copying into Oracle or SQL Server is not in this version).
+  PostgreSQL target (copying into Oracle or SQL Server is not in this version). It still calls the source's
+  functions, inside transactions it rolls back, after deciding from their texts that they change no data; a rule
+  read from a text can be wrong. The safest way to run it against a source is with an account that may read the
+  application's tables and execute its functions but not change them (no INSERT, UPDATE, DELETE or other write
+  privilege on them), against a standby or a copy of the database rather than the production server.
 - A change of type whose values agree (Oracle `NUMBER` against PostgreSQL `integer`) is a note, not a verdict.
 - The undefined-result test changes plans with session settings and query hints; it does not reorder rows on disk,
   so a result that depends only on the physical order of rows can go unnoticed.
@@ -280,6 +326,13 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
 - Every row of a view is read into memory on both sides. Views of many millions of rows need memory to match.
 - No cloud service is used, unless you turn on the model mode with the Anthropic API proposer (below). It runs on a
   laptop against local containers or any server it can reach.
+- An acceptance file changes what counts, never what is compared: an accepted object is still compared, keeps its
+  evidence and is listed in its own section. A tolerance rule changes no strict reading: both readings are reported.
+  There are four rules and no others (no absolute tolerance, no case-insensitive text, no rule per column); they
+  apply to the results of views and functions only, not to the check of the tables (Same rows first) and not to the
+  test of whether one side's own result changes between two reads.
+- It keeps no history of its own: the comparison with the last run reads the `report.json` you give it, and nothing
+  else.
 
 ## Use
 
@@ -312,10 +365,18 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--objects views,functions` | what to compare (default both) |
 | `--only REGEX`, `--exclude REGEX` | choose objects by name (repeatable) |
 | `--call-timeout 30`, `--statement-timeout 120` | seconds per function call and per view read |
-| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing; `report.md` is printed and the exit code is 0 |
+| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing and call nothing; `report.md`, which lists every pair (source object, target object, how it was found), the objects left without a counterpart and the mapping file's entries, is printed and the exit code is 0 |
+| `--mapping FILE` | a mapping file (TOML) of names that differ between the two sides (see Names that differ, below) |
+| `--package-naming auto` | how the target names the functions of Oracle packages: `schema`, `dollar`, `underscore`, `double-underscore`, or `auto` (default: detected per package) |
+| `--time-zone UTC` | the session time zone set on both sides before anything is read or called: `UTC` (default), an offset (`+05:30`; a negative one written with an equals sign, `--time-zone=-05:00`, so that it is not taken for an option) or a region name (`Europe/Paris`) that both engines know; recorded in both reports |
+| `--accept FILE` | an acceptance file (TOML): the differences accepted, each with a reason and who accepted it, and the tolerance rules (see Accepting differences and signing off); with `--plan-only` the file is only checked |
+| `--previous REPORT` | the `report.json` of an earlier run: the report gains the section Since the last run |
+| `--exit-on-new` | the exit code is 1 only for a difference that is new or changed since the previous report (`--previous` or `--recheck`) and is not accepted |
+| `--recheck REPORT` | run only the objects that were not in agreement in that `report.json`; it is also the previous report unless `--previous` names another |
+| `--write-acceptance FILE` | after the run, write an acceptance file with one entry per difference not accepted, each with an empty reason; FILE must not exist |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
-| `--version` | prints `sqlverify 0.1.0` and stops |
+| `--version` | prints `sqlverify 0.2.0` and stops |
 
 The options of the model mode are listed in Model mode below.
 
@@ -330,9 +391,25 @@ SIDE` (the ones that make the exit code 1), and "with a named cause" how many of
 table. The objects `UNDEFINED ON THIS DATA` and `CANNOT TELL` are counted apart: they are neither differences nor
 agreements. "left out" counts the objects listed in the report's Left out section.
 
-Exit codes: **0** nothing differs; **1** at least one object is `DIFFERENT`, `SHAPE` or `ERROR ON ONE SIDE`;
-**2** the run could not be made (a connection failed, a wrong argument, an unexpected error). `UNDEFINED ON THIS
-DATA` and `CANNOT TELL` do not make the exit code 1; read them in the report.
+With `--accept` the line also says how many of the objects that differ are accepted and how many are not, and, when
+the file states tolerance rules, how many objects agree only under them; with `--previous` or `--recheck`, how many
+objects are new, changed and fixed since the last run (see Since the last run, below):
+
+```text
+sqlverify: 16 views, 8 functions compared; 10 differ (1 with a named cause); 2 accepted, 8 not accepted; 7 agree only under the rules; since the last run: 2 new, 3 changed, 2 fixed; 3 undefined on this data, 0 cannot tell; 1 left out; exit code 1; reports in run2
+```
+
+Exit codes:
+
+| exit code | without `--exit-on-new` | with `--exit-on-new` |
+|---|---|---|
+| **0** | no object differs (`DIFFERENT`, `SHAPE` or `ERROR ON ONE SIDE`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
+| **1** | at least one object differs and no entry accepts it | at least one object differs, is not accepted, and is NEW, CHANGED or APPEARED since the previous report |
+| **2** | the run could not be made: a connection failed, a wrong argument or combination of options, an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
+
+Without `--accept` no object is accepted and no rule is in force, so the exit code is that of version 0.1.0: 1 when
+an object differs. `UNDEFINED ON THIS DATA` and `CANNOT TELL` never make the exit code 1; read them in the report.
+An entry of the acceptance file that no longer fits (below) accepts nothing.
 
 ### Same rows first
 
@@ -355,11 +432,61 @@ Then each parameter is given, in turn, these values:
 - every constant that the function's source, on either side, compares the parameter with (`p = 'Y'`, `p IN (...)`,
   `p > 0`, `CASE p WHEN ...`, `DECODE(p, ...)`, also through `NVL(p, ...)` or `UPPER(p)`); a number also one below and
   one above;
+- on an Oracle source, a package constant takes the place of a literal in these rules and in the derived calls below:
+  a constant whose declared value is one literal (a text, a number, or a `DATE` or `TIMESTAMP` literal; not an
+  expression) of the function's own package, named unqualified, or of any package read, named `PACKAGE.NAME`, is read
+  as that literal. `IF p_direction IN (g_dir_west, g_dir_south)` gives the constants' values as `IN ('W', 'S')` would.
+  The same bounds apply as to literals (at most 12 values a parameter, at most 6 pieces of text a function);
 - NULL;
 - by its type: a number 1, 0, -1, 0.5, 1000000, 2147483647 and 123.4567890123456789012345678 (and 999999937 for a
   name ending in "id"); a text an empty string, a single blank, its first value followed by three blanks, a string
   of 300 characters and `NOWHERE-ID`; a date 2021-06-15 13:45:30 (a time of day), 2021-06-15 (midnight), 2021-01-31
-  (a month end), 2024-02-29, 1850-06-15 and 2999-12-31 23:59:59; a boolean true and false.
+  (a month end), 2024-02-29, 1850-06-15 and 2999-12-31 23:59:59; a boolean true and false (and NULL);
+- when the target parameter is an integer type narrower than the source parameter's type (a `NUMBER` that became
+  `bigint` or `integer`, a `bigint` that became `integer`), the smallest and the largest value of the target's type
+  (for `bigint` -9223372036854775808 and 9223372036854775807): two values per such parameter, which fit both sides.
+  An integer type that holds the same values on both sides (`PLS_INTEGER` and `integer`) gets none;
+- when the function's text, on either side, hands a text parameter (a `VARCHAR2`, `CLOB`, `text`, ...) to an XML
+  parser or constructor (`XMLTYPE(p)`, `XMLTYPE.CREATEXML(p)`, `XMLPARSE(DOCUMENT p)` or `CONTENT p`, `p::xml`,
+  `CAST(p AS xml)` or `AS XMLTYPE`, `xml_is_well_formed(p)`; `sources.xml_parsed`), three small well-formed
+  documents, in this order: `<a/>`, `<a>1</a>` and `<r k="v"><a>1</a><b>2</b></r>` (a root with two children and an
+  attribute; `functions.XML_DOCS`). Without them such a function is called only with values that are not XML, fails on
+  both sides on every call, and cannot be told. They are fixed values of the tool; the function's notes name the
+  parameters.
+
+Then, beyond the limits below, at most 60 further calls are derived, in a fixed order (`functions.MAX_DERIVED`):
+
+- for a text parameter, from the function's own text on either side: every string literal it uses to search, split,
+  compare or replace (an argument of `INSTR`, `SUBSTR`, `REPLACE`, `TRANSLATE`, a `REGEXP_` function, `STRPOS`,
+  `POSITION`, `SPLIT_PART`, `TRIM` and the like, next to a comparison or `LIKE`, or in a concatenation; a `LIKE`
+  pattern gives the pieces between its wildcards, a regular expression those between its metacharacters), at most
+  6 pieces of 1 to 20 characters. Each piece is passed alone, at the start, at the end, in the middle and twice (for
+  `'@'`: `'@'`, `'a@'`, `'@a'`, `'a@b'`, `'a@b@c'`). When the text wraps one text parameter in literals and searches
+  with the result (`INSTR(p_text, '<' || p_tag || '>')`), pairs are called in which the other text parameter holds
+  the first one's value so wrapped (`'b'` and `'<b>no</b>'`, `'<b>'`, `'x<b>y'`);
+- for a date parameter, days of the data: the earliest and the latest above and up to 4 more (from its matched
+  column, else one from each date column of the tables held identically, those the function's texts name first, in
+  a fixed pseudo-random order), each as it stands and at midnight; when every one of them is at midnight, also the
+  first at 12:30:00.
+
+No call passes an argument that does not fit its parameter on either side as it is: a fraction or a number out of
+range for an integer type (PostgreSQL `smallint`, `integer`, `bigint`; Oracle `PLS_INTEGER`, `BINARY_INTEGER`,
+`NATURAL`, `POSITIVE`, `SIMPLE_INTEGER`: a fraction given to one arrives as a whole number), a text that is not a number for a numeric
+type, or any value that PostgreSQL's own `CAST` refuses for another type (tried once on the target, rolled back). Such
+a call is not made: it is listed with the outcome `not_fit`, is not counted as a difference, and the function is
+judged on the calls whose arguments fit both sides. A narrowing by the port, a value the source parameter takes and
+the target parameter refuses, is reported once per parameter, in the report's section Arguments that do not fit a
+parameter (for example: the source parameter takes `NUMBER`, the target parameter takes `bigint`, so a fraction
+cannot be passed to the target). A value that neither side takes (a fraction or 2147483648 for a `BINARY_INTEGER` that
+became `integer`: both hold the same whole numbers), or that only the source refuses, is no narrowing: its calls are
+listed as not made, and no note is written.
+
+A date or timestamp argument is passed only when both engines, given the literal the verifier writes for their
+parameter, hand back the same instant (each engine is asked once per type and value, in a rolled-back statement).
+Oracle's calendar has no 5 to 14 October 1582 and reads 1582-10-10 as 1582-10-15; an Oracle `DATE` keeps no fraction
+of a second; a PostgreSQL `date` keeps no time of day. Such a call is not made either (outcome `not_fit`): the two
+functions would not receive the same value. The last is a narrowing by the port (an Oracle `DATE` that became a
+PostgreSQL `date` takes no time of day) and is reported as one; the others are not.
 
 No call passes a number of more than 38 significant digits: Oracle would receive it rounded and PostgreSQL exact, so
 the two engines would be called with different values. Such a call is not made, and the function's notes say how many.
@@ -369,10 +496,26 @@ of its values while the others keep the values of the first tuple (and of the ne
 are made), plus the calls in which every parameter takes the same kind of value at once (all NULL, all empty strings
 and zeros, ...). While a function has fewer than 40 calls, each parameter in turn takes further values of its type
 (more numbers, texts and dates of the same sorts). A function gets at least 40 calls where its parameters allow (a
-function without parameters gets one), and at most 240. Every call runs
+function without parameters gets one), and at most 240, plus at most 60 derived ones (above); calls not made because
+an argument does not fit are not counted in these limits. Every call runs
 inside a transaction that is rolled back right after the fetch, with a time limit, and is made twice; a function
-whose result changes between the two calls is `UNDEFINED ON THIS DATA`. The report lists every call made, for every
-function, with both results. After the calls every table is checked again on both sides, and the report says whether
+whose result changes between the two calls is `UNDEFINED ON THIS DATA`, unless a call shows a stable difference: both
+of its reads show an error on the same one side only, or NULL on the same one side only, the other side returning a
+value (not NULL) both times, whatever that value is. Such a call is a difference (error on one side, or a value that
+differs) whatever else varies, and the function is `ERROR ON ONE SIDE` or `DIFFERENT` on those calls alone, its
+reason ending with a note that its values are otherwise not repeatable (`not_repeatable` in `report.json`; each
+such call carries `stable_difference`). The calls whose values merely changed are not counted either way. The second call of each tuple is made after
+the first pass over all of the function's tuples; for a function whose text reaches a clock or a random value (see
+Objects that reach a clock or a random value, below) the second pass starts more than one second after the first
+ended. A call in which one side fails because its
+character result is longer than its SQL returns, while the other side returns that longer value, is set aside
+(outcome `too_long`) and not compared: Oracle, called from SQL, raises ORA-06502 at the function's `RETURN` for a
+`VARCHAR2` of more than 4000 bytes (32767 under `MAX_STRING_SIZE = EXTENDED`, read on connecting), so the source's
+result was never seen. The verifier tells this from an overflow inside the function by the line of Oracle's error
+stack: the call is set aside only when the error is raised at a line of the function's own text that holds `RETURN`.
+A function judged on its other calls says how many were set aside; when no other call can be judged it is
+`CANNOT TELL`, with the reason "the source's result is longer than its SQL returns". The report lists every call
+made, for every function, with both results. After the calls every table is checked again on both sides, and the report says whether
 any changed.
 
 ### When a view's result changes between two reads
@@ -383,6 +526,550 @@ more than one whole second has passed since its first read ended, so that a cloc
 the columns whose values changed (the clock, a random value) are set aside and named, and the other columns are
 compared over every row. A difference in them makes the view `DIFFERENT` (`SHAPE` if the row counts differ), and the
 reason names the columns set aside; when they agree, the view is `UNDEFINED ON THIS DATA`.
+
+#### Objects that reach a clock or a random value
+
+A view whose two results agree is not read again, with one exception: when its text, or the text of any function,
+procedure, package or view it names (followed through everything those name in turn), names a clock or a random
+value, each side is read again more than one second after its first read ended, as above. Otherwise such a view would
+be `SAME ON n` on a run where both sides happened to read the same second and `UNDEFINED ON THIS DATA` on the next.
+The same texts decide when a function's second calls wait (How functions are called, above). The names looked for
+(`clock.CLOCK`, as words in any case, outside comments and string literals): Oracle `SYSDATE`, `SYSTIMESTAMP`,
+`CURRENT_DATE`, `CURRENT_TIMESTAMP`, `LOCALTIMESTAMP`, `DBMS_RANDOM`, `SYS_GUID`, `DBMS_CRYPTO`'s `RANDOMNUMBER`,
+`RANDOMINTEGER` and `RANDOMBYTES`, `DBMS_UTILITY`'s `GET_TIME` and `GET_CPU_TIME`; PostgreSQL `now`, `clock_timestamp`,
+`statement_timestamp`, `transaction_timestamp`, `timeofday`, `random`, `random_normal`, `gen_random_uuid`, the
+`uuid_generate_` functions, `current_time`, `localtime`, `txid_current`, `pg_current_xact_id`, pgcrypto's
+`gen_random_bytes`, `uuidv4` and `uuidv7`, and the special date inputs `'now'`, `'today'`, `'tomorrow'` and
+`'yesterday'` written as string literals (the only literals looked at); both engines' `CURRENT_DATE`,
+`CURRENT_TIMESTAMP` and `LOCALTIMESTAMP` are on the list once; SQL Server `GETDATE`,
+`GETUTCDATE`, `SYSDATETIME`, `SYSUTCDATETIME`, `SYSDATETIMEOFFSET`, `NEWID`, `NEWSEQUENTIALID`, `RAND`,
+`CRYPT_GEN_RANDOM`; Db2 `CURRENT DATE`, `CURRENT TIME`, `CURRENT TIMESTAMP` and `GENERATE_UNIQUE`. A name found
+only costs one more read; the verdict is `UNDEFINED ON THIS DATA` only when a result did change and, for a
+function, no call shows a stable difference (How functions are called, above).
+
+What a text reaches is read routine by routine. On an Oracle source, a function or view reaches a clock when its own
+text names one, or a routine it calls does (followed through the routines of its own package, the routines of other
+packages, standalone functions and procedures, synonyms, and the views it names, each in turn): a package with one
+routine that calls `DBMS_RANDOM` does not make its other routines, or their callers, reach a clock. The
+initialisation of a package (the initialisers of its declarations and its initialisation block) counts only for a
+routine that reads a variable of that package on its way; which variable the initialisation sets from the clock is not
+told apart, so any variable of that package read counts. A variable of a package that a routine sets from the clock
+is not followed (Known limits). A package body that could not be split into routines is read whole for each of its
+routines: a name anywhere in it then counts. The object's note says what was found: read routine by routine, it
+names the routines (and initialisations and views) whose own text holds the name, at most three, never a routine
+that only calls one; for a body read whole it says that the name occurs somewhere in the body of package X, which
+could not be read routine by routine, and names no routine of that package. A default of a parameter is never
+evaluated by the verifier, which passes every parameter of the function it calls (on both sides, in the model mode
+too): the defaults in the function's own header (`p_at DATE := SYSDATE`, `DEFAULT SYSDATE`) do not count. A default
+in the header of a routine it calls counts, since that call may leave the parameter out. On PostgreSQL the text read
+is the function's body, which holds no default. On PostgreSQL each function has its own text, read the same way through the functions it
+names; an overload of the same name does not count.
+
+A function that reaches a clock and fails on one side every time (or returns NULL on one side every time) is
+therefore reported as differing on every run, not as undefined on one run and differing on the next: the stable
+difference is decided only from outcomes that both reads, more than one second apart, show the same way, on the same
+arguments in the same order on every run (Repeatable runs, below), and never from the values that change.
+
+Two reads a second apart do not catch every clock: a value of the current minute, or a one-time code that changes
+every 30 seconds, is the same in both reads of most runs and another on the next run. So an object whose text
+reaches a name on the list (directly or through what it names, on either side) is **variable by nature**
+(`variable_by_nature` in `report.json`), whatever its two reads showed:
+
+- its verdict in a run is what its calls or reads show (it may be `DIFFERENT` on the values of one run), and its reason
+  ends with a note: its values depend on the clock or on chance;
+- its fingerprint (Since the last run, below) holds only what is stable, never its values: for a function, its calls
+  whose two reads show the same one-sided outcome (an error on the same one side, or NULL on the same one side, the
+  other side returning a value both times); for a view, the side that fails and the first line of its error, and
+  nothing of its rows;
+- in Since the last run it is compared by that stable part alone: the same stable part is UNCHANGED whatever the two
+  verdicts (a move between agreeing, differing in its values and undefined is a move of its values alone: never NEW,
+  FIXED or CHANGED); another stable part is CHANGED, never NEW or FIXED, since such an outcome may itself depend on
+  the clock or on chance (an error raised only on some days).
+
+The price: a difference in the values of such an object is reported in the run that finds it, but a repair that
+changes those values, or a new difference in them, is not seen by Since the last run or `--exit-on-new`. Read its
+verdict in each run. A name on the list that is not a clock (a column called `now`) makes an object variable by
+nature too.
+
+### Oracle packages
+
+With an Oracle source, every routine that a package specification declares is accounted for in the report: each
+function is compared, under the same rules as a standalone function, or listed as left out with one reason; the
+routines that only the package body defines are listed as private to the package body. Oracle's own catalog
+(`ALL_PROCEDURES`, `ALL_ARGUMENTS`) says which routines are public and gives their parameters, types, modes and
+defaults; the texts are read from `ALL_SOURCE`. A function is left out, with the first reason that holds, when it is a
+procedure (procedures are not compared in this version), a pipelined table function, has an OUT or IN OUT
+parameter, takes or returns a PL/SQL-only type (a record, a collection declared in a package, a cursor; BOOLEAN only
+where SQL cannot pass it, see below), a collection or object of a schema-level SQL type (created with `CREATE TYPE`,
+listed in Oracle's type catalog: the reason names it so) or another type that is not one value of SQL, its package does not compile or has no body, it has no
+counterpart on the target, it is an overload that cannot be paired or called without doubt, its counterpart does not
+return one value, it changes data or runs dynamic SQL, it reaches code whose effect is unknown, or it reads the
+engine's own catalog. A package whose specification does not compile has no routine in Oracle's catalog: the
+routines its text declares are listed, each left out with that reason (or the package itself, when its text declares
+none that can be read).
+
+BOOLEAN is a type of SQL from Oracle 23ai on. Whether the source passes it is tried once, when the verifier connects
+(`SELECT TRUE FROM dual`). Where it does, a function that takes or returns BOOLEAN, in a package or standalone, is
+compared like any other: a BOOLEAN parameter is given TRUE, FALSE and NULL, and a BOOLEAN result is compared with the
+target's boolean. Where it does not (Oracle 19c and earlier), the function is left out, with a reason that names the
+server's version.
+
+Whether a function changes data is read from its own text in the package body and from everything it reaches:
+routines of the same package (private ones too), routines of other packages, standalone functions and procedures,
+the initialisation of every package reached (the initial values of its declarations and its initialisation block),
+and the code outside the application it calls (Oracle-supplied code below). `PRAGMA AUTONOMOUS_TRANSACTION` counts as
+a change of data.
+
+#### Oracle-supplied code: default deny
+
+A function is compared only when everything it reaches is the application's own readable code or Oracle-supplied
+code known to change no data and to act nowhere outside the call. It is left out, with the routine and the package
+named, when it reaches (directly or through any routine it reaches, in a package or standalone):
+
+- a routine of an Oracle-supplied package (owned by a user Oracle maintains: `SYS`, `XDB`, `MDSYS`, `CTXSYS`, ...)
+  that is not on the list below, called by its name, its owner's name or a synonym (`DBMS_XMLSTORE.INSERTXML`, which
+  inserts rows into a table it is given, is not on it);
+- an Oracle-supplied standalone function or procedure that a public synonym names (`SDO_...`, `ORA_...`), except
+  `XMLAGG`, `COLLECT` and `SYS_XMLAGG`, which SQL itself defines;
+- code of a schema that is not read, directly or through a private or public synonym;
+- anything over a database link (`NAME@LINK`), a wrapped unit, or a package body the verifier may not read.
+
+Oracle packages that act outside the call (`DBMS_SCHEDULER`, `DBMS_JOB`, `UTL_FILE`, `UTL_HTTP`, `DBMS_PIPE` and the
+others in `builtins.EFFECT_PACKAGES`) are named as changing data; the others not on the list as unknown. The list
+(`src/sqlverify/builtins.py`):
+
+| Oracle-supplied package | known to change no data |
+|---|---|
+| `STANDARD` (the built-in functions of SQL and PL/SQL), `DBMS_DB_VERSION`, `DBMS_ASSERT`, `DBMS_OUTPUT` (the session's own buffer), `DBMS_RANDOM`, `UTL_RAW`, `UTL_ENCODE`, `UTL_I18N`, `UTL_URL` (escaping, no network), `UTL_MATCH`, `UTL_LMS`, `UTL_CALL_STACK` | every routine |
+| `DBMS_STANDARD` | `RAISE_APPLICATION_ERROR`, `INSERTING`, `UPDATING`, `DELETING` |
+| `DBMS_UTILITY` | `FORMAT_ERROR_STACK`, `FORMAT_ERROR_BACKTRACE`, `FORMAT_CALL_STACK`, `GET_TIME`, `GET_CPU_TIME`, `GET_HASH_VALUE`, `GET_ENDIANNESS`, `PORT_STRING`, `COMMA_TO_TABLE`, `TABLE_TO_COMMA`, `NAME_TOKENIZE`, `CANONICALIZE` |
+| `DBMS_LOB` | reading: `GETLENGTH`, `GET_STORAGE_LIMIT`, `GETCHUNKSIZE`, `SUBSTR`, `INSTR`, `COMPARE`, `ISOPEN`, `ISTEMPORARY`, `READ`; temporary LOBs: `CREATETEMPORARY`, `FREETEMPORARY` |
+| `DBMS_CRYPTO` | `HASH`, `MAC`, `RANDOMBYTES`, `RANDOMINTEGER`, `RANDOMNUMBER` |
+| `DBMS_SESSION` | `UNIQUE_SESSION_ID`, `IS_ROLE_ENABLED`, `SLEEP` |
+| `DBMS_LOCK` | `SLEEP` |
+| `DBMS_APPLICATION_INFO` | `READ_MODULE`, `READ_CLIENT_INFO` |
+
+How the list was decided: a package is listed whole only when none of its routines changes data, writes into an
+argument that could be a table's LOB, or acts outside the call (files, the network, jobs, queues, locks held past
+the call, other sessions, the session's visible settings). When a package mixes such routines with harmless ones,
+only the harmless routines are listed: `DBMS_LOB.WRITE`, `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM` and
+`CONVERTTOCLOB` are not, because the LOB they write into can be a table's; `DBMS_CRYPTO.ENCRYPT` and `DECRYPT` are
+not, because their procedure forms write into a LOB argument; `DBMS_APPLICATION_INFO.SET_MODULE` is not, because it
+changes what other sessions see. A name of a package on the list that is not one of its routines (a constant such as
+`DBMS_LOB.LOBMAXSIZE`, a type, an exception), as Oracle's catalog lists the package's routines, is no call. When the
+catalog of Oracle-supplied code cannot be read, the names of Oracle's packages (`DBMS_`, `UTL_`, `OWA_`, `CTX_`,
+`SDO_`, ...) are used, and a constant of a package not listed whole leaves the function out.
+
+A package function is called on Oracle as `"OWNER"."PACKAGE"."FUNCTION"(...)`, with every parameter given (also
+those with defaults); the NULL arguments of an overloaded function are typed (`CAST(NULL AS NUMBER)`,
+`CAST(NULL AS BOOLEAN)`), so that the call names one overload. A function that reads or sets a package variable (of its own package or another, in the
+specification or the body; constants are not variables) is compared like any other, and the report says that it
+depends on package state and on which variables. Before each of its calls on Oracle the session's package state is
+reset (`DBMS_SESSION.RESET_PACKAGE`, which writes nothing), so that every call starts from the packages' initial
+state, as every call on PostgreSQL starts in a new transaction that is then rolled back.
+
+Counterparts. Conversion tools give a package function another name on PostgreSQL. sqlverify looks for it under the
+convention of its package, detected from the target: the one under which most of the package's routine names have
+a function (`--package-naming` names one for every package instead):
+
+| convention | the counterpart of `PKG.F` |
+|---|---|
+| `schema` | `pkg.f`: a schema per package (Ora2Pg's default); on a PostgreSQL target such a schema is read even when the target URL does not name it, for the package functions only |
+| `dollar` | `pkg$f` in the target schema (the AWS conversion tools) |
+| `underscore` | `pkg_f` in the target schema |
+| `double-underscore` | `pkg__f` in the target schema |
+
+When two conventions find as many names, the package's functions are left out (choose one with
+`--package-naming`). Functions of one name (overloads) are paired by the number of their parameters, then by the
+kinds of their parameters (number, text, date, boolean); when that does not pair them without doubt they are left
+out, never paired by a guess. An overload whose call could also reach another overload through parameters with
+defaults is left out, on either side. A target function that two source functions would pair with is given to
+neither, and one already paired with a standalone function is not a package function's counterpart. The report
+names each package function `package.function` (an overloaded one with its parameter types, as
+`pkg.label(number)`), gives the target it was paired with and how it was found, and counts per package.
+
+### Names that differ: the mapping file
+
+When a pair is not found by its name, write it in a mapping file and pass it with `--mapping`. The file is TOML; every
+key is a source name, every value the target name it pairs with; names are compared ignoring case, and a name may
+carry its schema (`APP.ITEMS`):
+
+```text
+[schemas]
+APP = "shop"
+
+[tables]
+ITEMS = "stock_items"
+
+[views]
+V_ITEMS = "items_v"
+
+[functions]
+F_DOUBLE = "twice_it"
+
+[package_functions]
+"PKG_PRICE.NET" = "net_price_of"
+```
+
+`[schemas]` gives the target schema of a source schema (owner): when the target URL names no schema, the target
+schemas are those the file gives; when both sides hold more than one schema, the source's objects are looked for in
+the schema the file gives. `[tables]`, `[views]`, `[functions]` (standalone functions) and `[package_functions]`
+(written `PACKAGE.FUNCTION` or `OWNER.PACKAGE.FUNCTION`) pair two names before any rule; a pair applies to every
+overload of the name. A package function's target written `schema.name` is looked for in that schema on a PostgreSQL
+target even when the target URL does not name it. A table paired by the file is checked (row counts and checksums) and copied (`--copy-rows`)
+through the pair. An entry that matches nothing, on either side, or a short name that matches more than one object,
+is not applied: it is printed on standard error and listed in the report with the reason. A file that is not TOML,
+or names an unknown table, stops the run (exit code 2).
+
+Check the pairing before comparing anything: `--plan-only` connects, reads the two catalogs and writes every pair,
+with how it was found (same name; same name, schema mapped; mapping file; a naming convention, detected or given),
+the objects found on one side only with the nearest name on the other side, and the mapping file's entries. It calls
+no function.
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app" \
+          --mapping mapping.toml --plan-only --out plan/
+```
+
+## Accepting differences and signing off
+
+A migration is signed off by people. After the first run some differences are bugs to fix and some are known and
+acceptable. An acceptance file records the second kind, one entry per object with a reason and who accepted it; it
+also states the tolerance rules. Each run can be compared with the last one, and each report of a run opens with a
+sign-off summary (a `--plan-only` report opens with a plan summary instead: what a run would compare and what has no
+counterpart; nothing was compared or called, so there is nothing to sign). Nothing here changes how an object is
+compared or called: the acceptance file, its rules and the comparison with an earlier report change what counts and
+what the report says, not the calls (`--recheck` chooses which objects run). Without these options the workflow
+changes a run in two ways: an object that reaches a clock or a random value (see Repeatable runs, below) is read or
+called again more than one second later and its reason gains a note that its values depend on the clock or on chance,
+and the report gains the sign-off summary at its top. What else version 0.2.0 changes in a run with the options of
+0.1.0 is listed in `CHANGELOG.md`.
+
+### The path, run by run
+
+The commands assume the passwords are set as in Use, above.
+
+**1. First run, and the start of an acceptance file.** `--write-acceptance` writes, after the run, one entry per
+object that differs, each with an empty reason and an empty `by`. The file is never overwritten: name a new one.
+Each entry is pre-filled with the object's name as the report prints it, its `kind` (`view` or `function`) and, for a
+view `DIFFERENT` at that run, `columns` set to the columns that differed in that run; a comment above it gives the
+verdict and the reason. For example:
+
+```toml
+# DIFFERENT: 3 rows differ (3 on the source only, 3 on the target only)
+[[accept]]
+object = "c_invoice_v"
+kind = "view"
+columns = ["DISCOUNT", "TOTAL"]
+reason = ""
+by = ""
+# until = 2027-12-31
+```
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
+          --out run1/ --write-acceptance accept.toml
+```
+
+**2. Reasons.** Open `accept.toml`. Delete each entry you do not accept (its object keeps counting), and write a
+`reason` and a `by` in each entry you keep; give it an `until` date, and turn on the tolerance rules you want in
+`[rules]`. Whether an entry names columns is your choice: the pre-filled `columns` accept a view only while it differs
+in those columns alone (a new column that differs is then not accepted and counts); delete the line to accept any
+difference of the view, or shorten the list to accept fewer columns. A file in which any entry still has an empty reason or `by` stops the run with
+exit code 2 and names every such entry. An entry whose object agrees once you turn a rule on is reported as `no
+longer differs` (Entries that no longer fit, below): delete it. Given with `--accept`, `--write-acceptance` instead starts from that file: its
+rules and every entry as they are (each with a comment saying whether it applied and, if not, why), then an entry for
+each difference no entry accepts; an object whose entry no longer fits gets no second entry. Above a function's
+entry, comments give where the arguments of its calls that found the difference come from, whether, in the calls
+made, only calls that pass an empty string differ (the rule `empty_string_as_null` does not cover what a function
+received), and how many of its calls were not compared; the functions `CANNOT TELL` because their result is too long are listed at the
+end, in a comment, without an entry: they do not differ, so there is nothing to accept.
+
+**3. The accepted run, compared with the first.**
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
+          --accept accept.toml --previous run1/report.json --out run2/
+```
+
+**4. Fix, then recheck.** After a fix on the target, `--recheck` runs only the objects that were not in agreement
+in the report given (rows are still checked, and copied with `--copy-rows`), and compares with that report:
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
+          --accept accept.toml --recheck run2/report.json --out run3/
+```
+
+**5. The run for sign-off**: a full run (a recheck is never clean for sign-off: it runs only some objects), compared
+with the last full one. "The last full run" is the most recent run made without `--recheck`, `--only`, `--exclude`
+and with `--objects` naming views and functions (run2 in this example; run3 was a recheck). Compared with a recheck's
+report instead, every object the recheck did not run would be NOT RUN BEFORE rather than compared. `report.md` opens
+with the sign-off summary.
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
+          --accept accept.toml --previous run2/report.json --out signoff/
+```
+
+In a build pipeline, `--exit-on-new` with `--previous` (or `--recheck`) makes the exit code 1 only for a difference
+that is new or changed since the previous report and not accepted (see the table of exit codes in Use).
+
+### The acceptance file
+
+TOML, passed with `--accept FILE`. It holds a table `[rules]` (optional) and one `[[accept]]` table per accepted
+object, and nothing else. A complete example:
+
+```toml
+[rules]
+significant_digits = 15
+trailing_blanks = true
+empty_string_as_null = true
+timestamps_to_the_second = true
+
+[[accept]]
+object = "c_invoice_linetax_v"
+columns = ["discount"]
+reason = "Oracle keeps 40 digits of the division; the invoice prints 2"
+by = "the database administrator"
+until = 2027-03-31
+
+[[accept]]
+object = "pkg_price.label(number)"
+kind = "function"
+reason = "the port formats the label; the screens show the same text"
+by = "the application owner"
+
+[[accept]]
+object = "rv_c_invoiceline"
+reason = "known: a function returns NULL on Oracle and '' on PostgreSQL"
+by = "the database administrator"
+```
+
+| key | in an `[[accept]]` table |
+|---|---|
+| `object` | required: the object's name exactly as the report prints it in the heading of the object (`### c_invoice_v (view): DIFFERENT`), which is lower case and without its schema: a view or function as `c_invoice_v`; when both sides are read in more than one schema, the report prints `schema.name` (`app.c_invoice_v`) and the entry must too; a function of an Oracle package as `package.function` (`pkg_price.net`); one of several overloads with its parameter types as the report prints it (`pkg_price.label(number)`). Case and blanks are ignored when an entry is matched (`PKG_Price.Label( NUMBER )` names the same object) |
+| `kind` | `view` or `function`; needed only when a view and a function share the name (otherwise the entry names more than one object and accepts nothing) |
+| `columns` | views only: a list of column names, compared ignoring case (`["discount"]` and `["DISCOUNT"]` are the same). The entry then accepts the view only when it is `DIFFERENT` and every column that differs is in the list; a difference in any other column, a `SHAPE` or an `ERROR ON ONE SIDE` is not accepted and counts. Without `columns` the entry accepts any difference of the object |
+| `reason` | required, not empty: why the difference is accepted |
+| `by` | required, not empty: who accepted it |
+| `until` | a date (`2027-03-31`, or the text `"2027-03-31"`): the last day the entry holds. From the next day, by the date (UTC) on which the run started, it has lapsed and accepts nothing |
+
+Rules for the file, each of which stops the run before any connection with exit code 2 and a message naming the
+entry: it must be valid TOML in UTF-8; it may hold only `[rules]` and `[[accept]]`; an entry may hold only the keys
+above, with values of the types above; `reason` and `by` must be present and not empty (every entry that lacks one is
+named in the message); two entries may not name the same object; in `[rules]`, `significant_digits` is a whole number
+from 1 to 100 and the other three are `true` or `false`.
+
+An accepted object is still compared, called and reported like any other. It is listed in the report's section
+Accepted differences with its entry and its evidence, and it does not count towards exit code 1.
+
+### Tolerance rules
+
+Each rule is off unless `[rules]` turns it on. A rule is applied only when two values are compared (a view's values,
+a function's two results), and only to a pair of values that differ under the strict rules of What the comparison
+does, exactly. Every compared object is then read twice: strictly, and under the rules in force. The report gives both
+readings for every object and counts, per rule, the value pairs that differ strictly and agree under that rule. The
+reading under the rules decides the exit code and the sections; the strict one is kept beside it (`strict` in
+`report.json`).
+
+A value pair agrees under the rules when it agrees under ONE of them alone: rules are never chained. A pair that
+differs in any other way stays a difference whatever rules are on.
+
+| rule | two values agree when | still a difference |
+|---|---|---|
+| `significant_digits = N` | both are numbers (exact or floating, on both sides) and, each rounded to N significant digits, they are equal. Rounding is to the nearest, a tie away from zero: at 5 digits `1.23455` is `1.2346` and `-1.23455` is `-1.2346` | two whole numbers (`1234567` against `1234568` differ at any N: the rule is for the digits of results, not for counts and keys); another sign (`-1.5` against `1.5`); zero against anything but zero (`0` against `0.000000001`); another power of ten (`1.5E10` against `1.5E11`); `1.23455` against `1.2345` at 5 digits (rounding, not cutting) |
+| `trailing_blanks` | both are texts and they are equal once the blanks at their ends are removed (`'A1    '` against `'A1'`; a single blank against `''`) | a blank at the start or inside (`' A1'`, `'A 1'`); a tab, a line end or a no-break space at the end; another case; a blank against NULL |
+| `empty_string_as_null` | one is NULL and the other the empty text `''` | NULL against a blank `' '` or any other text, even with `trailing_blanks` on |
+| `timestamps_to_the_second` | both are timestamps (with or without a zone, or dates) or both times of day, and either they fall in the same whole second once each fraction is dropped (`10:00:00.7` against `10:00:00`: a fraction cut, as Oracle's `CAST(... AS DATE)` does), or one is a whole second and the other, rounded to the nearest second with half a second rounded up, is that second (`10:00:00.7` against `10:00:01`, `23:59:59.6` against `00:00:00` of the next day: a fraction rounded, as PostgreSQL's `timestamp(0)` does) | two values more than a fraction apart (an hour, a day); `10:00:00.4` against `10:00:01`; a timestamp against a text |
+
+For a view, the rows that differ strictly are matched again under the rules: a source row and a target row match when
+every pair of their values agrees strictly or under a rule. A rule never changes a row count, a column's name or a
+type that cannot hold the same value: a view of another shape stays `SHAPE`. The columns that still differ, the rows
+found on one side only and the pairs shown as evidence are those of the reading under the rules; the strict evidence
+is kept too. For a function, a call whose two results differ strictly and agree under a rule counts as the same in
+the reading under the rules, and is marked with the rule in the list of calls (its outcome stays the strict one). An
+object `UNDEFINED ON THIS DATA` stays undefined whatever the rules: they are not applied to the test of whether one
+side's own result changes. An object whose strict reading differs and whose reading under the rules does not is listed
+in the section Objects that agree only under the rules in force. A rule never touches a call that was not compared: a
+call set aside because one side's result is too long (`too_long`) or not made because an argument does not fit
+(`not_fit`) is the same in both readings. `empty_string_as_null` is not the flag for functions where, in the calls
+made, only calls that pass an empty string differ (see Text, NULL and the empty string).
+
+### Entries that no longer fit
+
+An entry is never applied by a guess, and never ignored. An entry that does not accept its object now is listed in
+the report's section Acceptance entries that no longer fit, in `report.json` (`no_longer_fit`, each with `kind` and
+`detail`) and on standard error, with one of these kinds:
+
+| kind | when |
+|---|---|
+| `no longer differs` | the object is compared and does not differ now (under the rules in force): the entry is no longer needed |
+| `object does not exist` | no view or function of that name (and kind) was compared, and none is left out by name except as present on one side only |
+| `lapsed` | the run started after the entry's `until` date; the object counts again |
+| `differs outside the accepted scope` | the entry names columns, and the view also differs in another column, differs by rows on one side only (no column differs), or is `SHAPE` or `ERROR ON ONE SIDE`: the object counts, the difference outside the columns is reported |
+| `names more than one object` | a view and a function share the name and the entry gives no `kind` |
+| `object left out in this run` | the object exists on both sides but is left out (for example: it reads a table whose rows differ); the reason is given |
+
+When two kinds hold (a lapsed entry whose object no longer differs), `kind` is the first that holds in this order:
+names more than one object; object does not exist or object left out in this run; lapsed; no longer differs or
+differs outside the accepted scope. The others are listed under `also`. An entry whose object was not run because of
+`--recheck`, `--only`, `--exclude` or `--objects` (an entry without `kind` when only views or only functions are
+compared) neither fits nor fails: it is listed as such in `acceptance.entries` and below the table.
+
+### Since the last run
+
+With `--previous REPORT` (or `--recheck REPORT`), the report gains the section Since the last run, worked out from the
+earlier `report.json` alone. Each object is in one of five states in each run, from its reading under the rules in
+force in that run:
+
+| state | the object's reading |
+|---|---|
+| differs | `DIFFERENT`, `SHAPE` or `ERROR ON ONE SIDE` |
+| agrees only under the rules | it agrees under the rules in force, and its strict reading differs |
+| agrees | `SAME ON n` or `NO DIFFERENCE IN n CALLS`, strictly |
+| undefined | `UNDEFINED ON THIS DATA` |
+| cannot tell | `CANNOT TELL` |
+
+| category | meaning |
+|---|---|
+| NEW | it differs now; before, it agreed (strictly or only under the rules) or could not be told |
+| FIXED | it differed before; now it agrees (strictly or only under the rules) |
+| CHANGED | it differed before and differs now, in another way: another verdict (`DIFFERENT` before, `SHAPE` now); or, for a view `DIFFERENT` both times, another set of columns that differ (names compared ignoring case); or the same verdict with other evidence: its fingerprint (below) is not what it was, that is, for a function, a call not in agreement now that was in agreement or not made before, a call not in agreement before that agrees or is not made now, or a call not in agreement in both runs with another outcome or other results; for a view, other rows on one side only (other rows, or the same rows with other values), or another row count or other column types. Also: agreement under the rules gained (it agreed strictly before, and agrees only under the rules now) or lost (the reverse); a function moving from or to a difference only through calls one run did not compare (below); and every other change to or from undefined or cannot tell not listed in NEW |
+| UNCHANGED | the same state, and, when it differs, the same verdict and (a `DIFFERENT` view) the same columns |
+| APPEARED | compared now and not before (for example: the view was created on the target, or was left out before) |
+| DISAPPEARED | compared before and not now; the detail says why when it is left out now |
+| NOT RUN NOW, NOT RUN BEFORE | paired on both sides but not run in one of the two runs (`--recheck`, `--only`, `--exclude`, `--objects`): never counted as APPEARED or DISAPPEARED. Every object listed as not run now (`not_selected`) is NOT RUN NOW, also when the previous report did not compare it (it was left out there, or is not in it), so the section counts as many as the sign-off summary's "not run"; an object of the previous report of a kind not compared now (`--objects`) is NOT RUN NOW too, and the summary names those apart |
+
+An object variable by nature (Objects that reach a clock or a random value, above) is compared by its stable part
+alone: the rules of this paragraph and the next do not apply to it. Any other object undefined on this data in
+either run is never NEW or FIXED: undefined both times is UNCHANGED, and undefined in one run only is CHANGED. An object that differs both times with the same verdict (and, a view, the same
+columns) is UNCHANGED only when its fingerprint is the same; otherwise it is CHANGED, and the detail says why, for
+example "the same verdict (DIFFERENT), other evidence: 3 calls differ that agreed before; 2 calls that differed before
+now differ otherwise (another outcome or other values)", or, for a view, "12 rows on one side only that were not
+before; 12 rows on one side only before that are not now". A repair that turns a NULL into a 0 where the source
+gives 80 is therefore CHANGED, and so counts with `--exit-on-new` when no acceptance entry covers the object. An
+entry without `columns` (or with the columns that still differ) keeps accepting it: such an object does not count
+with `--exit-on-new`, and the sign-off summary lists it among the accepted objects new, changed or appeared since the
+last run (`accepted_changed_since_last_run`), which an administrator should review before signing: each is a
+difference that an entry accepted as it was before.
+
+The fingerprint (`fingerprint` in `report.json`, with `sha256`, the number of `items` and what they are; under
+`strict` for the strict reading) is recorded on every object whose reading differs, for the strict reading and for
+the reading under the rules in force, and Since the last run compares the fingerprints of the readings that decide
+the verdicts. It is computed over everything the object found, not over the evidence the report shows: for a
+function, every call not in agreement in that reading (outcome `differs`, `error_source`, `error_target` or
+`not_comparable`; a call that agrees under a rule is in agreement in the reading under the rules; for a function
+whose values are not repeatable, only the calls with a stable one-sided outcome; never a call proposed by the model
+mode), each as its arguments, its outcome and its two results (a value as the comparison reads it, an error by the
+first line of its message; for a call with a stable one-sided outcome, only the side that fails or returns NULL and
+its result, since the other side's value moves); for a view, every row found on one side only (its side and the whole row, over the
+columns compared), the columns that differ, the row counts and the names and types of the columns of both sides; for
+a view that fails on one side, the side and the first line of its error. The items are written as canonical JSON and
+sorted before they are hashed (SHA-256), so the fingerprint does not depend on the order in which rows were returned
+or calls made, and two runs on unchanged databases give the same one (for an object variable by nature, because
+it holds only its stable part). A view also keeps a 16-character hash of each
+row on one side only (`fingerprint.rows`, up to 20000 rows; beyond that only the fingerprint, and the detail says the
+rows are not what they were without counting them; a view variable by nature keeps none). Objects `UNDEFINED ON THIS DATA` or `CANNOT TELL`, being
+variable by nature or without anything found, have none. A previous report written by an earlier version has no
+fingerprints: an object that differs in both runs with the same verdict is then UNCHANGED as before, and the section
+says above its table that such a change cannot be seen for it. When the rules in force differ between the two runs, or the endpoints differ,
+the section says so above its table: a reading may have changed with the rules.
+
+A function is never NEW or FIXED by calls that one of the two runs did not compare: calls set aside because one
+side's result is longer than its SQL returns (`too_long`), or not made because an argument does not fit its parameter
+(`not_fit`). The calls of the two runs are matched by their arguments. A function that differed before is CHANGED,
+not FIXED, when a call that found the difference then (differs, error on one side, not comparable) was set aside or
+not made now: an earlier version that reported an Oracle ORA-06502 at the `RETURN` as `ERROR ON ONE SIDE`, or called a
+date Oracle reads as another day, is not fixed by this version's setting that call aside. A function that differs
+now is CHANGED, not NEW, when every call that finds the difference was set aside or not made before. A function
+`CANNOT TELL` because every call it could judge was set aside as too long is in the state cannot tell like any
+other: from a difference it is CHANGED (never FIXED), the detail saying so, and to a difference it is NEW only when
+a call that finds the difference now was compared before. With `--exit-on-new`, CHANGED counts as NEW does, so none
+of this hides a difference from the exit code. When the previous report lists no calls for a function, a move from
+a difference is CHANGED whenever calls were set aside or not made now. The detail of a function that differs now
+gives where the arguments of its calls that find the difference come from (`values_from`), and says when, in the
+calls made, only calls that pass an empty string differ.
+
+`--exit-on-new` counts every object that differs now, is not accepted, and is NEW, CHANGED or APPEARED: a
+same-verdict change of evidence (CHANGED) stops the pipeline as a new difference does.
+
+A report written by version 0.1.0 is read too: it has no strict reading (so it holds no
+object that agrees only under the rules), no rules, and no list of objects not run (an object it lacks counts as
+APPEARED). A file that is not JSON, is not a `report.json` of sqlverify, was written by `--plan-only`, or holds an
+object without a name, a kind (`view` or `function`) or a verdict this version knows, stops the run with exit code 2.
+
+### Recheck
+
+`--recheck REPORT` runs only the objects whose verdict in that report is not `SAME ON n` or `NO DIFFERENCE IN n CALLS`
+(the objects that differ, accepted or not, and those undefined or that cannot be told; an object that agreed only
+under the rules agreed). Every other object paired on both sides is listed as not run (`not_selected` in
+`report.json`, and NOT RUN NOW in Since the last run); objects left out in that report, and objects not in it at all,
+are not run, and are listed in both places too. The check of the tables (and `--copy-rows`) is made as in any run. Unless `--previous` names another
+report, the recheck is compared with the report it rechecks. A recheck is never clean for sign-off. The objects to
+run are chosen by name from the report: `--recheck` may be given a report made against another target database (a
+copy, the next environment); nothing stops it, and Since the last run then says above its table that the target
+differs ("the target differs: before ..., now ..."), and the source likewise. Read its categories with that in mind. A function
+`CANNOT TELL` because its result is too long is run again; a function `NO DIFFERENCE IN n CALLS` with calls set aside
+as too long or not made is an agreement and is not, and the list of objects not run gives how many of its calls were
+not compared (running it again would set them aside again).
+
+### The sign-off summary
+
+The first section of `report.md`, and `signoff` in `report.json`:
+
+- whether the run is clean for sign-off, and if not, why: it is clean when no object differs that is not accepted,
+  every object paired on both sides was run (no `--recheck`, `--only` or `--exclude`, and `--objects` naming both
+  views and functions), and no table changed during the function calls;
+- the counts: differences not accepted (in `report.md` the first 30 by name, then "and N more, not named here:
+  report.json lists them all (signoff.not_accepted)"; `report.json` lists every one), accepted, and of the accepted
+  objects those NEW, CHANGED or APPEARED since the last run (`accepted_changed_since_last_run`, each with its category
+  and detail; the first 30 named in `report.md`): an entry keeps accepting an object whose difference changed, so an
+  administrator should review each of them before signing; objects that agree only under a rule and the value
+  pairs per rule, the rules in force, new, changed, fixed, appeared and differing, and disappeared since the last run,
+  undefined, cannot tell, the objects variable by nature (`variable_by_nature`, and of them those that differ and
+  are not accepted: their verdicts follow their values, see Objects that reach a clock or a random value), left out,
+  not run (with how many are NOT RUN NOW in Since the last run), and acceptance
+  entries that no longer fit; the exit code and what it means for the options in force (`exit_code_meaning`: with
+  `--exit-on-new` and exit code 0, "nothing new or changed since the previous report differs that is not accepted",
+  then how many differences not accepted remain and their categories); of the
+  functions that differ and are not accepted, those where, in the calls made, only calls that pass an empty string
+  differ (`differ_only_with_empty_string`, each marked in the list) and their calls that found the difference by where their
+  arguments come from (`differing_calls_by_origin`, the `values_from` labels); the functions `CANNOT TELL` because
+  every call they could judge was set aside as too long (`cannot_tell_too_long`, counted within cannot tell); the
+  function calls set aside as too long and not made because an argument does not fit; the objects in which floating
+  values were compared and those in which some value pair agreed only at the built-in float tolerance
+  (`objects_with_float_values_compared`, `objects_agreeing_only_at_float_tolerance`; Numbers, below);
+- the record an audit needs: the sqlverify version, both endpoints (user, host, port, database and schemas as given;
+  never a password), the schemas actually read on each side (`record.source.schemas`, the source schema or owner;
+  `record.target.schemas`, the application schemas, and `record.target.package_schemas`, the schemas named after
+  Oracle packages that were read), both engines' versions, the start and end time (UTC), the path as it was given
+  on the command line and the SHA-256 of the acceptance file (`record.acceptance_file.path`, with its file name under
+  `file`), of the mapping file (`record.mapping_file.file`) and of the previous report (`record.previous_report.path`),
+  and the rows held identically (rows, and tables held identically of the tables on both sides).
+
+Undefined objects, objects that cannot be told and objects left out do not make a run unclean: they are counted in
+the summary, to be read before signing.
+
+### Repeatable runs
+
+Two runs on unchanged databases with the same options make the same calls with the same arguments and put every
+object in UNCHANGED; every object that is not variable by nature gets the same verdict and the same evidence in both.
+The values of an object variable by nature may differ between the two runs, and with them its verdict (a code of the
+current 30 seconds that the port computes wrongly is `DIFFERENT` when both reads fall in one window, and `UNDEFINED ON
+THIS DATA` when they fall in two): Since the last run compares only its stable part, which is the same, so it is
+UNCHANGED too. What makes this so: every set of values read from the data is read in a fixed order (`ORDER BY` every
+column, or a hash of the values); the rows left over by a comparison are sorted before they are matched and shown; an
+object that reaches a clock or a random value is read or called again after more than one second (Objects that reach
+a clock or a random value), so that a clock of seconds is seen to move on every run; and such an object is variable by
+nature, compared between runs by its stable part alone.
+On the test estates of this tool, runs under two different hash seeds of Python (`PYTHONHASHSEED`, which orders
+Python's sets) were compared call by call and object by object, and were the same. The run's start
+and end times and the seconds each object took change from run to run; they are a record, not a result. Two things
+are not repeatable by nature and are not made so: the model mode (a proposer may propose other calls each time), and
+an entry's `until` date, which is compared with the day the run started. What can still vary between two runs: a call
+or a read that reaches a time limit on one run and not on the other (`--call-timeout`, `--statement-timeout`); a view
+whose result depends on the order of rows or on the plan, when a read again or another plan shows it on one run and
+not on the other; and an object that reaches a clock by a name not on the list (Known limits).
 
 ## What the comparison does, exactly
 
@@ -413,6 +1100,17 @@ floating one and a date never equals a text.
   equals only 0. A 32-bit type is rounded to 32 bits when it is read (`values.f32`). An exact number against a
   floating one is turned into a 64-bit float and compared at the same tolerance. NaN equals NaN, and an infinity
   equals the infinity of the same sign.
+- This built-in tolerance governs every reading, with or without tolerance rules, and the rule `significant_digits`
+  never makes it stricter: the rule applies only to a pair that already differs strictly, and a floating pair within
+  1e-9 does not. A pair of a float and a number that agrees at 1e-9 (about 9 significant digits) therefore agrees
+  even when `significant_digits = 15` is set; it is not changed silently, it is shown: every object in which value
+  pairs were compared as floating values carries `float_tolerance` in `report.json` (the pairs compared, how many
+  agreed only because of the tolerance, that is, were not equal as 64-bit floats, and, with `significant_digits` in
+  force, how many of those would differ at that many digits) and a note in `report.md` ("Note: 12 value pairs compared
+  as 64-bit floating values at the built-in relative tolerance 1e-09; 3 of them agreed only because of that
+  tolerance (2 of those would differ at significant_digits = 15; the built-in tolerance governs)", in the table of
+  objects with no difference found as in the sections of objects that differ), and the sign-off summary counts such
+  objects. Without rules the comparison of floating values is that of 0.1.0.
 - In a view, rows are first matched exactly; a row left over is matched at the tolerance only with a row whose
   numbers round to the same 6 significant digits (`compare.multiset_diff`). Two values within the tolerance that
   round to different 6-digit values (1.2345649999999 against 1.2345650000001) are therefore reported as differing.
@@ -432,6 +1130,15 @@ floating one and a date never equals a text.
   differ only on such calls; a text that is `''` on PostgreSQL is NULL on Oracle. When the cause table's rule matches
   (a value NULL on one side and `''` on the other, or a differing call that passes `''`), the report names this
   cause.
+- Two different things concern the empty string, and the verifier keeps them apart. The flag
+  `differs_only_with_empty_string` is about an argument: a function that differs where, in the calls made, only
+  calls that pass `''` differ, by their values or by an error on one side (what the function received differed:
+  NULL on Oracle); values never tried may still differ. The tolerance rule `empty_string_as_null` (Tolerance rules,
+  above) is about returned values: a result NULL on one side and `''` on the other. The rule covers a flagged
+  function only where its two results are NULL and `''` (a function that returns what it received); a function that
+  returns, say, the length of its argument (NULL against 0) or a text built from it still differs under the rule and
+  stays flagged. Each reading carries its own flag: the record's flag goes with the verdict (the reading under the
+  rules), the strict reading's is under `strict` in `report.json`; with rules in force the summary counts both.
 - A text column against a date or time column is compared as text: the date or time written
   `YYYY-MM-DD HH:MM:SS` (a date at its midnight, a fraction without trailing zeros) against the text as the other
   engine returned it.
@@ -441,9 +1148,15 @@ floating one and a date never equals a text.
 
 ### How dates and times are compared
 
-Dates and times are compared as instants, never as their texts. Every session the verifier opens runs at UTC
-(Oracle `ALTER SESSION SET TIME_ZONE = 'UTC'`, PostgreSQL `SET TimeZone = 'UTC'`; SQL Server and Db2 have no session
-time zone). Then:
+Dates and times are compared as instants, never as their texts. Every session the verifier opens runs at the same
+session time zone on both sides: UTC unless `--time-zone` names another (Oracle `ALTER SESSION SET TIME_ZONE`,
+PostgreSQL `SET TimeZone`, or `SET TIME ZONE INTERVAL '-05:00' HOUR TO MINUTE` for an offset; SQL Server and Db2 have
+no session time zone). A function's result can depend on it (a timestamp turned into an epoch is 0 at UTC and 18000
+at -05:00 for 1970-01-01 00:00:00), so both sides see the same zone, and `report.md` (the line "session time zone")
+and `report.json` (`settings.time_zone`, and `session` under `source` and `target`, as each server reports it)
+record it. Oracle's `SYSDATE` and `SYSTIMESTAMP` follow the server's clock, not the session: the report gives the
+source's clock offset and its database time zone too. Values are read in the session's zone and compared at UTC.
+Then:
 
 - a value with a zone (PostgreSQL `timestamptz`, SQL Server `datetimeoffset`, Oracle `TIMESTAMP WITH LOCAL TIME
   ZONE`) is its instant, written at UTC;
@@ -479,38 +1192,106 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
   ignored, and a row that occurs twice on one side must occur twice on the other. An `ORDER BY` in a view is
   therefore never checked. The checksum of a table does not depend on the order of its rows either.
 - Columns are paired by position; their names must agree, ignoring case, or the view is `SHAPE`.
+- The columns that differ are those whose values differ among the rows found on one side only. When those rows are
+  rows on one side only and nothing else, the view names no differing column (`differing_columns` is empty) and its
+  reason says "rows on one side only: N on the source, M on the target": that is when one side has no row left over
+  (rows the other side lacks: `SHAPE` by its row count), or, for a view of two columns or more, when no row left over
+  on one side holds in any column a value (other than NULL) that a row left over on the other side holds there, so
+  that no row can be another with some values changed. `--write-acceptance` gives such a view no `columns`, and an
+  entry with `columns` does not accept it (the kind `differs outside the accepted scope`); an entry without `columns`
+  does. A view of one column with a row left over on each side is read as a value that changed.
 - A function call must return one row of one value; any other result counts as an error on that side.
 
 ## Reading the report
 
 `report.md` has, in order:
 
-1. **Result**: the exit code, a table of verdicts for views and functions with the count left out, and the counts of
-   objects that differ, of those undefined or that cannot be told (counted apart), and of those with no difference.
-2. **Rows**: whether rows were copied, how many tables are held identically, and every table that is not (with
+1. **Sign-off summary** (see The sign-off summary, in Accepting differences and signing off): clean for sign-off or
+   not and why, the counts, and the record of the run with the SHA-256 of the files used.
+2. The run's settings, among them the session time zone and what each server reports, the tolerance rules in force
+   (`none` without them), the acceptance file and the previous report.
+3. **Result**: the exit code and what it means for the options in force, a table of verdicts for views and functions (the readings under the rules in force)
+   with the count left out, and the counts of objects that differ, of those undefined or that cannot be told (counted
+   apart), and of those with no difference. Two counts follow the table of verdicts when they are not zero: the
+   functions that differ where, in the calls made, only calls that pass an empty string differ (Oracle reads `''` as
+   NULL, so the function received NULL there and `''` on the other side: a likely triage first, though values never
+   tried may still differ; with tolerance rules, in both readings), and the
+   calls set aside because one side's result is longer than its SQL returns (with the functions `CANNOT TELL` for
+   that reason alone). Then, when a call was not made because an argument does not fit its parameter, **Arguments
+   that do not fit a parameter**: per function and parameter, the two types, what cannot be passed, and how many
+   calls were not made.
+4. **Rows**: whether rows were copied, how many tables are held identically, and every table that is not (with
    the reason: only on one side, columns differ, rows differ, read or copy failed). After function calls, whether
    any table changed.
-3. **Objects that differ**, most serious first, then **objects undefined on this data or that cannot be told**.
-   For each: the verdict and its reason; the cause named from the cause table with the rule that matched (or "No
-   cause named"); for a view whose result changes between reads, the columns set aside; then the evidence. For a
-   view: the row counts, the counts of rows found on one side only, the columns that differ, and up to three rows
-   paired column by column (source value, target value; text in quotes, `NULL` for NULL). For a function: its
-   parameters and return types, the tuples called by origin (`data`: from call sites or matching columns; `grid`:
-   every combination of the values tried; `edge`: one parameter changed from a data tuple; `aligned`: every
-   parameter at the same kind of value), the call outcomes, and up to three calls with both results, the source call
-   as text and the target call below the table.
-4. **Objects with no difference found**, with any change of type whose values agree.
-5. **Left out**, with the reason for each object (only on one side, invalid, reads a table whose rows differ,
+5. **Since the last run** (with `--previous` or `--recheck`): the counts per category, any note (other rules, other
+   endpoints, an earlier version's report), then every object of either run with its category, its verdict before and
+   now, and the detail; NEW and CHANGED first. The detail of a function that differs now says where the arguments of
+   its calls that find the difference come from, and whether, in the calls made, only calls that pass an empty
+   string differ.
+6. **Objects that differ** (with `--accept`: **Objects that differ and are not accepted**), most serious first. For
+   each: the verdict and its reason; with tolerance rules, both readings and the value pairs that agree only under
+   each rule; the cause named from the cause table with the rule that matched (or "No cause named"); for a view whose
+   result changes between reads, the columns set aside; then the evidence. For a view: the row counts, the counts of
+   rows found on one side only, the columns that differ, and up to three rows paired column by column (source value,
+   target value; text in quotes, `NULL` for NULL). For a function: its parameters and return types, the tuples called
+   by how they were built (`data`: from call sites or matching columns; `grid`: every combination of the values
+   tried; `edge`: one parameter changed from a data tuple; `aligned`: every parameter at the same kind of value;
+   `derived`: from the function's text or the days of the data), the calls made by where their arguments come from,
+   the call outcomes, and up to three calls with both results, the source call as text and the target call below the
+   table. Where a call's arguments come from is one of: *from the data* (call sites, matching columns, the earliest
+   and latest dates, a day of the data as it stands); *from the data at midnight or another time of day* (a day of
+   the data moved to midnight or to 12:30:00); *built around a literal of the function's text* (a constant the text
+   compares the parameter with, one below or above it, a value built around a piece of text it searches for, pieces
+   of its patterns included: the text between the wildcards of a `LIKE` pattern or between the metacharacters of a
+   regular expression, such as `0-9` from `'[0-9]+'`); *a fixed value of the tool* (NULL, the values by type, the
+   further values, the edges of an integer type, the small XML documents). A call with
+   arguments of several origins takes the first of these in the order fixed value, literal, data at midnight, data.
+   The reason of a `DIFFERENT` function counts its differing calls by these origins; a function where, in the calls
+   made, only calls that pass an empty string differ (by value or by an error on one side) says so.
+7. With `--accept`: **Accepted differences**, each object as above with the entry that accepts it (its reason, who
+   accepted it, its columns and date), then **Acceptance entries that no longer fit**, each with its kind and detail.
+8. With tolerance rules: **Objects that agree only under the rules in force**, each with both readings and its strict
+   evidence (what the rules covered).
+9. **Objects undefined on this data or that cannot be told**, as in 6.
+10. **Objects with no difference found**, with any change of type whose values agree.
+11. **Left out**, with the reason for each object (only on one side, invalid, reads a table whose rows differ,
    changes data, dynamic SQL, reads the engine's own catalog: not comparable, more than one schema holds the
-   name, ...).
-6. **Function calls made**: for every function, whatever its verdict, every call with its arguments, both results
-   and the outcome.
+   name, ...; for the routines of Oracle packages, the reasons in Oracle packages above).
+12. **Packages** (an Oracle source with packages): per package, the naming convention found on the target and the
+   counts of public functions, public procedures, private routines, compared, differing, without a difference found
+   and left out; then every routine: `package.function`, its target, how the target was found, its verdict or the
+   reason it is left out, and the package variables it reads or sets.
+13. **Unmatched objects**: the tables, views, functions and package functions found on one side only, each with the
+   most similar name among the unmatched objects of the other side when one is close (to complete a mapping file).
+14. **Mapping file** (with `--mapping`): every entry, applied or the reason it was not.
+15. **Function calls made**: for every function, whatever its verdict, every call with how it was built, its
+   arguments, both results, the outcome (`same`, `differs`, `not_comparable`, `error_source`, `error_target`,
+   `error_both`, `limit`, `not_fit`, `too_long`) and where its arguments come from; a call that differs strictly and
+   agrees under a rule is marked with the rule, as in `differs (agrees under trailing_blanks)`.
 
 With `--model-mode` a section **Model mode** comes before Function calls made (see Model mode below).
 
 `report.json` holds everything: the settings, the engines' versions, every table's state, and for every object its
 verdict, reason, ways it differs, evidence, the definedness probes that were run, the causes and timings; for every
-function every call made (`calls`: the arguments, the two statements, the two results, the outcome). Values
+function every call made (`calls`: the arguments, the two statements, the two results, the outcome). It also holds
+every pair with how it was found (`pairing.objects`), the parameters the port narrowed (`narrowed_parameters`, and
+`narrowed` in each function's record; the calls not made have the outcome `not_fit`), each call's origin
+(`values_from`; per function `calls_by_origin`, and `by_origin` in the way `changed value`, whose `from_the_data` and
+`edge_values` count the calls from the data and with fixed values of the tool), the flag
+`differs_only_with_empty_string` with the count `summary.differ_only_with_empty_string`, the calls set aside as too
+long (`calls_set_aside` in a function's record, `summary.calls_set_aside_too_long`), the session time zone
+(`settings.time_zone`, `source.session`, `target.session`), the objects without a counterpart (`unmatched`), the packages
+(`packages`: `naming`, `per_package`, `routines`) and the mapping file's entries (`mapping`); a package function's
+record carries `package`, `paired_by` and, when it has any, `package_state`. The sign-off adds: `signoff` (the
+summary, with `record`), `rules_in_force` (an empty list without rules), and in every object `strict` (the strict
+reading: `verdict`, `verdict_text`, `reason`, and its `ways` and `evidence` when they differ from the reading under the
+rules) and `agree_only_under` (per rule in force, the value pairs that agree only under it; empty without rules); a
+call that agrees only under a rule carries `agrees_under`. With `--accept`: `acceptance` (the file's name, SHA-256,
+rules, and every entry with its `status`), `no_longer_fit`, `accepted` on each accepted object, and `accepted` and
+`differ_not_accepted` in `summary`. With `--previous` or `--recheck`: `since_last_run` (`previous`, `counts`, `notes`,
+and `objects`, each with `category`, `before`, `now` and `detail`). Objects paired on both sides but not run are in
+`not_selected`, each with why. The verdict of an object is the reading under the rules in force; without rules it is
+the strict reading, as in version 0.1.0. Values
 are in a canonical form: `null`, numbers, `{"dec": "1.5"}` for exact decimals, `"TS:2020-01-01 10:00:00"`
 for timestamps, `"TSZ:2020-01-01 10:00:00"` for a timestamp with a zone at UTC, `"D:2020-01-01"` for dates, `"HEX:00ff"` for binary, plain strings for text.
 
@@ -546,7 +1327,9 @@ functions of these three groups a finding of no difference says little.
 
 For every function sent, the task file holds:
 
-- the function's source on both engines (the whole text of the function, as each catalog stores it);
+- the function's source on both engines (the whole text of the function, as each catalog stores it; for a function
+  of an Oracle package, its declaration in the specification and its own text in the package body, not the rest
+  of the package);
 - its parameter names and types and its return type on both;
 - every call already made, with its arguments (among them values read from your tables, and constants from the
   sources) and its outcome, and, unless `--omit-outcome-values` is given, both results.
@@ -604,7 +1387,8 @@ proposal with its reason) and, for a command, `proposer.log`.
 
 A task file is one JSON object: `format` (`sqlverify-task/1`), `task_id`, `function`, `round`,
 `proposals_allowed`, `outcome_values_included`, `source` and `target` (each: `engine`, `schema`, `name`, `returns`,
-`parameters` as a list of `name`, `type` and `kind`, and `source_text`), and `calls_made` (each: `arguments`, `from`,
+`parameters` as a list of `name`, `type` and `kind`, and `source_text`; and `package` for a function of an Oracle
+package), and `calls_made` (each: `arguments`, `from`,
 `source_result`, `target_result`, `outcome`, and `reasoning` for a proposed call).
 
 A proposal file is one JSON object:
@@ -652,9 +1436,37 @@ reasons, and those that found a difference, in the section Model mode of `report
 - **A column set aside can hide a real difference.** When a view's result changes between two reads, the columns
   that changed are set aside and not compared. A real difference in such a column (a day count that is a fraction on
   one engine and a whole number on the other) is then not reported; the column is named in the reason.
-- **The wait of more than one second applies to views only.** A function's second call of each tuple is made after
-  the first pass over all its tuples, without a wait. For a function with few tuples the two calls can fall within
-  one whole second, so a clock of whole seconds may not move between them and the function is not found undefined.
+- **A package variable fed from the clock is not followed.** A routine that only reads a package variable is variable
+  by nature when the package's initialisation reaches a clock (any variable of that package read counts), but not when
+  another routine sets the variable from the clock (`g_stamp := SYSTIMESTAMP` in a procedure called earlier in the same
+  session): every call starts from the initial package state, so on the source such a value comes from the
+  initialisation, but a port that keeps state otherwise is not read for it.
+- **Clocks and random values are found by their names.** A function's second calls wait more than a second, and a
+  view whose two results agree is read again, only when its text (or what it names) names a clock or a random value
+  on the list in Objects that reach a clock or a random value. One that reaches the clock another way (a name not on
+  the list, dynamic SQL, a synonym, code of a schema not read) is read and called as before: a function's second call
+  of each tuple then follows the first pass without a wait, and for a function with few tuples the two calls can fall
+  within one whole second, so it may be found undefined on one run and not on another; it is not variable by nature,
+  so its values go into its fingerprint and a move of them between runs is CHANGED. A clock of whole days
+  (`TRUNC(SYSDATE)`, `CURRENT_DATE`) does not move between the two reads: such an object agrees on a given day and can
+  differ from one day to the next (being variable by nature when its name is on the list, never NEW or CHANGED by
+  that alone).
+- **Tolerance rules: rounding at a boundary.** Under `significant_digits`, a value that one engine rounded to fewer
+  digits before it was returned can round to the other side of a boundary from the other engine's value
+  (`0.12344999999999999999` against `0.12345000000000000000` differ at 4 digits: `0.1234` against `0.1235`). Choose N
+  smaller than the digits both engines carry, and read the strict evidence.
+- **Tolerance rules: rows of large views.** The rows of a view that differ strictly are matched again under the rules
+  in passes: first within groups of rows whose values share a key under the rules (a number rounded to N digits,
+  a text without its end blanks, a timestamp cut, then rounded, to the second), then, for the rows still left over,
+  within groups of rows that agree on every column no rule touches (so that each column may agree under its own rule,
+  and a float that agrees only at the built-in tolerance is never lost by its key). Within a group the matching is
+  exact (the best pairing); in a group of more than 40,000 row pairs rows are matched one by one in key order, each
+  against at most 500 candidates, and a row left unmatched by that is reported as differing. A pass keeps the pairs
+  it made: a row paired in an early pass with a row that a later pass would have needed can leave a pair unmatched.
+- **An entry without columns accepts any difference of its object.** A view accepted whole, or a function, stays
+  accepted when it starts to differ in another way (`DIFFERENT` becoming `SHAPE`). The comparison with the last run
+  shows such a change as CHANGED, and the sign-off summary lists it among the accepted objects new or changed since
+the last run; name `columns` in a view's entry to make the acceptance narrower.
 - **Catalog readers are recognised from a list of names.** A function is left out as reading an engine's own catalog
   only when its source names a catalog on that list (`sources.CATALOG`). A catalog reached through another name, a
   synonym, dynamic SQL, or a view of the application that imitates a catalog is not recognised.
@@ -674,12 +1486,59 @@ reasons, and those that found a difference, in the section Model mode of `report
   the cause of those 3 was not traced. So 48 of the 60 come from values a business application is unlikely to pass.
   This run was not examined by an independent checker. The other figures in Model mode come from the file exchange,
   with AI agents as the proposers (see How the mode was measured, in Model mode).
+- **Package texts are read by rules.** A package function's own text, the routines it calls and the package
+  variables it uses are found by splitting the package body into its routines (`src/sqlverify/plsql.py`: blocks,
+  CASE ... END, comments, literals and conditional compilation are counted), not by Oracle's compiler. Calls are
+  found by name: an unqualified name is a routine of the same package, else a standalone unit; `PKG.F` a routine of a
+  package read. A call through a variable of an object type, or into a type body, is not followed. A local variable
+  named like a package variable is counted as the package variable (the note on package state can be too wide).
+  When a body cannot be split, each of its functions is judged by the whole body, and so is the package's
+  initialisation (it cannot be told apart), which leaves out more; the reason says the whole body was read. Only the
+  names of the package's routines (declared in its specification, defined in its body, or written after `FUNCTION` or
+  `PROCEDURE` in it) are taken as its calls, never a keyword, a type or a variable.
+- **Oracle-supplied code is judged by a list.** A function that reaches an Oracle-supplied routine off the list (see
+  Oracle-supplied code: default deny) is left out even when that routine changes nothing; the list is short on
+  purpose. Calls are found by name: a method of an object type (`v.getClobVal()`) and a type's constructor are not
+  followed, and a local collection named like a public synonym of an Oracle-supplied function leaves a function out.
+- **BOOLEAN before Oracle 23ai.** Where the source's SQL cannot pass BOOLEAN, a function that takes or returns one,
+  in a package or standalone, is left out with the version named.
+- **Results longer than SQL returns are not compared.** Called from SQL, Oracle returns at most 4000 bytes of a
+  `VARCHAR2` (32767 under `MAX_STRING_SIZE = EXTENDED`); a call whose source fails at the `RETURN` while the target
+  returns a longer value is set aside, and a function with no other call is `CANNOT TELL`. Calling such a function
+  through PL/SQL, where the longer value can be returned, is not done in this version. A call whose error stack does
+  not name a line of the function's own text holding `RETURN` stays `ERROR ON ONE SIDE`.
+- **Dates are checked on Oracle and PostgreSQL only.** That both sides receive the same instant is asked of the two
+  servers when both are Oracle or PostgreSQL, for parameter types without a time zone; with SQL Server or Db2 on a
+  side, or a `TIMESTAMP WITH TIME ZONE` or `timestamptz` parameter, a date is passed as written.
+- **A difference that only an empty string makes stays a difference.** Such a function differs (the same
+  call gives two results), flagged and counted apart; whether the application ever passes `''` is not known to the
+  verifier. The flag is a statement about the calls made: in them, only calls that pass an empty string differ
+  (values that differ or an error on one side); a value the verifier never tried may still differ.
+- **Package constants are read by name.** A local variable named like a constant of the function's own package is
+  read as that constant (its value tried, which costs calls but hides nothing); a constant reached through a synonym
+  or another constant, or whose value is an expression, gives no value.
+- **Edges of integer types: two values.** Only the smallest and the largest value of a narrower target integer type
+  are passed, not values next to them, and only for parameters the catalog names with an integer type (an Oracle
+  `INTEGER` parameter is listed as `NUMBER`).
+- **Integer subtypes of NUMBER.** Oracle's catalog gives a parameter declared `INTEGER` as `NUMBER`, so a fraction
+  given to it, which Oracle rounds, is passed; `PLS_INTEGER` and `BINARY_INTEGER` are seen and checked.
+- **Package state is reset before each call on Oracle only.** On PostgreSQL every call starts in a new transaction
+  and is rolled back, which also undoes a `set_config` without `is_local`; a port that keeps its state in another
+  place that outlives a rollback is not reset.
+- **Conventions are found per package, not per function.** A package whose functions are named under two
+  conventions on the target pairs only those of the convention that finds more; the others are listed without a
+  counterpart, with the nearest name, for the mapping file. The schema-per-package convention is looked for on a
+  PostgreSQL target only.
+- **The nearest name is a hint.** It is the most similar name (a difflib ratio of at least 0.6, or one name the
+  start or the end of the other) among the objects of the other side that have no counterpart; it is never used to
+  pair.
 - **Numbers carried to different lengths differ.** Exact numbers are compared to every digit (see What the
   comparison does, exactly), so a result that agrees to 15 or more significant digits and differs beyond is
   reported as `DIFFERENT`.
 - **Engines and versions.** Run on Oracle AI Database 26ai Free, SQL Server 2022 (Developer edition, 16.0.4325.4),
-  PostgreSQL 17.12 and Db2 12.1, with Python 3.13; the estates were Oracle to PostgreSQL (two) and SQL Server to
-  PostgreSQL (one); Db2 only as a source, on a small example of its own. PostgreSQL as a source, and Oracle or SQL
+  PostgreSQL 17.12 and Db2 12.1, with Python 3.13; the application estates were Oracle to PostgreSQL (two) and SQL
+  Server to PostgreSQL (one), and Oracle packages were run on two more estates, Oracle to PostgreSQL (four libraries
+  converted by Ora2Pg, and the planted estate); Db2 only as a source, on a small example of its own. PostgreSQL as a source, and Oracle or SQL
   Server as a target, were not run. Oracle was reached only through python-oracledb in thin
   mode, with the limit on `TIMESTAMP WITH TIME ZONE` stated in How dates and times are compared.
 
@@ -687,23 +1546,34 @@ reasons, and those that found a difference, in the section Model mode of `report
 
 | path | what |
 |---|---|
-| `src/sqlverify/cli.py` | the command line and exit codes |
+| `src/sqlverify/cli.py`, `__main__.py` | the command line and exit codes (`python3 -m sqlverify` runs it too) |
+| `src/sqlverify/endpoint.py` | the URLs of the two databases |
 | `src/sqlverify/runner.py` | one run: catalogs, pairing, rows, views, functions, causes |
 | `src/sqlverify/engines/` | one adapter per engine (connection, catalog, canonical values, calls) |
 | `src/sqlverify/rows.py` | table checksums and copying rows |
 | `src/sqlverify/views.py`, `functions.py` | the comparison of views, and the function calls |
-| `src/sqlverify/compare.py`, `values.py` | canonical values and the comparison rules |
+| `src/sqlverify/compare.py`, `values.py`, `kinds.py`, `verdicts.py` | canonical values, the comparison rules, the kinds of parameters and columns, and the verdicts |
 | `src/sqlverify/sources.py` | reading sources: data changes, dynamic SQL, call sites |
+| `src/sqlverify/plsql.py`, `packages.py` | Oracle packages: their texts split into routines; which public functions are compared, the reasons the others are left out, package state, and their counterparts under the naming conventions |
+| `src/sqlverify/builtins.py` | code outside the application: the list of Oracle-supplied code known to change no data, and the default deny of everything else (other schemas, synonyms, database links) |
+| `src/sqlverify/match.py`, `naming.py` | pairing by name, the mapping file, the naming conventions and the nearest name |
 | `src/sqlverify/causes.py`, `data/causes.json` | the cause table and its rules |
 | `src/sqlverify/report.py` | the Markdown and JSON reports |
+| `src/sqlverify/acceptance.py` | the acceptance file: reading and checking it, and applying its entries to a run (scope, entries that no longer fit) |
+| `src/sqlverify/tolerance.py` | the tolerance rules: a value pair under each rule, rows of a view matched again under the rules, the two readings of an object |
+| `src/sqlverify/history.py`, `fingerprint.py` | the previous report: reading it, what `--recheck` runs, and the categories of Since the last run; the fingerprints that compare an object's evidence between runs |
+| `src/sqlverify/signoff.py` | after the comparisons: the acceptance file applied, the exit code, the sign-off summary, and the start of an acceptance file (`--write-acceptance`) |
+| `src/sqlverify/clock.py` | the views and functions whose texts reach a clock or a random value |
 | `src/sqlverify/model_mode.py`, `proposer_api.py`, `data/proposer_prompt.md` | the model mode: the file exchange, the checks of proposals, the Anthropic API proposer and its prompt |
 | `docs/HOW_IT_WAS_CHECKED.md` | how the verifier was checked, and the evidence behind the measured figures in this README |
 | `docs/FINDINGS.md` | what was measured on real applications: views and functions that differ after a migration |
 | `docs/CAUSES.md` | every cause in the cause table, generated by `scripts/gen_causes_doc.py` |
 | `docs/sample-report/` | `report.md` and `report.json` of a run of the Quickstart |
 | `examples/adempiere/` | the ADempiere example: `run_example.py`, its README and `expected.json` |
+| `examples/planted-orders/` | the planted example: an Oracle application with packages, its PostgreSQL port under three naming conventions, its rows, the answer key `KEY.json`, `mapping_renamed.toml`, `run_example.py`, its README and `expected.json` |
 | `.github/workflows/tests.yml` | the test suite on Python 3.12 and 3.13, with a PostgreSQL service for the live tests |
-| `tests/` | unit tests; `test_live_postgres.py` runs against a server named by `SQLVERIFY_TEST_PG`; `tests/test_readme.py` checks this README's command blocks; `fixtures/` small example applications |
+| `.github/workflows/publish.yml` | publishes a new version to the Python Package Index when the version in `pyproject.toml` changes on `main`, after the test suite |
+| `tests/` | the test suite (see `CONTRIBUTING.md`): offline tests (`test_*_offline.py` and the others), which need no server; `test_live_postgres.py`, run against a PostgreSQL server named by `SQLVERIFY_TEST_PG`; seven `test_*_live.py` files run against an Oracle server (`SQLVERIFY_TEST_ORA`) and a PostgreSQL server; `test_readme.py`, which checks this README's command blocks and options; `fixtures/`, small example applications written for the tests (packages and their port under three naming conventions with a mapping file, `oracle_packages.sql`, `postgres_packages.sql`, `mapping_hand_port.toml`; the cases of the fix and polish rounds, `oracle_fixes.sql`, `oracle_polish.sql` and their ports; the sign-off workflow, `oracle_signoff.sql`, `postgres_signoff.sql` and its second state `postgres_signoff_b.sql`; and the shops of 0.1.0 for each engine) |
 
 ## Licence
 
