@@ -87,7 +87,7 @@ def stable_items(o: dict) -> list[str]:
     """What is stable of an object variable by nature (its text reaches a clock or a random value), as sorted
     canonical items: a function's calls whose two reads show the same one-sided outcome (`call_item`); a view's side
     that fails and the first line of its error. Never a value, a row, a row count or a column that differs."""
-    if o.get("kind") == "function":
+    if o.get("kind") in ("function", "procedure", "trigger"):
         return sorted(call_item(c) for c in o.get("calls") or [] if c.get("outcome") in FOUND and
                       not c.get("agrees_under") and c.get("origin") != "proposed" and c.get("stable_difference"))
     if o.get("verdict") == "ERROR ON ONE SIDE":

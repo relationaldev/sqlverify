@@ -16,6 +16,9 @@ from . import __version__, acceptance, history, naming, report, signoff
 from .endpoint import check_time_zone, parse
 from .runner import CannotRun, Settings, run
 
+EFFECTS_MAX_ROWS = 100_000
+OBJECTS = ("views", "functions", "procedures", "triggers")
+
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
@@ -28,7 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--target-password-env", default="SQLVERIFY_TARGET_PASSWORD",
                     help="environment variable holding the target password (default %(default)s)")
     ap.add_argument("--out", required=True, help="folder for report.md and report.json (created if missing)")
-    ap.add_argument("--objects", default="views,functions", help="views, functions or both (default %(default)s)")
+    ap.add_argument("--objects", default=None, help="views, functions, procedures, triggers: what to compare (default "
+                    "views,functions; with --compare-effects also procedures and triggers)")
     ap.add_argument("--copy-rows", action="store_true",
                     help="first copy every table's rows from the source into the target (PostgreSQL target only; "
                          "the target tables are emptied first)")
@@ -36,11 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
                     "matches (repeatable)")
     ap.add_argument("--exclude", action="append", default=[], metavar="REGEX", help="leave out objects whose name "
                     "matches (repeatable)")
-    ap.add_argument("--call-timeout", type=int, default=30, help="seconds per function call (default %(default)s)")
+    ap.add_argument("--call-timeout", type=int, default=30, help="seconds per call of a function or procedure, and "
+                    "per trigger statement (default %(default)s)")
     ap.add_argument("--statement-timeout", type=int, default=120,
                     help="seconds per view read (default %(default)s)")
     ap.add_argument("--plan-only", action="store_true", help="connect, read both catalogs, pair the objects and "
-                    "make sure of the rows (copying them with --copy-rows); compare no view or function")
+                    "make sure of the rows (copying them with --copy-rows); compare nothing and call nothing")
     ap.add_argument("--mapping", default=None, metavar="FILE", help="a TOML file of names that differ between the "
                     "two sides: [schemas], [tables], [views], [functions], [package_functions] (see the README)")
     ap.add_argument("--package-naming", default="auto", choices=("auto",) + tuple(naming.CONVENTIONS),
@@ -50,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--time-zone", default="UTC", metavar="ZONE",
                     help="the session time zone set on both sides before anything is read or called: UTC "
                          "(default), an offset such as +05:30, or a region name such as Europe/Paris")
-    so = ap.add_argument_group("sign-off (see the README: Accepting differences and the sign-off)")
+    so = ap.add_argument_group("sign-off (see the README: Accepting differences and signing off)")
     so.add_argument("--accept", default=None, metavar="FILE", help="an acceptance file (TOML): accepted "
                     "differences ([[accept]], each with a reason and who accepted it) and tolerance rules ([rules])")
     so.add_argument("--previous", default=None, metavar="REPORT", help="the report.json of an earlier run: the "
@@ -61,9 +66,19 @@ def build_parser() -> argparse.ArgumentParser:
                     "agreement in the report.json given; it is also the previous report unless --previous names one")
     so.add_argument("--write-acceptance", default=None, metavar="FILE", help="after the run, write an acceptance file "
                     "with one entry per difference not accepted, each with an empty reason (FILE must not exist)")
+    fx = ap.add_argument_group("effects (off unless BOTH --compare-effects and --source-is-a-copy are "
+                               "given; see the README: The door: two options, both required)")
+    fx.add_argument("--compare-effects", action="store_true", help="also compare procedures, functions that change "
+                    "data and triggers, by their effects: every call or statement runs on BOTH sides inside a "
+                    "transaction that is rolled back")
+    fx.add_argument("--source-is-a-copy", action="store_true", help="state that the source is a copy of the "
+                    "database that may be written to (needed with --compare-effects)")
+    fx.add_argument("--effects-max-rows", type=int, default=None, metavar="N", help="tables of more than N rows are "
+                    "not read before and after each call; the routines that write them are left out (default %d)" %
+                    EFFECTS_MAX_ROWS)
     ap.add_argument("--verbose", "-v", action="store_true")
     ap.add_argument("--version", action="version", version="sqlverify " + __version__)
-    mm = ap.add_argument_group("model mode (off unless --model-mode is given; see the README: what leaves the machine)")
+    mm = ap.add_argument_group("model mode (off unless --model-mode is given; see the README: What leaves the machine)")
     mm.add_argument("--model-mode", action="store_true", help="after the calls, give every function with no "
                     "difference so far to a proposer, run the calls it proposes (values only) and judge again")
     mm.add_argument("--proposer", choices=("files", "anthropic"), default=None,
@@ -147,11 +162,41 @@ def summary_line(res: dict, out: str) -> str:
         mm = "model mode: %d functions to the proposer, %d proposed calls made, %d rejected, %d gained a " \
              "difference; " % (m["functions_sent"], m["proposed_made"], m["rejected"],
                                len(m["functions_gained_difference"]))
-    return ("sqlverify: %s compared; %d differ (%d with a named cause); %s%d undefined on this data, %d cannot tell; "
+    return ("sqlverify: %s compared; %d differ (%s); %s%d undefined on this data, %d cannot tell; "
             "%d left out; %sexit code %d; reports in %s" % (
                 ", ".join("%d %ss" % (n, k) for k, n in sm["compared"].items()) or "nothing", sm["differ"],
-                sm.get("differ_with_cause", 0), so, sm.get("undefined", 0), sm.get("cannot_tell", 0),
+                differ_detail(sm), so, sm.get("undefined", 0), sm.get("cannot_tell", 0),
                 len(res["left_out"]), mm, res["exit_code"], out))
+
+
+def differ_detail(sm: dict) -> str:
+    """What follows the count of objects that differ, in the summary line and the report's Result: how many have a
+    named cause, and, when not zero, how many differ only at the edges of the number types and only with an empty
+    string (`summary.differ_only_at_number_edges`, `summary.differ_only_with_empty_string`)."""
+    out = ["%d with a named cause" % sm.get("differ_with_cause", 0)]
+    if sm.get("differ_only_at_number_edges"):
+        out.append("%d only at number edges" % sm["differ_only_at_number_edges"])
+    if sm.get("differ_only_with_empty_string"):
+        out.append("%d only with an empty string" % sm["differ_only_with_empty_string"])
+    return "; ".join(out)
+
+
+def effects_door(a: argparse.Namespace) -> bool:
+    """The door of phase 3: True only when both --compare-effects and --source-is-a-copy are given. One without the
+    other, or --effects-max-rows without them, is a usage error (exit code 2): nothing that writes runs unless the
+    user both asks for it and states that the source may be written to."""
+    if a.compare_effects and not a.source_is_a_copy:
+        raise ValueError("--compare-effects calls routines that change data, on the source too (each call in a "
+                         "transaction that is rolled back): give --source-is-a-copy as well, to state that the source "
+                         "is a copy that may be written to; nothing was run")
+    if a.source_is_a_copy and not a.compare_effects:
+        raise ValueError("--source-is-a-copy is used only with --compare-effects; nothing was run")
+    if a.effects_max_rows is not None:
+        if not a.compare_effects:
+            raise ValueError("--effects-max-rows is used only with --compare-effects and --source-is-a-copy")
+        if a.effects_max_rows < 0:
+            raise ValueError("--effects-max-rows takes a number of rows, 0 or more")
+    return bool(a.compare_effects and a.source_is_a_copy)
 
 
 def signoff_settings(a: argparse.Namespace) -> dict:
@@ -181,17 +226,31 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(message)s")
-    objects = tuple(x.strip() for x in a.objects.split(",") if x.strip())
-    if not objects or any(x not in ("views", "functions") for x in objects):
-        print("sqlverify: --objects takes views, functions or both", file=sys.stderr)
+    try:
+        door = effects_door(a)
+    except ValueError as e:
+        print("sqlverify: %s" % e, file=sys.stderr)
         return 2
+    default = "views,functions,procedures,triggers" if door else "views,functions"
+    objects = tuple(x.strip() for x in (a.objects or default).split(",") if x.strip())
+    if not objects or any(x not in OBJECTS for x in objects):
+        print("sqlverify: --objects takes views, functions, procedures, triggers (one or more, separated by commas)",
+              file=sys.stderr)
+        return 2
+    for x in ("procedures", "triggers"):
+        if x in objects and not door:
+            print("sqlverify: %s are compared only by their effects: --objects %s needs --compare-effects and "
+                  "--source-is-a-copy" % (x, x), file=sys.stderr)
+            return 2
     try:
         so = signoff_settings(a)
         src, tgt = parse(a.source, a.source_password_env), parse(a.target, a.target_password_env)
         s = Settings(objects=objects, copy_rows=a.copy_rows, only=a.only, exclude=a.exclude,
                      call_timeout_s=a.call_timeout, statement_timeout_s=a.statement_timeout, plan_only=a.plan_only,
                      model=model_settings(a), mapping=naming.load(a.mapping) if a.mapping else None,
-                     package_naming=a.package_naming, time_zone=check_time_zone(a.time_zone), **so)
+                     package_naming=a.package_naming, time_zone=check_time_zone(a.time_zone), effects=door,
+                     effects_max_rows=a.effects_max_rows if a.effects_max_rows is not None else EFFECTS_MAX_ROWS,
+                     **so)
         res = run(src, tgt, s)
     except (CannotRun, ValueError) as e:
         print("sqlverify: could not run: %s" % e, file=sys.stderr)

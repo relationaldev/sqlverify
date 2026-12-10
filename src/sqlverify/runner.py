@@ -9,14 +9,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import __version__, causes, clock, functions, naming, packages, rows, tolerance, views
+from . import (__version__, causes, clock, functions, lengths, naming, packages, rows, scales, timeouts, tolerance,
+               views)
 from .endpoint import Endpoint
 from .engines import Catalog, Engine, connect
 from .engines.base import log
 from .match import Pairing, pair
 from .plsql import without_defaults
 from .sources import words
-from .verdicts import AGREES, CANNOT, DIFFERS, SAME, UNDECIDED, UNDEFINED
+from .verdicts import AGREES, CANNOT, DIFFERS, NO_ERROR_ONE_SIDE, SAME, UNDECIDED, UNDEFINED
 
 
 @dataclass
@@ -36,6 +37,10 @@ class Settings:
     previous: Any = None  # history.Previous (--previous, or the report given to --recheck): the last run's report
     recheck: Any = None  # history.Previous (--recheck): only the objects not in agreement in it are run
     exit_on_new: bool = False  # --exit-on-new: the exit code counts only differences new or changed since previous
+    # phase 3, the door: True only with --compare-effects AND --source-is-a-copy (cli checks that both are given).
+    # Without it nothing that changes data is called, on either side, as before this phase.
+    effects: bool = False
+    effects_max_rows: int = 100_000  # --effects-max-rows: tables larger than this are not read (their writers left out)
 
     @property
     def rules(self) -> tolerance.Rules | None:
@@ -104,6 +109,8 @@ def run(src_ep: Endpoint, tgt_ep: Endpoint, s: Settings) -> dict[str, Any]:
         res["settings"]["previous"] = s.previous.describe()
     if s.exit_on_new:
         res["settings"]["exit_on_new"] = True
+    if s.effects:
+        res["settings"]["compare_effects"] = {"source_is_a_copy": True, "max_rows": s.effects_max_rows}
     src_ep.time_zone = tgt_ep.time_zone = s.time_zone
     try:
         src = connect(src_ep)
@@ -169,9 +176,14 @@ def _qual(obj: Any) -> str:
     return "%s.%s" % (obj.schema, obj.name)
 
 
+DOOR_OPEN = "compared by its effects (--compare-effects and --source-is-a-copy are given)"
+DOOR_SHUT = "not compared: procedures are compared only with --compare-effects and --source-is-a-copy"
+
+
 def _pair_list(tp: Pairing, vp: Pairing, fpp: Pairing | None, scat: Catalog, tcat: Catalog,
-               psel: packages.Selection | None) -> list[dict]:
-    """Every pair made, with how it was found: source object, target object, how."""
+               psel: packages.Selection | None, procs: dict | None = None) -> list[dict]:
+    """Every pair made, with how it was found: source object, target object, how. procs (--plan-only): the standalone
+    procedures paired, each with the door's state."""
     out = []
     for kind_, p, sd, td in (("table", tp, scat.tables, tcat.tables), ("view", vp, scat.views, tcat.views)):
         for m, (sk, tk) in sorted(p.pairs.items()):
@@ -182,6 +194,10 @@ def _pair_list(tp: Pairing, vp: Pairing, fpp: Pairing | None, scat: Catalog, tca
         for m, (sk, tk) in sorted(fpp.pairs.items()):
             out.append({"kind": "function", "name": m, "source": _qual(sf[sk]), "target": _qual(tf[tk]),
                         "how": fpp.how[m]})
+    if procs is not None and procs.get("pairs"):
+        for m, sp, tr, how in procs["pairs"]:
+            out.append({"kind": "procedure", "name": m, "source": _qual(sp), "target": "%s (a %s)" % (_qual(tr), tr.kind),
+                        "how": "%s; %s" % (how or "same name", DOOR_OPEN if procs["door"] else DOOR_SHUT)})
     if psel is not None:
         for r in psel.rows:
             if r.get("target"):
@@ -193,8 +209,10 @@ def _pair_list(tp: Pairing, vp: Pairing, fpp: Pairing | None, scat: Catalog, tca
 
 
 def _unmatched(tp: Pairing, vp: Pairing, fpp: Pairing | None, tcat_all: Catalog,
-               psel: packages.Selection | None) -> dict:
-    """Objects without a counterpart, on both sides, each with the nearest name on the other side (if any)."""
+               psel: packages.Selection | None, procs: dict | None = None) -> dict:
+    """Objects without a counterpart, on both sides, each with the nearest name on the other side (if any). procs
+    (procedures were paired: --plan-only, or a run with the door): the standalone procedures without a counterpart on
+    each side, and the target routines that phase 3 paired (they have a counterpart)."""
     src_only: list[dict] = []
     tgt_only: list[dict] = []
     for kind_, p in (("table", tp), ("view", vp)):
@@ -205,8 +223,9 @@ def _unmatched(tp: Pairing, vp: Pairing, fpp: Pairing | None, tcat_all: Catalog,
     if fpp is not None:
         taken = {tk for _, tk in fpp.pairs.values()}
         claimed = {(x[0], x[1]) for x in psel.claimed} if psel is not None else set()
+        t_taken = (procs or {}).get("t_taken", set())
         t_free = sorted({"%s.%s" % (f.schema, f.name) for f in tcat_all.functions if f.kind == "function"
-                         and f.key not in taken and f.key not in claimed})
+                         and f.key not in taken and f.key not in claimed and f.key not in t_taken})
         s_free = list(fpp.source_only)
         for m in fpp.source_only:
             src_only.append({"kind": "function", "name": m, "nearest": naming.nearest(m, t_free)})
@@ -215,6 +234,12 @@ def _unmatched(tp: Pairing, vp: Pairing, fpp: Pairing | None, tcat_all: Catalog,
             s_free.append(d)
         for t in t_free:
             tgt_only.append({"kind": "function", "name": t, "nearest": naming.nearest(t, s_free)})
+        if procs is not None:
+            t_procs, s_procs = list(procs.get("target_only", [])), list(procs.get("source_only", []))
+            for m in s_procs:
+                src_only.append({"kind": "procedure", "name": m, "nearest": naming.nearest(m, t_procs + t_free)})
+            for m in t_procs:
+                tgt_only.append({"kind": "procedure", "name": m, "nearest": naming.nearest(m, s_procs + s_free)})
     return {"source_only": src_only, "target_only": tgt_only}
 
 
@@ -269,7 +294,9 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     # read for the package functions only, never paired with the source's tables, views or standalone functions
     # (and the schemas the mapping file names for package functions)
     main, pkg_schemas = list(t_schemas), []
-    if src.engine == "oracle" and scat.packages and tgt.engine == "postgres" and "functions" in s.objects:
+    # the schemas a conversion tool gives the packages: read for package functions and package procedures alike
+    if src.engine == "oracle" and scat.packages and tgt.engine == "postgres" and \
+            ("functions" in s.objects or "procedures" in s.objects):
         pnames = {k[1] for k in scat.packages} if s.package_naming in ("auto", "schema") else set()
         named = set()
         if s.mapping is not None:
@@ -344,7 +371,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         claimed_groups = {tk for _, tk in fout["pairing"].pairs.values()}
         psel = packages.select(src.engine, tgt.engine, scat, tcat_all, main, pkg_schemas, claimed_groups,
                                s.package_naming, mapping, s_other(),
-                               smap, src.boolean_note)
+                               smap, src.boolean_note, s.effects and "procedures" in s.objects)
         return fe, fl, fc, fout["pairing"], psel
 
     def finish_mapping() -> None:
@@ -352,10 +379,11 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             res["mapping"] = {"file": mapping.path, "entries": [e.as_dict() for e in mapping.entries],
                               "not_applied": len(mapping.unmatched())}
 
+    routines = "functions" in s.objects or "procedures" in s.objects
     if s.plan_only:
         res["plan_only"] = True  # set first: the package summary below says what a run would do
         fpp = psel = None
-        if "functions" in s.objects:
+        if routines:
             _, fl, fc, fpp, psel = select_functions()
             res["pairing"]["functions"] = {**fc, "left_out": len(fl)}
             if psel.rows:
@@ -363,8 +391,14 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                                                       "paired": sum(bool(r.get("target")) for r in psel.rows),
                                                       "private": sum(bool(r.get("private")) for r in psel.rows)}
                 res["packages"] = _package_summary(psel, res)
-        res["pairing"]["objects"] = _pair_list(tp, vp, fpp, scat, tcat_all, psel)
-        res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel)
+            res["pairing"]["procedures"], pp = _plan_procedures(src, tgt, scat, tcat, fpp, psel, smap, mapping, s)
+            procs = {"pairs": pp["pairs"], "source_only": [x["name"] for x in pp["left_out"]
+                                                           if x["reason"] == "no counterpart on the target"],
+                     "target_only": pp["target_only"], "door": bool(s.effects)}
+        else:
+            procs = None
+        res["pairing"]["objects"] = _pair_list(tp, vp, fpp, scat, tcat_all, psel, procs)
+        res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel, procs)
         finish_mapping()
         return
     s_ftab, t_ftab = _func_tables(scat), _func_tables(tcat_all)
@@ -388,6 +422,8 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     table = causes.load()
     pair_name = "%s>%s" % (src.engine, tgt.engine)
     fpp = psel = None
+    procs3: dict | None = None  # with the door: the standalone procedures without a counterpart (Unmatched objects)
+    p3: dict = {}  # the run of phase 3 (its capturers and sequences), shared with the triggers
     # ---- views
     t0 = time.time()
     if "views" in s.objects:
@@ -425,15 +461,20 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     res["views_seconds"] = round(time.time() - t0, 1)
     # ---- functions
     t0 = time.time()
-    if "functions" in s.objects:
+    called = 0
+    if routines:
         eligible, left, counts, fpp, psel = select_functions()
-        res["functions"] = counts
-        for m, why in sorted(left.items()):
-            res["left_out"].append({"kind": "function", "name": m, "reason": why})
-        res["left_out"] += psel.left_out
+        if "functions" not in s.objects:  # --objects procedures (with the door): the package procedures left out
+            eligible = []
+            psel.eligible = []
+            res["left_out"] += [x for x in psel.left_out if x["kind"] == "procedure"]
+        else:
+            res["functions"] = counts
+            for m, why in sorted(left.items()):
+                res["left_out"].append({"kind": "function", "name": m, "reason": why})
+            res["left_out"] += psel.left_out  # package procedures too, as before this phase
         cache: dict = {}
         identical_src = {k for k in scat.tables if tp.index_s.get(k) in ok_tables}
-        called = 0
         mm: dict = {"fps": {}, "recs": {}, "kept": {}, "ctx": {}}  # filled only when the model mode is on
         s_cu = clock.reaching(scat)[1] if src.engine != "oracle" else set()
         t_cu = clock.reaching(tcat_all)[1]
@@ -461,6 +502,11 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                 res["left_out"].append(rec_lo)
                 continue
             tup = functions.build_tuples(src, scat, identical_src, fp, cache, tgt)
+            from . import effects as _fx
+            read = {"source": _fx.state_read_unset(src.engine, [("its own text", fp.src.source)], scat,
+                                                    fp.package, list(fp.state or [])),
+                    "target": _fx.state_read_unset(tgt.engine, [("its own text", fp.tgt.source)], tcat_all)}
+            fp.state_read = read if read["source"] or read["target"] else {}
             keep: dict | None = {} if s.model is not None else None
             rec = functions.check_function(src, tgt, fp, tup, s.call_timeout_s, keep)
             tolerance.mark_strict(rec)
@@ -468,11 +514,13 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             if not fp.package and fpp.how.get(fp.name, "same name") != "same name":
                 rec["paired_by"] = fpp.how[fp.name]
             ctx = {"source_text": fp.src.source, "target_text": fp.tgt.source, "target_units": set(tcat.units)}
+            ctx.update(_cause_context(src, scat, [fp.src.source, getattr(fp.src, "unit_text", "") or ""],
+                                      [fp.tgt.source], [], []))
             _name(rec, ctx, pair_name, table)
             res["objects"].append(rec)
             called += 1
-            log.info("function=%s verdict=%s outcomes=%s seconds=%.1f", fp.name, rec["verdict_text"],
-                     rec["outcomes"], rec["seconds"])
+            log.info("function=%s verdict=%s outcomes=%s seconds=%.1f%s", fp.name, rec["verdict_text"],
+                     rec["outcomes"], rec["seconds"], timeouts.log_text(rec))
             if keep is not None:
                 mm["fps"][fp.name], mm["recs"][fp.name], mm["kept"][fp.name] = fp, rec, keep
                 mm["ctx"][fp.name] = ctx
@@ -486,21 +534,272 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             res["model_mode"] = model_mode.run(src, tgt, mm["fps"], mm["recs"], mm["kept"], s.model,
                                                s.call_timeout_s, rename)
             res["model_mode"]["seconds"] = round(time.time() - t1, 1)
-        if called:
-            t1 = time.time()
-            after = rows.verify_tables(src, tgt, scat, tcat, tp, only=ok_tables)
-            changed = sorted(m for m in ok_tables if after[m].sums != states[m].sums)
-            res["tables_after_calls"] = {"tables": len(ok_tables), "changed": changed,
-                                         "seconds": round(time.time() - t1, 1)}
-            if changed:
-                res["could_not"].append("tables changed during the function calls: %s" % ", ".join(changed[:20]))
-        if psel.rows:
-            res["packages"] = _package_summary(psel, res)
+        # ---- phase 3: procedures, functions that change data, functions only PL/SQL can call, table functions
+        n3, plan3 = _phase3(src, tgt, scat, tcat, tcat_all, s, res, left, fpp, psel, smap, mapping, tp, cache,
+                            identical_src, bad_tables, s_other, p3)
+        called += n3
+        if s.effects and "procedures" in s.objects:  # procedures were paired: those without a counterpart
+            procs3 = {"source_only": plan3.proc_source_only, "target_only": plan3.proc_target_only,
+                      "t_taken": {rp.tgt.fn.key for rp in plan3.pairs}}
+    # ---- phase 3: triggers, by the effects of statements run on their tables (with the door only)
+    if s.effects and "triggers" in s.objects:
+        called += _triggers_phase(src, tgt, scat, tcat, tcat_all, s, res, tp, ok_tables, bad_tables, p3)
+    if called:
+        t1 = time.time()
+        after = rows.verify_tables(src, tgt, scat, tcat, tp, only=ok_tables)
+        changed = sorted(m for m in ok_tables if after[m].sums != states[m].sums)
+        res["tables_after_calls"] = {"tables": len(ok_tables), "changed": changed,
+                                     "seconds": round(time.time() - t1, 1)}
+        if changed:
+            res["could_not"].append("tables changed during the function calls: %s" % ", ".join(changed[:20]))
+    if routines and psel.rows:
+        res["packages"] = _package_summary(psel, res)
     res["functions_seconds"] = round(time.time() - t0, 1)
     res["pairing"]["objects"] = _pair_list(tp, vp, fpp, scat, tcat_all, psel)
-    res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel)
+    res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel, procs3)
     finish_mapping()
     _summarise(res)
+
+
+def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
+            left: dict, fpp: Pairing, psel: packages.Selection, smap: dict, mapping: Any, tp: Pairing, cache: dict,
+            identical_src: set, bad_tables: Any, s_other: Any = set, p3: dict | None = None) -> tuple[int, Any]:
+    """The routines of phase 3 (`effects`): selected, called and judged; returns how many were compared, and the plan
+    (`effects.Plan`); p3 receives the run (`effects.Run`), for the triggers. With the
+    door open (s.effects) the catalogs' triggers, keys, defaults and sequences are read first, the sequences of both
+    sides are read before and after every routine compared by its effects, and a routine that ends the transaction
+    stops the run (CannotRun, exit code 2)."""
+    from . import effects
+    door = s.effects and src.supports_effects and tgt.supports_effects
+    if door:
+        for eng, cat in ((src, scat), (tgt, tcat_all)):
+            if not cat.effects_read:
+                eng.effects_catalog(cat)
+        if tcat is not tcat_all:
+            tcat.triggers, tcat.facts, tcat.sequences = tcat_all.triggers, tcat_all.facts, tcat_all.sequences
+    plan = effects.select(src, tgt, scat, tcat, tcat_all, left, fpp, psel, bool(s.effects), smap, mapping,
+                          getattr(psel, "reach", None))
+    want = {"function": "functions" in s.objects, "procedure": "procedures" in s.objects}
+    # the objects this phase now compares, or leaves out for another reason, lose their reason of phase 1
+    gone = {n for n in plan.replaced}
+    res["left_out"] = [x for x in res["left_out"] if not (x["name"] in gone and x["kind"] in ("function",
+                                                                                              "procedure"))]
+    for r in psel.rows:
+        if r["name"] in gone:
+            r.pop("left_out", None)
+    for x in plan.left_out:
+        if want.get(x["kind"], False):
+            res["left_out"].append(x)
+            for r in psel.rows:
+                if r["name"] == x["name"]:
+                    r["left_out"] = x["reason"]
+
+    def names(side: str, k: tuple) -> str:
+        idx = tp.index_s if side == "source" else tp.index_t
+        return idx.get(k) or "%s.%s" % k
+    run = effects.Run(src, tgt, scat, tcat_all, s.call_timeout_s, s.effects_max_rows, door, names)
+    pair_name, table = "%s>%s" % (src.engine, tgt.engine), causes.load()  # the cause table (`_name`)
+    compared = 0
+    started = False
+    info: dict = {"door": bool(s.effects), "max_rows": s.effects_max_rows, "compared": 0, "runs": 0}
+    s_cu = clock.reaching(scat)[1] if src.engine != "oracle" else set()
+    t_cu = clock.reaching(tcat_all)[1]
+    for rp in plan.pairs:
+        if not want.get(rp.kind, False) or not _chosen(rp.kind, rp.name, s, res):
+            continue
+        lo = {"kind": rp.kind, "name": rp.name, "source": rp.src.fn.qualified, "target": rp.tgt.fn.qualified}
+        if rp.package:
+            lo.update(package=rp.package, paired_by=rp.paired_by)
+        extra = {("s", t.key) for t in rp.src.tables} | {("t", t.key) for t in rp.tgt.tables}
+        for side, sd in (("s", rp.src), ("t", rp.tgt)):
+            ws: set = set()
+            for _, text in sd.texts:
+                ws |= words(text)
+            cat = scat if side == "s" else tcat
+            extra |= {(side, k) for k in cat.tables if k[1] in ws}
+        bad = bad_tables(None, None, extra)
+        if bad:
+            res["left_out"].append(dict(lo, reason="reads or writes tables whose rows are not the same on both "
+                                        "sides: %s" % ", ".join(bad[:10])))
+            continue
+        big = []
+        for side, sd in (("source", rp.src), ("target", rp.tgt)):
+            for spec in sd.tables:
+                n = run.cap[side].count(spec)
+                if n is None or n > s.effects_max_rows:
+                    big.append("%s %s.%s (%s rows)" % (side, spec.schema, spec.name, "?" if n is None else n))
+        if big:
+            res["left_out"].append(dict(lo, reason="writes a table of more than %d rows (--effects-max-rows), whose "
+                                        "changed rows are not read: %s" % (s.effects_max_rows, ", ".join(big[:6]))))
+            continue
+        if rp.mode != effects.EFFECTS:
+            # variable by nature as a function is: the source read routine by routine on Oracle (packages.ClockReach),
+            # the target by the units its text names; a routine compared by its effects sets its columns by nature
+            # aside instead (effects.set_aside), and its values are then stable
+            fpx = functions.FnPair(rp.name, rp.src.fn, rp.tgt.fn)
+            fpx.package, fpx.clock_note = rp.package, rp.fp.clock_note
+            _clock_function(fpx, src, scat, s_cu, s_other(), tcat_all, t_cu)
+            rp.volatile, rp.clock_note = fpx.volatile, fpx.clock_note
+        if rp.mode == effects.EFFECTS and not started:
+            run.sequences_start()
+            started = True
+        keys = {(k, c.lower()) for k, f in scat.facts.items() for c in f.primary_key} if \
+            rp.mode == effects.EFFECTS else None
+        # the own texts of both sides: a parameter compared there with a column gets that column's values
+        # the columns of the tables it can write, both catalogs (`lengths`, `scales`)
+        s_cols = scales.column_types(scat, [x.key for x in rp.src.tables])
+        t_cols = scales.column_types(tcat_all, [x.key for x in rp.tgt.tables])
+        wcols = [(c, src.engine) for c in s_cols] + [(c, tgt.engine) for c in t_cols]
+        tup = functions.build_tuples(src, scat, identical_src, rp.fp, cache, tgt, keys,
+                                     [t for _, t in rp.src.texts[:1] + rp.tgt.texts[:1]],
+                                     [t for _, t in rp.src.texts], effects.call_path(rp),
+                                     [t for _, t in rp.tgt.texts], wcols,
+                                     functions.MAX_PER_SOURCE if rp.mode == effects.EFFECTS else
+                                     functions.MAX_PER_SOURCE_FUNCTION)
+        try:
+            rec = effects.compare_routine(run, rp, tup, s.rules)
+        except effects.TransactionEscaped as e:
+            moved = run.sequences_moved() if started else []
+            if started:
+                run.sequences_after("(the routine stopped)")
+                moved = run.sequences_moved()
+            raise CannotRun("the guard stopped the run: %s. Sequences that moved during the run: %s" % (
+                e, "; ".join("%s %s (before %s, now %s)" % (m["side"], m["sequence"], m["before"], m.get("after"))
+                             for m in moved) or "none")) from e
+        rec["name"] = rp.name
+        s_texts, t_texts = [t for _, t in rp.src.texts], [t for _, t in rp.tgt.texts]
+        ctx = {"source_text": "\n".join(s_texts), "target_text": "\n".join(t_texts), "target_units": set(tcat.units)}
+        ctx.update(_cause_context(src, scat, s_texts, t_texts, s_cols, t_cols))
+        _name(rec, ctx, pair_name, table)
+        if rp.mode == effects.EFFECTS:
+            run.sequences_after(rp.name)
+            moved = [m["sequence"] + " (" + m["side"] + ")" for m in run.sequences_moved() if rp.name in m["by"]]
+            if moved:
+                rec["sequences_moved"] = moved
+        res["objects"].append(rec)
+        compared += 1
+        info["runs"] += rec.get("runs", 0)
+        log.info("%s=%s verdict=%s outcomes=%s seconds=%.1f%s%s", rp.kind, rp.name, rec["verdict_text"],
+                 rec["outcomes"], rec["seconds"], timeouts.log_text(rec), effects.rows_log_text(rec))
+    info["compared"] = compared
+    if started:
+        info["sequences_moved"] = run.sequences_moved()
+    if door or compared:
+        res["effects"] = info
+    if p3 is not None:
+        p3.update(run=run, started=started, info=info)
+    return compared, plan
+
+
+def _plan_procedures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, fpp: Pairing, psel: Any, smap: dict,
+                     mapping: Any, s: Settings) -> tuple[dict, dict]:
+    """--plan-only: the standalone procedures paired as a run with the door would pair them (`effects.
+    pair_procedures`; the mapping file's entries are read, not marked), with the door's state: (the counts, the
+    pairing)."""
+    from . import effects
+    claimed = {(x[0], x[1]) for x in psel.claimed} if psel is not None else set()
+    pp = effects.pair_procedures(src.engine, tgt.engine, scat, tcat, fpp, smap, mapping, apply_mapping=False,
+                                 claimed=claimed)
+    return {"on_both": len(pp["pairs"]), "source_procedures": len({f.key for f in scat.functions
+                                                                    if f.kind == "procedure"}),
+            "source_only": sum(x["reason"] == "no counterpart on the target" for x in pp["left_out"]),
+            "target_only": len(pp["target_only"]), "left_out": len(pp["left_out"]),
+            "door": bool(s.effects)}, pp
+
+
+TRIGGER_LIMITS = [
+    "INSTEAD OF triggers on views: left out, listed (no statement of the tool writes a view)",
+    "compound triggers (Oracle): compared, by the effects of the statements of each event they fire on (timing "
+    "COMPOUND)",
+    "DDL and system triggers (Oracle triggers on a schema or the database, PostgreSQL event triggers): left out, "
+    "listed",
+    "statement-level triggers with transition tables (PostgreSQL REFERENCING ... TABLE): compared, by the effects of "
+    "the statements (the transition tables hold the rows of the one statement)",
+    "the order in which several triggers of the same table, timing and event fire (Oracle FOLLOWS, PostgreSQL by "
+    "name): not compared as such; only the end effects of each statement are compared, so an order that changes them "
+    "is seen there",
+]
+
+
+def _triggers_phase(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
+                    tp: Pairing, ok_tables: set, bad_tables: Any, p3: dict) -> int:
+    """The triggers (`triggers`): per table and event, the same statements on both sides, compared by their effects;
+    returns how many tables and events were compared. Only with the door (s.effects). A statement that ends the
+    transaction stops the run (CannotRun, exit code 2), as a routine does."""
+    from . import effects, triggers
+    info = {"sample_rows": triggers.SAMPLE_ROWS, "other_columns": triggers.OTHER_COLUMNS,
+            "max_column_updates": triggers.MAX_COLUMN_UPDATES, "limits": TRIGGER_LIMITS, "compared": 0}
+    res["triggers"] = info
+    if not (src.supports_effects and tgt.supports_effects):
+        res["left_out"].append({"kind": "trigger", "name": "*", "reason": effects.REASON_NOT_SUPPORTED})
+        return 0
+    for eng, cat in ((src, scat), (tgt, tcat_all)):
+        if not cat.effects_read:
+            eng.effects_catalog(cat)
+    if tcat is not tcat_all:
+        tcat.triggers, tcat.facts, tcat.sequences = tcat_all.triggers, tcat_all.facts, tcat_all.sequences
+        tcat.other_triggers = tcat_all.other_triggers
+    plan = triggers.plan(src, tgt, scat, tcat, tp, ok_tables)
+    res["left_out"] += plan.left_out
+    info["one_sided"] = plan.one_sided
+
+    def names(side: str, k: tuple) -> str:
+        idx = tp.index_s if side == "source" else tp.index_t
+        return idx.get(k) or "%s.%s" % k
+    run = p3.get("run") or effects.Run(src, tgt, scat, tcat_all, s.call_timeout_s, s.effects_max_rows, True, names)
+    started = p3.get("started", False)
+    pair_name, table = "%s>%s" % (src.engine, tgt.engine), causes.load()  # the cause table (`_name`)
+    compared = 0
+    for e in plan.entries:
+        if not _chosen("trigger", e.name, s, res):
+            continue
+        lo = {"kind": "trigger", "name": e.name, "source": "%s.%s" % e.skey, "target": "%s.%s" % e.tkey}
+        extra = {("s", t.key) for t in e.s_tables} | {("t", t.key) for t in e.t_tables}
+        bad = bad_tables(None, None, extra)
+        if bad:
+            res["left_out"].append(dict(lo, reason="its statements write tables whose rows are not the same on both "
+                                        "sides: %s" % ", ".join(bad[:10])))
+            continue
+        big = []
+        for side, specs in (("source", e.s_tables), ("target", e.t_tables)):
+            for spec in specs:
+                n = run.cap[side].count(spec)
+                if n is None or n > s.effects_max_rows:
+                    big.append("%s %s.%s (%s rows)" % (side, spec.schema, spec.name, "?" if n is None else n))
+        if big:
+            res["left_out"].append(dict(lo, reason="writes a table of more than %d rows (--effects-max-rows), whose "
+                                        "changed rows are not read: %s" % (s.effects_max_rows, ", ".join(big[:6]))))
+            continue
+        if not started:
+            run.sequences_start()
+            started = True
+        try:
+            rec = triggers.compare_entry(run, src, tgt, scat, tcat, e, s.rules)
+        except effects.TransactionEscaped as ex:
+            run.sequences_after("(the statement stopped)")
+            raise CannotRun("the guard stopped the run: %s. Sequences that moved during the run: %s" % (
+                ex, "; ".join("%s %s (before %s, now %s)" % (m["side"], m["sequence"], m["before"], m.get("after"))
+                              for m in run.sequences_moved()) or "none")) from ex
+        s_texts, t_texts = [t for _, t in e.s_texts], [t for _, t in e.t_texts]
+        ctx = {"source_text": "\n".join(s_texts), "target_text": "\n".join(t_texts), "target_units": set(tcat.units)}
+        ctx.update(_cause_context(  # the trigger's table and every table its statements can write
+            src, scat, s_texts, t_texts,
+            scales.column_types(scat, list(dict.fromkeys([e.skey] + [t.key for t in e.s_tables]))),
+            scales.column_types(tcat, list(dict.fromkeys([e.tkey] + [t.key for t in e.t_tables])))))
+        _name(rec, ctx, pair_name, table)
+        run.sequences_after(e.name)
+        moved = [m["sequence"] + " (" + m["side"] + ")" for m in run.sequences_moved() if e.name in m["by"]]
+        if moved:
+            rec["sequences_moved"] = moved
+        res["objects"].append(rec)
+        compared += 1
+        log.info("trigger=%s verdict=%s outcomes=%s seconds=%.1f%s", e.name, rec["verdict_text"], rec["outcomes"],
+                 rec["seconds"], timeouts.log_text(rec))
+    info["compared"] = compared
+    eff = res.setdefault("effects", {"door": True, "max_rows": s.effects_max_rows, "compared": 0, "runs": 0})
+    if started:
+        eff["sequences_moved"] = run.sequences_moved()
+    return compared
 
 
 def _clock_views(src: Engine, scat: Catalog, other: set) -> set:
@@ -528,6 +827,20 @@ def _clock_function(fp: functions.FnPair, src: Engine, scat: Catalog, s_cu: set,
     if tgt and not note:
         note = clock.NOTE + "; found in the target's text or a function it calls"
     fp.volatile, fp.clock_note = bool(note), note
+
+
+def _cause_context(src: Engine, scat: Catalog, s_texts: list, t_texts: list, s_cols: list, t_cols: list) -> dict:
+    """What the rules of the cause table read besides the two texts (`causes.r_byte_char_length`,
+    `causes.r_scale_rounding`): the character sizes the source declares in its texts and columns, with how each is
+    counted, whether the source counts an undeclared size in bytes in a multi-byte character set, and the numeric
+    precisions and scales each side declares in its texts and the columns written."""
+    return {"source_sizes": lengths.merge_sizes(lengths.column_sizes([(c, src.engine) for c in s_cols]),
+                                                lengths.declared_sizes(s_texts[:1], scat),
+                                                lengths.declared_sizes(s_texts[1:], scat)),
+            "source_bytes_default": getattr(src, "length_semantics", "") == "BYTE" and
+            bool(getattr(src, "multibyte", False)),
+            "source_numeric": scales.declarations(s_texts + s_cols),
+            "target_numeric": scales.declarations(t_texts + t_cols)}
 
 
 def _name(rec: dict, ctx: dict, pair_name: str, table: list) -> None:
@@ -576,13 +889,32 @@ def _summarise(res: dict) -> None:
     # NULL): to triage at a glance.
     # Counted in the record's reading (under the rules in force, when there are any); with rules, the strict count too
     res["summary"]["differ_only_with_empty_string"] = sum(
-        o["kind"] == "function" and o["verdict"] in DIFFERS and bool(o.get("differs_only_with_empty_string"))
+        o["kind"] in ("function", "procedure") and o["verdict"] in DIFFERS and
+        bool(o.get("differs_only_with_empty_string"))
         for o in objs)
     if res.get("rules_in_force"):
         res["summary"]["differ_only_with_empty_string_strict"] = sum(
-            o["kind"] == "function" and (o.get("strict") or {}).get("verdict") in DIFFERS and
+            o["kind"] in ("function", "procedure") and (o.get("strict") or {}).get("verdict") in DIFFERS and
             bool((o.get("strict") or {}).get("differs_only_with_empty_string")) for o in objs)
+    # objects that differ where, in the calls made (statements run), only those that pass a number at the edges of
+    # the engines' number types differ (L2): engine differences in almost any routine that stores a number, counted
+    # apart so that they do not drown the rest; in the record's reading, and with rules the strict count too
+    res["summary"]["differ_only_at_number_edges"] = sum(
+        o["verdict"] in DIFFERS and bool(o.get("differs_only_at_number_edges")) for o in objs)
+    if res.get("rules_in_force"):
+        res["summary"]["differ_only_at_number_edges_strict"] = sum(
+            (o.get("strict") or {}).get("verdict") in DIFFERS and
+            bool((o.get("strict") or {}).get("differs_only_at_number_edges")) for o in objs)
     res["summary"]["calls_set_aside_too_long"] = sum(o.get("outcomes", {}).get("too_long", 0) for o in objs)
+    # routines (and tables and events) whose calls kept running out of time, stopped early (`timeouts`)
+    res["summary"].update(timeouts.summary(objs))
+    # calls of routines that return rows where both sides returned more rows than are read (`MAX_CALL_ROWS`)
+    # routines compared by their effects that showed nothing but whether a call raised an error (H1)
+    res["summary"]["no_error_one_side"] = sum(o["verdict"] == NO_ERROR_ONE_SIDE for o in objs)
+    # routines that read package variables only another routine sets: compared in a fresh session state only (J3)
+    res["summary"]["reads_state_set_elsewhere"] = sum(bool(o.get("package_state_read")) for o in objs)
+    res["summary"]["calls_not_compared_too_many_rows"] = sum(o.get("outcomes", {}).get("too_many_rows", 0)
+                                                             for o in objs)
     # functions CANNOT TELL because every call that could be judged was set aside as too long
     res["summary"]["cannot_tell_too_long"] = sum(functions.cannot_tell_too_long(o) for o in objs)
     res["exit_code"] = 1 if res["summary"]["differ"] else 0

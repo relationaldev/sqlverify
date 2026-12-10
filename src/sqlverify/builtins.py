@@ -96,8 +96,11 @@ class Resolver:
     """Whether a name an Oracle text uses reaches code outside the application, and what is known of it."""
 
     def __init__(self, sup: Supplied | None, read: set, synonyms: dict, app_names: set,
-                 other_schemas: set = frozenset()):
+                 other_schemas: set = frozenset(), allow: dict | None = None):
         self.sup = sup or Supplied()
+        # further routines known to change data only through the transaction (phase 3: `writes.EFFECTS_ALLOWED`,
+        # for routines compared by their effects inside a rolled-back transaction); none for the functions of phase 1
+        self.allow = allow or {}
         self.read = {s.lower() for s in read}
         self.users = (self.sup.users or MAINTAINED) - self.read
         self.others = ({s.lower() for s in other_schemas} | self.sup.others) - self.read - self.users
@@ -121,7 +124,7 @@ class Resolver:
         if routine is None:
             return ""  # the package's name alone (in %TYPE, a qualified type): not a call
         listed = PURE_ROUTINES.get(pkg, set())
-        if routine in listed:
+        if routine in listed or routine in self.allow.get(pkg, set()):
             return ""
         known = self.sup.routines.get(pkg)
         if known is not None and routine not in known:
@@ -212,11 +215,11 @@ class Resolver:
         return out
 
 
-def resolver_for(cat: object, other_schemas: set = frozenset()) -> Resolver:
+def resolver_for(cat: object, other_schemas: set = frozenset(), allow: dict | None = None) -> Resolver:
     """A Resolver for an Oracle catalog (`engines.base.Catalog`)."""
     app = {k[1] for k in getattr(cat, "packages", {})} | set(getattr(cat, "units", {}))
     return Resolver(getattr(cat, "supplied", None), set(getattr(cat, "schemas", [])), getattr(cat, "synonyms", {}),
-                    app, other_schemas)
+                    app, other_schemas, allow)
 
 
 def unit_reasons(cat: object, other_schemas: set = frozenset()) -> dict[str, list[str]]:

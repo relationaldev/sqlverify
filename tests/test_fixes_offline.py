@@ -239,7 +239,7 @@ def test_d3_a_call_whose_argument_does_not_fit_is_not_made_and_not_a_difference(
     assert [c["outcome"] for c in calls] == ["same", "not_fit"] and made == 4
     assert not [x for x in tgt.log + src.log if "0.5" in x]  # never sent to either side
     rec = judge({"notes": []}, fp, calls, unstable, 0.0)
-    assert rec["verdict"] == "NO DIFFERENCE IN n CALLS" and "1 more were not made" in rec["reason"]
+    assert rec["verdict"] == "NO DIFFERENCE IN n CALLS" and "1 more was not made" in rec["reason"]
     (n,) = rec["narrowed"]
     assert n["side"] == "target" and n["source_type"] == "NUMBER" and n["target_type"] == "bigint"
     assert "so a fraction (bigint holds whole numbers only) cannot be passed to the target" in n["note"]

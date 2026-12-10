@@ -5,7 +5,7 @@
  "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation en_US.utf8",
  "databases": {
   "pg_schema_per_package": {
-   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_schema_per_package",
+   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_schema_per_package",
    "objects": [
     {
      "kind": "function",
@@ -62,8 +62,10 @@
      "kind": "function",
      "name": "pkg_admin.set_currency",
      "target": "pkg_admin.set_currency",
-     "verdict": "NO DIFFERENCE IN n CALLS",
-     "causes": []
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -107,7 +109,9 @@
      "name": "pkg_fmt.code_len",
      "target": "pkg_fmt.code_len",
      "verdict": "DIFFERENT",
-     "causes": []
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -236,6 +240,13 @@
      "kind": "function",
      "name": "pkg_ord.order_status",
      "target": "pkg_ord.order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "target": "pkg_ord.order_totals",
      "verdict": "NO DIFFERENCE IN n CALLS",
      "causes": []
     },
@@ -385,18 +396,13 @@
     },
     {
      "kind": "function",
-     "name": "pkg_ord.order_totals",
-     "reason": "an OUT or IN OUT parameter (p_net)"
-    },
-    {
-     "kind": "function",
      "name": "pkg_prod.f_round2",
      "reason": "private to the package body (not declared in the specification)"
     },
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -406,7 +412,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -474,16 +480,14 @@
      },
      "D package function": {
       "NO DIFFERENCE IN n CALLS": [
-       "PKG_INV.IS_PAID"
+       "PKG_INV.IS_PAID",
+       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
        "PKG_ORD.LINE_QTYS"
       ],
       "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
        "PKG_CUST.GET_CUSTOMER"
-      ],
-      "left out: an OUT or IN OUT parameter (p_net)": [
-       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
        "PKG_ADMIN.LOG_AUTONOMOUS"
@@ -505,7 +509,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are not compared in this version)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
@@ -530,7 +534,9 @@
      "E package function": {
       "NO DIFFERENCE IN n CALLS": [
        "PKG_ADMIN.GET_CURRENCY",
-       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.NEXT_COUNTER"
+      ],
+      "differs": [
        "PKG_ADMIN.SET_CURRENCY"
       ]
      },
@@ -544,7 +550,7 @@
    }
   },
   "pg_dollar": {
-   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_dollar",
+   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_dollar",
    "objects": [
     {
      "kind": "function",
@@ -601,8 +607,10 @@
      "kind": "function",
      "name": "pkg_admin.set_currency",
      "target": "ordapp.pkg_admin$set_currency",
-     "verdict": "NO DIFFERENCE IN n CALLS",
-     "causes": []
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -646,7 +654,9 @@
      "name": "pkg_fmt.code_len",
      "target": "ordapp.pkg_fmt$code_len",
      "verdict": "DIFFERENT",
-     "causes": []
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -775,6 +785,13 @@
      "kind": "function",
      "name": "pkg_ord.order_status",
      "target": "ordapp.pkg_ord$order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "target": "ordapp.pkg_ord$order_totals",
      "verdict": "NO DIFFERENCE IN n CALLS",
      "causes": []
     },
@@ -924,18 +941,13 @@
     },
     {
      "kind": "function",
-     "name": "pkg_ord.order_totals",
-     "reason": "an OUT or IN OUT parameter (p_net)"
-    },
-    {
-     "kind": "function",
      "name": "pkg_prod.f_round2",
      "reason": "private to the package body (not declared in the specification)"
     },
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -945,7 +957,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -1013,16 +1025,14 @@
      },
      "D package function": {
       "NO DIFFERENCE IN n CALLS": [
-       "PKG_INV.IS_PAID"
+       "PKG_INV.IS_PAID",
+       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
        "PKG_ORD.LINE_QTYS"
       ],
       "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
        "PKG_CUST.GET_CUSTOMER"
-      ],
-      "left out: an OUT or IN OUT parameter (p_net)": [
-       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
        "PKG_ADMIN.LOG_AUTONOMOUS"
@@ -1044,7 +1054,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are not compared in this version)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
@@ -1069,7 +1079,9 @@
      "E package function": {
       "NO DIFFERENCE IN n CALLS": [
        "PKG_ADMIN.GET_CURRENCY",
-       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.NEXT_COUNTER"
+      ],
+      "differs": [
        "PKG_ADMIN.SET_CURRENCY"
       ]
      },
@@ -1083,7 +1095,7 @@
    }
   },
   "pg_renamed": {
-   "summary_line": "sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in pg_renamed",
+   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_renamed",
    "objects": [
     {
      "kind": "function",
@@ -1140,8 +1152,10 @@
      "kind": "function",
      "name": "pkg_admin.set_currency",
      "target": "sales_core.pkg_admin__set_currency",
-     "verdict": "NO DIFFERENCE IN n CALLS",
-     "causes": []
+     "verdict": "ERROR ON ONE SIDE",
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -1185,7 +1199,9 @@
      "name": "pkg_fmt.code_len",
      "target": "sales_core.pkg_fmt__code_len",
      "verdict": "DIFFERENT",
-     "causes": []
+     "causes": [
+      "oracle-byte-length-multibyte-text"
+     ]
     },
     {
      "kind": "function",
@@ -1314,6 +1330,13 @@
      "kind": "function",
      "name": "pkg_ord.order_status",
      "target": "sales_core.pkg_ord__order_status",
+     "verdict": "NO DIFFERENCE IN n CALLS",
+     "causes": []
+    },
+    {
+     "kind": "function",
+     "name": "pkg_ord.order_totals",
+     "target": "sales_core.pkg_ord__order_totals",
      "verdict": "NO DIFFERENCE IN n CALLS",
      "causes": []
     },
@@ -1463,18 +1486,13 @@
     },
     {
      "kind": "function",
-     "name": "pkg_ord.order_totals",
-     "reason": "an OUT or IN OUT parameter (p_net)"
-    },
-    {
-     "kind": "function",
      "name": "pkg_prod.f_round2",
      "reason": "private to the package body (not declared in the specification)"
     },
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -1484,7 +1502,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are not compared in this version)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -1552,16 +1570,14 @@
      },
      "D package function": {
       "NO DIFFERENCE IN n CALLS": [
-       "PKG_INV.IS_PAID"
+       "PKG_INV.IS_PAID",
+       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST))": [
        "PKG_ORD.LINE_QTYS"
       ],
       "left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS))": [
        "PKG_CUST.GET_CUSTOMER"
-      ],
-      "left out: an OUT or IN OUT parameter (p_net)": [
-       "PKG_ORD.ORDER_TOTALS"
       ],
       "left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT": [
        "PKG_ADMIN.LOG_AUTONOMOUS"
@@ -1583,7 +1599,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are not compared in this version)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
@@ -1608,7 +1624,9 @@
      "E package function": {
       "NO DIFFERENCE IN n CALLS": [
        "PKG_ADMIN.GET_CURRENCY",
-       "PKG_ADMIN.NEXT_COUNTER",
+       "PKG_ADMIN.NEXT_COUNTER"
+      ],
+      "differs": [
        "PKG_ADMIN.SET_CURRENCY"
       ]
      },

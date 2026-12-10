@@ -5,6 +5,7 @@
     trailing_blanks = true
     empty_string_as_null = true
     timestamps_to_the_second = true
+    number_edges_set_aside = true
 
     [[accept]]                       one table per accepted object
     object = "c_invoice_v"           the object's name as the report writes it (a package function as
@@ -33,9 +34,10 @@ from typing import Any
 from .tolerance import MAX_DIGITS, Rules
 from .verdicts import DIFFERENT, DIFFERS
 
-RULE_KEYS = ("significant_digits", "trailing_blanks", "empty_string_as_null", "timestamps_to_the_second")
+RULE_KEYS = ("significant_digits", "trailing_blanks", "empty_string_as_null", "timestamps_to_the_second",
+             "number_edges_set_aside")
 ENTRY_KEYS = ("object", "kind", "columns", "reason", "by", "until")
-KINDS = ("view", "function")
+KINDS = ("view", "function", "procedure", "trigger")
 
 # the kinds of an entry that no longer fits (each listed in the report's section and in report.json)
 NO_LONGER_DIFFERS = "no longer differs"
@@ -164,7 +166,8 @@ def _rules(r: Any, where: str) -> Rules:
             raise AcceptanceError("%s: [rules] %s must be true or false, not %r" % (where, k, r[k]))
     return Rules(significant_digits=n, trailing_blanks=r.get("trailing_blanks", False),
                  empty_string_as_null=r.get("empty_string_as_null", False),
-                 timestamps_to_the_second=r.get("timestamps_to_the_second", False))
+                 timestamps_to_the_second=r.get("timestamps_to_the_second", False),
+                 number_edges_set_aside=r.get("number_edges_set_aside", False))
 
 
 def _empty(i: int, e: dict) -> str:
@@ -199,10 +202,11 @@ def _entry(i: int, e: dict, where: str) -> Entry:
                 where, label, k, "why the difference is accepted" if k == "reason" else "who accepted it"))
     kind = e.get("kind", "")
     if kind and kind not in KINDS:
-        raise AcceptanceError("%s: %s: kind must be view or function, not %r" % (where, label, kind))
+        raise AcceptanceError("%s: %s: kind must be view or function, or procedure (a routine compared by its "
+                              "effects), or trigger (a table and an event, TABLE:EVENT), not %r" % (where, label, kind))
     cols = e.get("columns")
     if cols is not None:
-        if kind == "function":
+        if kind in ("function", "procedure", "trigger"):
             raise AcceptanceError("%s: %s: columns apply to a view only" % (where, label))
         if not isinstance(cols, list) or not cols or not all(isinstance(c, str) and c.strip() for c in cols):
             raise AcceptanceError("%s: %s: columns must be a list of one or more column names" % (where, label))
@@ -253,7 +257,7 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
         elif not hits:
             nr = [x for x in not_run.get(n, []) if not e.kind or x["kind"] == e.kind]
             lo = [x for x in left.get(n, []) if not e.kind or x["kind"] == e.kind]
-            if nr or (e.kind and e.kind not in compared) or (not e.kind and compared != set(KINDS)):
+            if nr or (e.kind and e.kind not in compared) or (not e.kind and not {"view", "function"} <= compared):
                 rec["status"] = NOT_RUN
                 out.append(rec)
                 continue

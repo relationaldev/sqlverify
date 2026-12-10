@@ -312,6 +312,62 @@
    "rule": "error_ora_01899"
   },
   {
+   "id": "oracle-byte-length-multibyte-text",
+   "name": "a size counted in bytes on Oracle and in characters on PostgreSQL: multi-byte text refused on Oracle only",
+   "description": "Under Oracle's default length semantics (BYTE), a VARCHAR2(n) column or variable holds n bytes; in a multi-byte character set (AL32UTF8) a text of n characters or fewer whose bytes pass n is refused, with ORA-12899 for a column and ORA-06502 (character string buffer too small) for a PL/SQL variable. The port's varchar(n) counts characters and takes the same text, so the call or statement fails on Oracle only.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 2
+   },
+   "features": [
+    "VARCHAR2(n) in bytes",
+    "multi-byte text"
+   ],
+   "rule": "byte_char_length"
+  },
+  {
+   "id": "port-numeric-scale-rounds-one-side",
+   "name": "a number rounded to a declared scale on one side only",
+   "description": "One side keeps a value in a numeric type with a declared scale (a PostgreSQL numeric(5,2), an Oracle NUMBER(5,2)) where the other keeps it in a NUMBER or numeric without one, or at another precision or scale; a value with more decimals than that scale is rounded on that side only, and what is computed from it differs.",
+   "origin": "hand migration",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "numeric(p,s)",
+    "NUMBER"
+   ],
+   "rule": "scale_rounding"
+  },
+  {
+   "id": "oracle-number-range-edges",
+   "name": "a number beyond what Oracle's NUMBER holds: Oracle overflows, keeps an infinity or reads zero; PostgreSQL keeps the value",
+   "description": "Oracle's NUMBER holds numbers from 1E-130 to just under 1E126 in magnitude; PostgreSQL's numeric holds far more. Given 1E126 or more, Oracle fails with numeric overflow (ORA-01426; PLS-00569 in a PL/SQL block); a result that passes the limit in PL/SQL arithmetic becomes an infinity, which reads back as 1E126; given a number below 1E-130, Oracle reads zero. PostgreSQL keeps the value in each case, so a routine or statement that stores or computes such a number differs, though neither side's code is wrong for ordinary numbers.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "NUMBER range",
+    "numeric"
+   ],
+   "rule": "number_edges"
+  },
+  {
+   "id": "pg-unique-key-checked-row-by-row",
+   "name": "a key checked row by row on PostgreSQL and at the end of the statement on Oracle",
+   "description": "PostgreSQL checks a primary or unique key that is not deferrable after each row an UPDATE changes, Oracle after the whole statement. An UPDATE that shifts a numeric key column by one over rows whose numbers are one apart (renumbering positions or lines) meets the next row's old value on PostgreSQL and fails with a duplicate key (23505), while Oracle ends with no duplicate and runs it.",
+   "origin": "engine",
+   "pairs": {
+    "oracle>postgres": 1
+   },
+   "features": [
+    "UPDATE of several rows",
+    "primary or unique key"
+   ],
+   "rule": "key_row_by_row"
+  },
+  {
    "id": "xml-text-keeps-escaping",
    "name": "PostgreSQL's xpath(.../text()) cast to varchar keeps XML escaping",
    "description": "PostgreSQL's xpath(../text()) cast to varchar keeps XML escaping ('&amp;'), SQL Server's value() returns the text ('&'); found in a view the hand check confirms under reading (a) only.",

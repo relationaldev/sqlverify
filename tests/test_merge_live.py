@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import pytest
 
 from sqlverify import cli, functions
 from sqlverify.endpoint import parse
+from live_names import pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
-DATABASE = "sqlverify_merge"
+DATABASE = pg_database("sqlverify_merge")
 NAMES = ("mg_len", "mg_len_err", "mg_clock", "mg_xml", "mg_frac")
 ORACLE = [
     "CREATE FUNCTION mg_len(p_s VARCHAR2) RETURN NUMBER IS BEGIN RETURN NVL(LENGTH(p_s), -1); END;",
@@ -94,7 +96,7 @@ def test_the_spot_check_fixes_on_live_engines(target: str, tmp_path: os.PathLike
     assert objs["mg_len"]["differs_only_with_empty_string"] is True
     assert functions.EMPTY_ONLY in objs["mg_len"]["reason"]
     assert objs["mg_len_err"]["verdict"] == "DIFFERENT" and "differs_only_with_empty_string" not in objs["mg_len_err"]
-    assert "fail on one side only" in objs["mg_len_err"]["reason"]
+    assert re.search(r"\bfails? on one side only", objs["mg_len_err"]["reason"])  # "1 more fails", "2 more fail"
     # U2: the clock moves the source's value; the target fails on every call: an error on one side
     clock = objs["mg_clock"]
     assert clock["verdict"] == "ERROR ON ONE SIDE", (clock["verdict"], clock["reason"])

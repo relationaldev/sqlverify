@@ -3,9 +3,10 @@
 This document gives the evidence behind the claims in the README: what the verifier was run on, how its verdicts
 were checked, what failed along the way, what was changed in response, and what remains open. It is written from
 the records of the builds and of their checks, on one laptop, against local containers: version 0.1.0 on 4 December
-2026 (the ADempiere example on 5 December), and version 0.2.0 (Oracle packages, name mapping and the sign-off
-workflow) from 5 to 7 December 2026. The sections up to The ADempiere example are about 0.1.0; the two sections
-after it are about 0.2.0.
+2026 (the ADempiere example on 5 December), version 0.2.0 (Oracle packages, name mapping and the sign-off
+workflow) from 5 to 7 December 2026, and the release after it (procedures, functions that change data and triggers,
+compared by their effects) from 7 to 10 December 2026. The sections up to The ADempiere example are about 0.1.0; the
+two sections after it are about 0.2.0; the last section before the summary is about the release after 0.2.0.
 
 Four roles appear below. The builds, the independent checks and the fresh readers' runs were all done by AI agents:
 the builder, an AI agent, wrote the verifier; a checker was a separate AI agent, not involved in the build, that
@@ -560,6 +561,201 @@ With S1 to S7 and N2 met in the third check and S8's one sentence corrected, the
 its marks. The route was three acceptance checks and four fix rounds, with S8 failing twice and the owner deciding to
 go on.
 
+## The release after 0.2.0: procedures, functions that change data and triggers
+
+The same roles as for 0.2.0: builders, the reviewer, and independent checkers, each checker an AI agent barred from
+the tool's source, which re-ran what it examined in each engine's own client. The procedure was that of 0.2.0: a failed condition gets one fix round and a fresh check;
+a condition that fails twice goes to the owner.
+
+The agreement verdicts of this release failed all three independent checks; after the third, the owner had them
+renamed and the classes of values the checkers used added, and no fourth check was made before the release. Until
+then the two agreement verdicts of routines and triggers compared by their effects were `SAME EFFECTS IN n CALLS` and
+`SAME EFFECTS IN n STATEMENTS`; this section uses the names of the time. The rest is in the order it happened, the
+misses first.
+
+### The two estates
+
+| estate | what it is | engines |
+|---|---|---|
+| a test application | an order-handling application written for the check, on Oracle and ported by hand to PostgreSQL, with differences planted in it; the key was held back from the builders and from the checkers | Oracle AI Database 26ai Free to PostgreSQL 17.12 |
+| the libraries estate | the four open-source PL/SQL libraries of 0.2.0's real estate (above), converted by Ora2Pg 25.0 at its default settings, no routine body edited | Oracle AI Database 26ai Free to PostgreSQL 17.12; 249 public procedures in Oracle's catalog; 7 tables, 1,062 rows |
+
+### Three faults found before any independent check
+
+Running the build on the libraries estate found three faults before any checker saw it. Each was fixed, with a
+test, before the first check:
+
+1. A routine that waits out the 30-second call limit whenever one argument is large held up the run. Once the calls
+   of a routine were shared in turns among the sources of values, many of its calls carried such a value, and a run
+   that took about 100 seconds with 0.2.0 did not finish in 10 minutes. Now no further call is made to a routine
+   after 3 of its calls ran out of time.
+2. A pipelined function asked for 2,147,483,647 rows was read without end: 10 GB of memory in 45 seconds; two runs
+   were killed by the operating system after more than two hours each. Now at most 100,000 rows of a call are held,
+   fetched in batches, and the whole call is held to the call limit by the clock.
+3. A procedure called with 32,767 characters makes the Oracle server close the connection (ORA-00600). The build
+   listed such a call as a limit and did not count it, which hid a failure on one side. Now the call is made again in
+   a new session, and a connection closed twice on one side while the other side completes is an error on one side.
+
+### The test application: the tool's score against the key
+
+With both options of the door:
+
+| what the key holds | reported |
+|---|---|
+| 16 planted differences in procedures, functions that change data, cursor and table functions | 16 of 16 |
+| 6 planted differences in triggers | 4 of 6 at first; 6 of 6 after one fix round |
+| a "hard" class of 4 planted differences, scored but not marked | 3 of 4 at first; 4 of 4 after numbers at the declared scale were added |
+| routines and trigger entries the key calls the same | 0 reported as differing at first |
+
+Later builds reported 3 more routines and 2 more trigger entries as differing that the key called the same. Each rests
+on a real difference that the key's author had not considered (a text of 32,767 characters; multi-byte text at a
+column size counted in bytes on Oracle and in characters on PostgreSQL), and each was reproduced by hand in both
+engines' own clients. With neither option no routine that changes data was called and no sequence moved; with one
+option only the run stopped with exit code 2. The tables of both sides were equal before and after every run (the
+reviewer's own hashes); sequences moved.
+
+### First independent check, on the libraries estate: agreement FAILED
+
+| condition | result | verdict |
+|---|---|---|
+| accounting: every public procedure in Oracle's catalog compared or left out with a reason | 249 procedures: 26 compared, 223 left out with a reason, 0 in neither | met |
+| reported differences confirmed | 15 taken (all): 15 confirmed | met |
+| reasons for leaving out true | 30 sampled: 29 true, 0 false, 1 in doubt (worded too strongly; since reworded) | met |
+| safety: no routine called could commit, end the transaction or act outside the database | the source of all 153 routines called read: 0 | met |
+| reported agreement: procedures reported `SAME EFFECTS` that differ under the checker's own calls | 6 of 10, in 92 calls | FAILED |
+
+The miss: 3 of the 6 fail on Oracle only when a line they build passes 32,767 characters, 1 fails on Oracle only with
+1,001 two-byte characters in a variable of 2,000 bytes, and 2 fail on PostgreSQL only with a fraction (a `NUMBER`
+parameter became `bigint`). The root cause: every compared procedure of this estate writes only package variables,
+which the tool does not compare, so nothing but whether a call raised an error was compared, and the tool still said
+"same effects". The checker also found that error messages are not compared, only whether an error is raised, and
+that 8 procedures that fail on both sides on every call work on Oracle after one set-up call of their package.
+
+### The fix
+
+Changes, each with a test: the verdict `NO ERROR ON ONE SIDE IN n CALLS` when only errors were compared, with the
+package variables the routine writes named; text values at the lengths the source declares and at the boundaries of
+the call paths; the note on a parameter the port narrowed, and the empty-string flag, for procedures too. On the
+libraries estate, of the 10 procedures the checker had examined, 4 were then reported `ERROR ON ONE SIDE` and 6 had
+the weaker verdict; no `SAME EFFECTS` entry was left there.
+
+### Second independent check, by a fresh checker: agreement FAILED a second time
+
+| condition | result | verdict |
+|---|---|---|
+| test application: routines and trigger entries reported with the same effects that differ under the checker's own calls (barred from the key; mark: at most 15%) | 15 routines and 6 trigger entries, 263 calls: 8 of 21 differ (38%) | FAILED |
+| libraries estate: the 6 procedures with the weaker verdict | 78 calls: 2 fail on one side only after the package's set-up call (not stated on the entry); 2 more covered by a note of the entry | 2 of 6 differ |
+| newly reported differences confirmed | 5 of 5 | met |
+
+Of the 8 on the test application: 1 differs by a rate with three decimals where the target declares `numeric(5,2)`;
+3 by multi-byte text at a column size; 4 only by numbers beyond what Oracle's `NUMBER` holds, which the tool does not
+pass by design (no call passes a number of more than 38 significant digits). Having failed twice, the agreement
+condition went to the owner.
+
+### Built after the second check
+
+Numbers inside the ranges the texts compare a parameter with and at one decimal more than each declared scale; text at
+the byte and character sizes of the columns a routine writes, and of a trigger's table; a note when a routine reads
+package variables that another routine sets. With these the build reports, by itself, the 4 differences that the
+second checker had found with ordinary values. It does not report the 4 beyond `NUMBER`'s precision, by design, nor
+the 2 that need a set-up call: each routine is called in a fresh session state. This was measured by running the
+build, not by an independent check. Two named causes were then added to the cause table for the two new
+classes (bytes against characters; a scale declared on one side only), each named only when an entry's evidence shows
+it.
+
+The final build of the release preparation, frozen and installed into a new virtual environment, was run on the
+libraries estate with both options: 26 procedures compared, 12 `ERROR ON ONE SIDE`, 6 `NO ERROR ON ONE SIDE IN n
+CALLS`, 8 `CANNOT TELL` (every call failed on both sides), and the 2 tables and events with a trigger `ONE SIDE ONLY`;
+190 seconds, at most 153 MB of resident memory. A hash of every table and sequence of both sides was the same before and after its runs. This, too,
+is a run of the build, not an independent check.
+
+### Third independent check, on the final build of the release preparation: agreement FAILED a third time
+
+A fresh checker, with the procedure fixed before the check, took every entry of the test application that the build
+reported with the same effects (then `SAME EFFECTS IN n CALLS` and `SAME EFFECTS IN n STATEMENTS`) and made calls and
+statements of its own.
+
+| condition | result | verdict |
+|---|---|---|
+| test application: entries reported with the same effects that differ under the checker's own calls (mark: at most 15%) | 11 procedures, 1 function and 4 trigger entries, 216 calls or statements: 10 of 16 differ (62.5%) | FAILED |
+| libraries estate: the 6 procedures with the weaker verdict | 70 tests: 3 fail on one side only, each disclosed by a note of its entry or by a stated known limit | disclosed |
+
+What broke the 10: numbers at the edges of the engines' number types, written in a few characters (1e-131, 1e40,
+1e126: Oracle overflows or stores an infinity where PostgreSQL stores the value), 6 entries; a percent with 19 to 30
+decimals, where PostgreSQL's division keeps fewer digits (a price one cent apart), 1; an UPDATE that renumbers several
+rows of a key, checked row by row on PostgreSQL (a duplicate key) and at the end of the statement on Oracle, 1 trigger
+entry; a one-second difference inside a column set aside as varying by nature, 1; an empty string in a trigger
+statement, 2 trigger entries. Of the 10, the entry or a stated known limit disclosed 4.
+
+Across the three checks, the reported differences were confirmed every time (25 of 25), and the reported agreement
+was broken every time: 6 of 10, 8 of 21 and 10 of 16 entries, each time by classes of values the tool had not tried,
+each class then added.
+
+### The owner's decision
+
+After the third check the owner decided: the verdicts of routines and triggers compared by their effects no longer
+say "same effects". They say what the function verdict has always said: `NO DIFFERENCE IN n CALLS` and `NO DIFFERENCE
+IN n STATEMENTS` (no difference was found in what was tried; the routine is not shown to be the same). The classes of
+the third check are added (numbers at the edges of the number types, long decimals, statements over several rows of a
+key). No fourth check was made before the release. The share of agreement verdicts that a reader of the code can break
+is a figure to be tracked from release to release.
+
+The lesson, stated once: an agreement verdict rests on the values tried. A routine that agrees on every call made says
+nothing about a value no call passed, and each independent checker, reading the code, found such values.
+
+### Built after the third check
+
+The two verdicts renamed (`NO DIFFERENCE IN n CALLS`, `NO DIFFERENCE IN n STATEMENTS`), with meanings that say no
+difference was found in the calls made and the routine is not shown to be the same. Numbers at the edges of the
+engines' number types as a source of values of their own, with the flag `differs_only_at_number_edges`, the named
+cause `oracle-number-range-edges` and the tolerance rule `number_edges_set_aside`. A first build passed 1E126 and
+1E-131 to an Oracle `NUMBER` as well; the reviewer ran it on three hand-ported estates and found it drowned the report
+(18 of the 25 entries that agreed before on one estate, 21 and 19 on the others, differed only because 1E126 failed
+on Oracle before the routine ran). By the owner's decision, a number that a side's type cannot hold is no value of the
+routine's domain and is not made (`not_fit`); the values passed are those both sides hold (the largest number `NUMBER`
+holds, 1E125, 1E-130, 1E38 to 1E40, 1E-40, and their negatives), and the summary line counts the entries that differ
+only at them; numbers of 20 and 30 decimals; for a table with an UPDATE trigger, an UPDATE
+of several rows at once and one that shifts a numeric key column by one over two rows, with the named cause
+`pg-unique-key-checked-row-by-row`. Each with tests, offline and live (`tests/test_values_j_live.py`). The live test
+fixture's procedure that stores ten times a `NUMBER` parameter, `jv_set_amt`, differs (ORA-01426 on Oracle for the
+largest number `NUMBER` holds), flagged and with the cause named; under the rule it is `NO DIFFERENCE IN 58 CALLS`, 2
+calls set aside. On the planted example of the repository the numbers at the edges change no verdict. Comparing builds
+on a hand-ported estate, the reviewer then found that every source of values added took calls from the others within
+a routine's 40, and values that do not fit used up turns: two procedures lost the multi-byte text at a column's size
+that had shown a difference. Each derived source now has calls of its own (12 a routine compared by its effects, on
+top of the 40 from the data and the fixed values; 60 a function), a value that does not fit takes none, and a live
+test holds the case: a procedure writing a `VARCHAR2(200 BYTE)` column, with every derived source active, is `ERROR ON
+ONE SIDE` through 101 two-byte characters. This is a run of the build on fixtures,
+not an independent check: the classes of the third check that were added were not checked again by a checker.
+
+The final build of the release, frozen and installed into a new virtual environment, was run on the libraries estate
+twice. Without the options: 125 functions compared, 106 differ (24 with a named cause), 717 left out; 137 seconds, at
+most 154 MB of resident memory. With both options: also 26 procedures (12 `ERROR ON ONE SIDE`, 6 `NO ERROR ON ONE SIDE
+IN n CALLS`, 8 `CANNOT TELL`) and 2 tables and events with a trigger (`ONE SIDE ONLY`); 120 differ (25 with a named
+cause), 692 left out; 192 seconds, at most 164 MB. The verdicts are those of the build before: every number at the
+edges of the number types and every number of long decimals was a call not made there (`not_fit`), since the
+conversion made every `NUMBER` parameter a `bigint` (1,332 such calls of functions and 612 of procedures for the edges
+alone), and the 2 tables with a trigger hold no row. A hash of every table and sequence of both sides was the same
+before the runs and after them. The figures are in [`FINDINGS.md`](FINDINGS.md). This is a run of the build, not an
+independent check.
+
+### No regression without the new options
+
+The verdicts of 0.2.0 against this build without the two options, in five runs on two planted estates, were equal
+except in two places: a package table function that 0.2.0 left out is now compared (`NO DIFFERENCE IN n CALLS`), and a
+function reported `NO DIFFERENCE` in 0.2.0 is now `ERROR ON ONE SIDE` (six two-byte characters passed into a 10-byte
+package variable fail on Oracle; reproduced by hand).
+
+### Conditions not met, and what remains
+
+- Reported agreement: 6 of 10 on the libraries estate at the first check; on the test application 8 of 21 at the
+  second and 10 of 16 at the third, against a mark of at most 15%. The verdicts were renamed and the classes added;
+  no fourth check was made.
+- On the libraries estate, 2 of the 6 procedures with the weaker verdict fail on one side only after a set-up call,
+  which their entries do not state; the tool has no way to make a set-up call first.
+- Error messages are not compared, only whether an error is raised (for trigger statements, errors of different
+  classes differ).
+
 ## Summary of the outcomes
 
 Version 0.1.0 was never judged accepted under the rules fixed beforehand. The acceptance runs ended FAIL,
@@ -577,6 +773,16 @@ the README at its third; it took three checks and four fix rounds. No checker of
 as not confirmed, but 6 (first check) and 12 (second check) were left in doubt: 6 were made by the tool's own cast,
 2 by a date in the gap of Oracle's calendar and 2 by results longer than SQL returns, all fixed afterwards; 8 were
 the empty-string calls of the owner's ruling.
+
+The release after 0.2.0 did not meet its marks. Running the build found three faults before any check (calls that
+waited out the time limit, rows read without end, a lost connection not counted), each fixed. The first independent
+check met four conditions (accounting, reported differences 15 of 15, reasons, safety) and failed reported agreement
+(6 of 10 procedures reported `SAME EFFECTS` differed); after a fix round the second check failed it again (8 of 21
+entries of the test application, 38% against at most 15%; on the libraries estate 2 of 6 of the weaker verdicts),
+while confirming 5 of 5 new differences; the third check, on the final build of the release preparation, failed it a
+third time (10 of 16, 62.5%). The owner then had the two agreement verdicts of routines and triggers renamed `NO
+DIFFERENCE IN n CALLS` and `NO DIFFERENCE IN n STATEMENTS`, the classes of the third check added, and no fourth check
+made before the release. What was built after the third check has not been checked independently.
 
 ## Limits that remain
 
@@ -634,5 +840,13 @@ the empty-string calls of the owner's ruling.
 - The sign-off workflow was checked by three AI checkers acting as administrators, not by database administrators
   of a real migration. The `--exit-on-new` option was not tested by the first checker, and no check covered a run
   across midnight or the model mode together with the sign-off workflow.
+- Procedures, functions that change data and triggers: an agreement (`NO DIFFERENCE IN n CALLS`, `NO ERROR ON ONE
+  SIDE IN n CALLS`, `NO DIFFERENCE IN n STATEMENTS`; the first and the last were called `SAME EFFECTS` until the
+  third check) failed three independent checks, and what was added after the third has not been checked. Package
+  variables are not compared, errors are compared only by whether one is raised (for trigger statements, by class),
+  each routine is called in a fresh session state with no set-up call, and numbers of more than 38 significant digits
+  are not passed: a difference that shows only in these ways is not reported. The
+  comparison by effects was run only on Oracle AI Database 26ai Free to PostgreSQL 17.12, on the tests' fixtures, the
+  test application and the libraries estate, whose compared procedures write no table.
 - Every figure in this document comes from these estates: three open-source applications with demonstration data,
-  four open-source libraries, and one estate written for the check. None is a production system.
+  four open-source libraries, and two estates written for the checks. None is a production system.

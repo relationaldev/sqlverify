@@ -15,7 +15,8 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from .base import Catalog, Column, Engine, Function, Param, Result, Table, View, log
+from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Param, Result, Table, TableFacts, Trigger, View,
+                   fetch_bounded, log)
 
 TEXT_TYPES = ("date", "timestamp", "timestamptz", "time", "timetz", "interval", "json", "jsonb", "uuid", "money",
               "xml", "inet", "cidr", "macaddr", "int4range", "int8range", "numrange", "daterange", "tsrange",
@@ -58,6 +59,7 @@ class PostgresEngine(Engine):
     engine = "postgres"
     dialect = "postgres"
     statement_timeout_s = 120
+    limit_in_force_s: int | None = None  # the time limit of the transaction in force (a call's), else the statement's
 
     def open(self) -> None:
         import psycopg
@@ -112,8 +114,13 @@ class PostgresEngine(Engine):
             self.conn = None
 
     # ---- running
-    def _execute(self, sql: str) -> Result:
+    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None) -> Result:
+        """One statement. With max_rows (`run_rows_rolled_back`, inside a transaction): read through a cursor of the
+        server, in batches, at most max_rows held (`fetch_bounded`), the fetches held to deadline by the wall clock;
+        each fetch is held to the statement time limit in force too."""
         try:
+            if max_rows is not None:
+                return self._execute_bounded(sql, max_rows, deadline)
             cur = self.conn.execute(sql)
             if cur.description is None:
                 return Result()
@@ -123,10 +130,32 @@ class PostgresEngine(Engine):
         except Exception as e:  # an engine error is a result of the statement
             msg = "%s: %s" % (type(e).__name__, " ".join(str(e).split())[:400])
             state = getattr(e, "sqlstate", "") or ""
-            limit = "time limit (%d s)" % self.statement_timeout_s if state == "57014" else ""
+            # the limit that applied: a call's (SET LOCAL statement_timeout in its transaction), else the statement's
+            limit = "time limit (%d s)" % (self.limit_in_force_s or self.statement_timeout_s) if state == "57014" \
+                else ""
             if self.conn.closed or self.conn.broken:
                 limit = "connection lost: " + msg[:200]
             return Result(error=msg, limit=limit)
+
+    def _execute_bounded(self, sql: str, max_rows: int, deadline: float | None) -> Result:
+        cur = self.conn.cursor(name="sqlverify_rows")  # a cursor of the server: rows come in batches
+        try:
+            cur.execute(sql)
+            if cur.description is None:
+                return Result()
+            cols = [(d.name, d.type_display) for d in cur.description]
+            rows, many, late = fetch_bounded(cur.fetchmany, lambda b: [[pg_canon(v, t) for v, (_, t) in zip(r, cols)]
+                                                                      for r in b], max_rows, deadline)
+        finally:
+            try:
+                cur.close()  # ends the statement's work on the server when the read stops early
+            except Exception as e:  # a failed transaction: the rollback that follows ends the cursor
+                log.debug("cursor close: %s", e)
+        if late:
+            n = self.limit_in_force_s or self.statement_timeout_s
+            return Result(cols, error="the rows were still coming after %d s" % n,
+                          limit="time limit (%d s, all the fetches of the call)" % n)
+        return Result(cols, rows, too_many=many)
 
     def run(self, sql: str) -> Result:
         r = self._execute(sql)
@@ -135,14 +164,16 @@ class PostgresEngine(Engine):
             r = self._execute(sql)
         return r
 
-    def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
+    def run_rolled_back(self, sql: str, timeout_s: int, max_rows: int | None = None) -> Result:
         if self.conn.closed or self.conn.broken:
             self.open()
         self.conn.autocommit = False
+        self.limit_in_force_s = timeout_s
         try:
             self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
-            r = self._execute(sql)
+            r = self._execute(sql, max_rows, time.time() + timeout_s if max_rows is not None else None)
         finally:
+            self.limit_in_force_s = None
             try:
                 self.conn.rollback()
                 self.conn.autocommit = True
@@ -150,6 +181,11 @@ class PostgresEngine(Engine):
                 log.warning("rollback failed, reconnecting: %s", e)
                 self.open()
         return r
+
+    def run_rows_rolled_back(self, sql: str, timeout_s: int, max_rows: int = MAX_CALL_ROWS) -> Result:
+        """`run_rolled_back` for the rows a routine returns: through a cursor of the server, in batches, at most
+        max_rows held, the fetches held to timeout_s by the wall clock and each by the statement time limit."""
+        return self.run_rolled_back(sql, timeout_s, max_rows)
 
     def stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
         with self.conn.transaction():
@@ -229,12 +265,14 @@ class PostgresEngine(Engine):
                 ARRAY(SELECT quote_ident(tn.nspname) || '.' || quote_ident(tt.typname)
                       FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY u(t, i) JOIN pg_type tt ON tt.oid = u.t
                       JOIN pg_namespace tn ON tn.oid = tt.typnamespace ORDER BY u.i),
-                p.prosrc, l.lanname, p.pronargdefaults
+                p.prosrc, l.lanname, p.pronargdefaults,
+                ARRAY(SELECT format_type(u.t, NULL) FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]))
+                      WITH ORDINALITY u(t, i) ORDER BY u.i)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
             WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
-        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef in r.rows:
+        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes in r.rows:
             modes = list(modes or [])
             names = list(names or [])
             # proargtypes holds the IN, INOUT and VARIADIC parameters; proargnames and proargmodes hold all
@@ -247,6 +285,11 @@ class PostgresEngine(Engine):
             fn = Function(sch, name, params, ret, src or "", lang, True, bool(retset), str(oid),
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
+            # every parameter with its mode, OUT and TABLE columns too (phase 3: calls with OUT parameters)
+            mode_name = {"i": "IN", "o": "OUT", "b": "IN/OUT", "v": "IN", "t": "TABLE"}
+            fn.all_params = [Param(names[i] if i < len(names) and names[i] else "$%d" % (i + 1), t,  # type: ignore
+                                   mode_name.get(modes[i], "IN") if modes else "IN")
+                             for i, t in enumerate(list(alltypes or []))]
             cat.functions.append(fn)
             cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n" + (src or "")
             cat.sources.append((name.lower(), "FUNCTION", src or ""))
@@ -264,7 +307,12 @@ class PostgresEngine(Engine):
 
     # ---- calls
     def literal(self, value: Any, param: Param) -> str:
+        """CAST(value AS the parameter's type). A character type with a length (a column's, in a statement run against a
+        table) is cast without it: an explicit cast to varchar(n) or char(n) cuts a longer text silently, where the
+        column itself refuses it, as it does for an application."""
         typ = param.cast_type or param.type
+        typ = re.sub(r"(?i)^\s*(character varying|varchar)\s*\(\s*\d+\s*\)\s*$", r"\1", typ)
+        typ = re.sub(r"(?i)^\s*(character|char|bpchar)\s*\(\s*\d+\s*\)\s*$", "bpchar", typ)
         if value is None:
             return "CAST(NULL AS %s)" % typ
         return "CAST(%s AS %s)" % (self.string_literal(plain_text(value)), typ)
@@ -291,7 +339,14 @@ class PostgresEngine(Engine):
                 return "not written as a whole number (%s)" % name
             return ""
         if base in ("numeric", "decimal"):
+            if num is not None and num != 0 and num.adjusted() > 131071:
+                return "more than this side's number type holds (numeric holds up to 131072 digits before the point)"
+            if num is not None and num != 0 and num.as_tuple().exponent < -16383:
+                return "less than this side's number type holds (numeric holds up to 16383 digits after the point)"
             return "" if num is not None else "not a number (numeric)"
+        if base in ("float4", "real") and num is not None and num != 0 and \
+                not decimal.Decimal("1.18e-38") <= abs(num) <= decimal.Decimal("3.4e38"):
+            return "outside the range of real"  # the cast fails, or a subnormal loses digits
         if base in ("float8", "float4", "double precision", "real"):
             return "" if num is not None or isinstance(value, float) else "not a number (%s)" % base
         if base in ("text", "varchar", "character varying", "bpchar", "character", "name", "citext"):
@@ -327,6 +382,203 @@ class PostgresEngine(Engine):
     def call_sql(self, fn: Function, args: list) -> str:
         return "SELECT %s(%s)" % (self.qname(fn.schema, fn.name),
                                   ", ".join(self.literal(v, p) for v, p in zip(args, fn.params)))
+
+    # ---- phase 3: calls compared by their effects
+    supports_effects = True
+
+    def effects_catalog(self, cat: Catalog) -> None:
+        """Triggers (pg_trigger, not internal; the text is their function's), primary keys and the foreign keys that
+        point at a table with an action (pg_constraint), column defaults and identity or generated columns
+        (pg_attrdef, pg_attribute), sequences (pg_sequences) of the schemas read."""
+        sin = self._in(cat.schemas)
+        r = self.run("""SELECT tn.nspname, t.tgname, cn.nspname, c.relname, t.tgtype, t.tgenabled <> 'D',
+                pn.nspname, p.proname, p.prosrc,
+                ARRAY(SELECT a.attname FROM unnest(t.tgattr::int2[]) u(n) JOIN pg_attribute a
+                      ON a.attrelid = t.tgrelid AND a.attnum = u.n ORDER BY a.attname),
+                CASE WHEN t.tgqual IS NOT NULL THEN substring(pg_get_triggerdef(t.oid) FROM ' WHEN \\((.*)\\) EXECUTE ')
+                     ELSE '' END,
+                concat_ws(', ', 'OLD TABLE AS ' || t.tgoldtable, 'NEW TABLE AS ' || t.tgnewtable)
+            FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
+            JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
+            JOIN pg_namespace tn ON tn.oid = c.relnamespace
+            WHERE NOT t.tgisinternal AND cn.nspname IN %s ORDER BY 3, 4, 2""" % sin)
+        _need(r)
+        for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans in r.rows:
+            tt = int(tgtype)
+            timing = "INSTEAD OF" if tt & 64 else "BEFORE" if tt & 2 else "AFTER"
+            events = [e for bit, e in ((4, "INSERT"), (16, "UPDATE"), (8, "DELETE"), (32, "TRUNCATE")) if tt & bit]
+            cat.triggers.append(Trigger(sch, name, (tsch.lower(), tname.lower()), timing, " OR ".join(events),
+                                        "ROW" if tt & 1 else "STATEMENT", bool(enabled), psrc or "",
+                                        pname.lower(), columns=list(cols or []), when=when or "",
+                                        transition=trans or ""))
+        # event triggers (DDL): listed, never compared
+        r = self.run("SELECT evtname, evtevent FROM pg_event_trigger ORDER BY 1")
+        if r.ok:
+            for name, event in r.rows:
+                cat.other_triggers.append({"name": name, "what": "an event trigger of the database, on %s" % event})
+        r = self.run("""SELECT n.nspname, c.relname, a.attname FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace JOIN LATERAL unnest(k.conkey) WITH ORDINALITY u(attnum, i)
+            ON true JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.attnum
+            WHERE k.contype = 'p' AND n.nspname IN %s ORDER BY 1, 2, u.i""" % sin)
+        _need(r)
+        for sch, tab, col in r.rows:
+            cat.facts.setdefault((sch.lower(), tab.lower()), TableFacts()).primary_key.append(col)
+        r = self.run("""SELECT n.nspname, c.relname, k.conname, a.attname FROM pg_constraint k JOIN pg_class c
+            ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN LATERAL unnest(k.conkey) WITH
+            ORDINALITY u(attnum, i) ON true JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.attnum
+            WHERE k.contype = 'u' AND n.nspname IN %s ORDER BY 1, 2, 3, u.i""" % sin)
+        if r.ok:  # unique keys (the statements over several rows of a trigger's table, `triggers.statements`)
+            uk: dict = {}
+            for sch, tab, con, col in r.rows:
+                uk.setdefault((sch.lower(), tab.lower(), con), []).append(col)
+            for (sch, tab, _), cols in uk.items():
+                cat.facts.setdefault((sch, tab), TableFacts()).unique_keys.append(cols)
+        rules = {"a": "NO ACTION", "r": "RESTRICT", "c": "CASCADE", "n": "SET NULL", "d": "SET DEFAULT"}
+        r = self.run("""SELECT n.nspname, c.relname, pn.nspname, pc.relname, k.confdeltype, k.confupdtype
+            FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_class pc ON pc.oid = k.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+            WHERE k.contype = 'f' AND n.nspname IN %s""" % sin)
+        _need(r)
+        for sch, tab, psch, ptab, dl, up in r.rows:
+            cat.facts.setdefault((psch.lower(), ptab.lower()), TableFacts()).referred_by.append(
+                ((sch.lower(), tab.lower()), rules.get(dl, dl), rules.get(up, up)))
+        r = self.run("""SELECT n.nspname, c.relname, a.attname, pg_get_expr(d.adbin, d.adrelid), a.attidentity <> '',
+                a.attgenerated <> ''
+            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped AND n.nspname IN %s
+              AND (d.adbin IS NOT NULL OR a.attidentity <> '')""" % sin)
+        _need(r)
+        for sch, tab, col, dflt, ident, gen in r.rows:
+            f = cat.facts.setdefault((sch.lower(), tab.lower()), TableFacts())
+            if dflt:
+                f.defaults[col.lower()] = str(dflt).strip().lower()
+            if ident or (dflt and "nextval(" in str(dflt).lower()):
+                f.identity.add(col.lower())
+            if gen:
+                f.generated.add(col.lower())
+        r = self.run("""SELECT n.nspname, c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND a.attnum > 0
+              AND NOT a.attisdropped AND a.attnotnull AND n.nspname IN %s""" % sin)
+        if r.ok:
+            for sch, tab, col in r.rows:
+                cat.facts.setdefault((sch.lower(), tab.lower()), TableFacts()).not_null.add(col.lower())
+        r = self.run("SELECT schemaname, sequencename FROM pg_sequences WHERE schemaname IN %s ORDER BY 1, 2" % sin)
+        _need(r)
+        cat.sequences = [(a, b) for a, b in r.rows]
+        cat.effects_read = True
+
+    def effects_begin(self, timeout_s: int, write: bool = True) -> str:
+        """A transaction with a time limit and its identifier. write (the door open): it may write (SET TRANSACTION
+        READ WRITE: the source's session is otherwise read only) and is identified by its transaction id
+        (pg_current_xact_id(), which makes one exist). Without write it stays as the session makes it (read only on
+        the source) and is identified by the server process and the transaction's start time, now()."""
+        if self.conn.closed or self.conn.broken:
+            self.open()
+        self.conn.autocommit = False
+        if write:
+            self.conn.execute("SET TRANSACTION READ WRITE")
+        self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
+        self.limit_in_force_s = timeout_s
+        self._guard_by_xid = write
+        return self.effects_txid() if not write else \
+            str(self.conn.execute("SELECT pg_current_xact_id()::text").fetchone()[0])
+
+    def effects_txid(self) -> str | None:
+        if getattr(self, "_guard_by_xid", True):
+            r = self.conn.execute("SELECT pg_current_xact_id_if_assigned()::text").fetchone()
+        else:
+            r = self.conn.execute("SELECT pg_backend_pid()::text || '/' || now()::text").fetchone()
+        return None if r is None or r[0] is None else str(r[0])
+
+    def effects_exec(self, sql: str, max_rows: int | None = None) -> Result:
+        """One statement after a savepoint: when it fails, the transaction is rolled back to the savepoint and stays
+        open (the failed statement's own work undone, as on Oracle). With max_rows, at most that many rows are held
+        (`_execute`)."""
+        self.conn.execute("SAVEPOINT sqlverify_call")
+        r = self._execute(sql, max_rows)
+        if r.error and not (self.conn.closed or self.conn.broken):
+            self.conn.execute("ROLLBACK TO SAVEPOINT sqlverify_call")
+        return r
+
+    def effects_rollback(self) -> None:
+        self.limit_in_force_s = None
+        try:
+            self.conn.rollback()
+            self.conn.autocommit = True
+        except Exception as e:  # the connection broke: reopened for the next call
+            log.warning("rollback failed, reconnecting: %s", e)
+            self.open()
+
+    def sequence_values(self, cat: Catalog) -> dict:
+        """'schema.name' -> {"last_value": the sequence's last value (pg_sequences; NULL before its first use)}. A
+        sequence is not transactional: it shows every value taken, by any session, rolled back or not."""
+        if not cat.schemas:
+            return {}
+        r = self.run("SELECT schemaname, sequencename, last_value::text FROM pg_sequences WHERE schemaname IN %s "
+                     "ORDER BY 1, 2" % self._in(cat.schemas))
+        return {"%s.%s" % (a, b): {"last_value": c} for a, b, c in r.rows} if r.ok else {}
+
+    def call_effects(self, fn: Function, params: list, values: list) -> tuple[str, dict]:
+        """Call a routine inside the open transaction: CALL for a procedure (an OUT parameter given as a typed
+        NULL), SELECT * FROM f(...) for a function (its OUT parameters, its columns, or its one value under the name
+        "return"). A refcursor among the results is fetched at once (FETCH ALL), within the transaction. Returns
+        (the statement, the outcome as `OracleEngine.call_block` gives it)."""
+        sql = self.effects_sql(fn, params, values)
+        r = self.effects_exec(sql)
+        if r.limit:
+            return sql, {"kind": "limit", "limit": r.limit}
+        if r.error:
+            return sql, {"kind": "error", "error": r.error}
+        return sql, {"kind": "value", "outputs": self._outputs(fn, params, r)}
+
+    def effects_sql(self, fn: Function, params: list, values: list) -> str:
+        if fn.kind == "procedure":
+            args = []
+            for p, v in zip(params, values):
+                args.append("CAST(NULL AS %s)" % (p.cast_type or p.type) if p.mode == "OUT" else self.literal(v, p))
+            return "CALL %s(%s)" % (self.qname(fn.schema, fn.name), ", ".join(args))
+        args = [self.literal(v, p) for p, v in zip(params, values) if p.mode in ("IN", "IN/OUT")]
+        outs = [p for p in getattr(fn, "all_params", []) if p.mode in ("OUT", "IN/OUT", "TABLE")]
+        if outs or fn.returns_set or fn.returns.lower() == "record":
+            return "SELECT * FROM %s(%s)" % (self.qname(fn.schema, fn.name), ", ".join(args))
+        return "SELECT %s(%s) AS \"return\"" % (self.qname(fn.schema, fn.name), ", ".join(args))
+
+    def _outputs(self, fn: Function, params: list, r: Result) -> dict:
+        """The outputs of a call's result row: one per column (lower-case name); a refcursor fetched as rows. A
+        set-returning function's rows are the output "rows"."""
+        out: dict = {}
+        many = fn.returns_set and fn.kind != "procedure"
+        if many or len(r.rows) != 1:
+            if many:
+                return {"rows": {"columns": r.columns, "rows": r.rows}}
+            return {"return": {"value": None, "type": "void"}} if not r.rows else \
+                {"rows": {"columns": r.columns, "rows": r.rows}}
+        for (name, typ), v in zip(r.columns, r.rows[0]):
+            key = (name or "").lower()
+            if str(typ).lower() == "refcursor":
+                if v is None:
+                    out[key] = {"columns": [], "rows": [], "note": "the cursor was not opened"}
+                    continue
+                # at most MAX_CALL_ROWS + 1 rows are asked for (never FETCH ALL): more is "more than N rows"
+                f = self._execute("FETCH %d FROM %s" % (MAX_CALL_ROWS + 1, self.quote(str(v))))
+                if f.ok and len(f.rows) > MAX_CALL_ROWS:
+                    out[key] = {"columns": f.columns, "rows": [], "too_many": MAX_CALL_ROWS}
+                    self._execute("CLOSE %s" % self.quote(str(v)))
+                    continue
+                out[key] = {"columns": f.columns, "rows": f.rows} if f.ok else {"error": f.error}
+                continue
+            out[key] = {"value": v, "type": typ}
+        if fn.kind == "procedure" and not r.columns:
+            return {}
+        return out
+
+    def rows_call_sql(self, fn: Function, args: list, limit: int | None = None) -> str:
+        """A set-returning function read as rows; with limit, LIMIT limit (a PL/pgSQL function still makes all its
+        rows on the server before the first comes back: the statement time limit stops it)."""
+        return "SELECT * FROM %s(%s)%s" % (self.qname(fn.schema, fn.name),
+                                           ", ".join(self.literal(v, p) for v, p in zip(args, fn.params)),
+                                           " LIMIT %d" % limit if limit else "")
 
 
 INT_RANGE = {t: (n, -(2 ** (b - 1)), 2 ** (b - 1) - 1) for ts, n, b in (

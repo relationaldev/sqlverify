@@ -16,7 +16,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from . import acceptance, functions, history
+from . import acceptance, functions, history, timeouts
 from .verdicts import CANNOT, DIFFERS, UNDEFINED
 
 
@@ -81,7 +81,7 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     if res.get("not_selected"):
         partial.append("%d objects paired on both sides were not run (%s)" % (
             len(res["not_selected"]), ", ".join(sorted({x["why"].split(":")[0] for x in res["not_selected"]}))))
-    if set(res["settings"].get("objects", [])) != {"views", "functions"}:
+    if not {"views", "functions"} <= set(res["settings"].get("objects", [])):
         partial.append("only %s were compared (--objects)" % ", ".join(res["settings"]["objects"]))
     why = []
     if not_accepted:
@@ -105,8 +105,11 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
         # empty string differ,
         # and where the arguments of their calls that found the difference come from (`values_from`)
         "differ_only_with_empty_string": sum(bool(o.get("differs_only_with_empty_string")) for o in not_accepted
-                                             if o["kind"] == "function"),
+                                             if o["kind"] in ("function", "procedure")),
         "differing_calls_by_origin": _by_origin(o for o in not_accepted if o["kind"] == "function"),
+        # of the objects that differ and are not accepted: those where, in the calls made (or statements run), only
+        # those that pass a number at the edges of the engines' number types differ (L2)
+        "differ_only_at_number_edges": sum(bool(o.get("differs_only_at_number_edges")) for o in not_accepted),
         "accepted": sum(bool(o.get("accepted")) for o in objs),
         # accepted objects whose difference is new, changed (another verdict or other evidence) or appeared since the
         # last run: an entry keeps accepting them, so an administrator reviews each (None without a previous report)
@@ -139,6 +142,7 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
         "calls_set_aside_too_long": sum((o.get("outcomes") or {}).get(functions.SET_ASIDE, 0) for o in objs),
         "calls_not_made_argument_does_not_fit": sum((o.get("outcomes") or {}).get(functions.NOT_FIT, 0)
                                                     for o in objs),
+        **timeouts.summary(objs),
         "left_out": len(res.get("left_out", [])),
         "not_run": len(res.get("not_selected", [])),
         "entries_no_longer_fit": len(res.get("no_longer_fit", [])),
@@ -167,6 +171,8 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
 
 def _not_accepted(o: dict) -> dict:
     d: dict[str, Any] = {"kind": o["kind"], "name": o["name"], "verdict": o["verdict_text"]}
+    if o.get("differs_only_at_number_edges"):
+        d["differs_only_at_number_edges"] = True
     if o["kind"] == "function":
         if o.get("differs_only_with_empty_string"):
             d["differs_only_with_empty_string"] = True
@@ -221,7 +227,7 @@ def template(res: dict, s: Any) -> str:
     L.append("# every rule is off unless set here; see the README, Tolerance rules")
     L.append(("significant_digits = %d" % rules.significant_digits) if rules is not None and
              rules.significant_digits else "# significant_digits = 15")
-    for k in ("trailing_blanks", "empty_string_as_null", "timestamps_to_the_second"):
+    for k in ("trailing_blanks", "empty_string_as_null", "timestamps_to_the_second", "number_edges_set_aside"):
         on = rules is not None and getattr(rules, k)
         L.append(("%s = true" % k) if on else "# %s = true" % k)
     L.append("")
@@ -260,9 +266,12 @@ def template(res: dict, s: Any) -> str:
 def _function_notes(o: dict) -> list[str]:
     """Comment lines for a function's entry: where the arguments of the calls that found the difference come from,
     whether, in the calls made, only calls that pass an empty string differ, and the calls not compared."""
+    edges = ["# in the calls made (or statements run), only those that pass a number at the edges of the engines' "
+             "number types differ; the rule number_edges_set_aside sets such calls aside"] \
+        if o.get("differs_only_at_number_edges") else []
     if o["kind"] != "function":
-        return []
-    L = []
+        return edges
+    L = edges
     by = history.found_by_origin(o)
     if by:
         L.append("# calls that found the difference, by where their arguments come from: %s" % _comment(

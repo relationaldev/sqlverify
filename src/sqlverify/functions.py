@@ -44,7 +44,8 @@ number out of an integer type's range, a text that is no value of the type) is c
 with the outcome not_fit, is not a difference, and a narrowing by the port (the target refuses what the source takes)
 is reported once per parameter (`narrowing`). A date or timestamp argument is passed only when both engines, given
 the literal the verifier writes, hand back the same instant (`instant_problems`, `Engine.received`).
-Derived tuples (`_derived`, at most MAX_DERIVED beyond MAX_CALLS): for a text parameter, values built around the
+Derived tuples, beyond MAX_CALLS, from the derived sources (DERIVED_SOURCES, each at most MAX_PER_SOURCE calls of its
+own; `_derived`, `lengths`, `scales`, NUMBER_EDGES): for a text parameter, values built around the
 pieces of text the sources search for, split at, compare with or replace, and pairs for a parameter that a source
 wraps in literals to search another; for a date parameter, days of the data as they stand and at midnight.
 Tuples (`build_tuples`): the data tuples, then every combination of the values tried when there are at most GRID_MAX,
@@ -91,19 +92,21 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
-from . import clock, fingerprint, tolerance
+from . import clock, fingerprint, lengths, scales, tolerance
 from .compare import REL_TOL, comparable, normalize, type_family, values_equal
 from .engines.base import Catalog, Engine, Function, Result, log
 from .kinds import kind
 from .match import match_key, pair
 from .builtins import unit_reasons
 from .sources import (MAX_LITERALS, call_site_selects, catalog_closure, closure, compared_constants,
-                      search_literals, stem_names, words, wrappings, xml_parsed)
+                      search_literals, stem_names, strip_comments, words, wrappings, xml_parsed)
 from .plsql import package_constants, with_constants
 from .values import dec, plain_text
 from .verdicts import CANNOT, DIFFERENT, DIFFERS, ERROR1, NO_DIFFERENCE, SHAPE, UNDEFINED, text
+from .timeouts import NOT_MADE, Stopper, again_if_lost, ran_out_of_time
+from . import timeouts
 
 MAX_DATA = 50  # tuples from the data
 DATA_PER_PARAM = 3  # distinct values from the data per parameter, in the values tried
@@ -142,9 +145,33 @@ ORIGIN_TOOL = "a fixed value of the tool"
 ORIGIN_LITERAL = "built around a literal of the function's text"  # pieces of LIKE patterns and regular expressions too
 ORIGIN_DATA_DAY = "from the data at midnight or another time of day"
 ORIGIN_DATA = "from the data"
+ORIGIN_LENGTH = "text at a declared or boundary length"  # `lengths`: N, N + 1 and two-byte text, 4000, 32767, ...
+ORIGIN_NUMBER = "a number inside a compared range, at a declared scale or with long decimals"  # `scales`
+ORIGIN_EDGE = "a number at the edges of the engines' number types"  # NUMBER_EDGES
 ORIGIN_PROPOSED = "proposed"
 ORIGIN_NONE = "no arguments"  # a function without parameters
-ORIGINS = (ORIGIN_TOOL, ORIGIN_LITERAL, ORIGIN_DATA_DAY, ORIGIN_DATA)
+ORIGINS = (ORIGIN_LENGTH, ORIGIN_NUMBER, ORIGIN_EDGE, ORIGIN_TOOL, ORIGIN_LITERAL, ORIGIN_DATA_DAY, ORIGIN_DATA)
+# numbers at the edges of the engines' number types (ORIGIN_EDGE), a further source of values for numeric parameters,
+# in this order: 1E126 and 1E-131, beyond what Oracle's NUMBER holds (where a side's type cannot hold them they are
+# listed as not made and take no call), then the largest and smallest magnitudes NUMBER holds (38 nines times 10^88,
+# just under 1E126; and 1E-130), the digit edges 1E40, 1E125, 1E39, 1E38 and 1E-40; each positive, then negative. Each value has at most 38 significant digits (`both_hold` passes it). A value that the
+# parameter's type on either side cannot hold or be given (beyond Oracle's NUMBER, an integer type, a real: the
+# engines' `fits`) is not a value of the routine's domain: the call is listed as not made (not_fit), never made.
+NUMBER_MAX = "9." + "9" * 37 + "e125"  # the largest magnitude Oracle's NUMBER holds
+NUMBER_EDGES = [(v, lab) for x, lab in (
+    ("1e126", "beyond the largest number Oracle's NUMBER holds"),
+    ("1e-131", "below the smallest positive number Oracle's NUMBER holds"),
+    (NUMBER_MAX, "the largest number Oracle's NUMBER holds"),
+    ("1e-130", "the smallest positive number Oracle's NUMBER holds"),
+    ("1e40", "41 whole digits, beyond 38"),
+    ("1e125", "the largest power of ten Oracle's NUMBER holds"),
+    ("1e39", "40 whole digits, beyond 38"),
+    ("1e38", "39 whole digits, beyond 38"),
+    ("1e-40", "40 decimals")) for v, lab in (
+        (x, lab), ("-" + x, "the negative of %s, %s" % (x, lab)))]
+MAX_EDGES_PER_TABLE_EVENT = 2  # trigger statements with such numbers, per table and event (`triggers.statements`)
+# the flag differs_only_at_number_edges, in words: a statement about the calls made, not about the function
+EDGES_ONLY = "in the calls made, only calls that pass a number at the edges of the engines' number types differ"
 # integer types and the values they hold (None: no bound); a NUMBER is not an integer type
 INTEGER_RANGE = {t: (-(2 ** (b - 1)), 2 ** (b - 1) - 1) for ts, b in (
     (("smallint", "int2"), 16), (("integer", "int", "int4", "pls_integer", "binary_integer", "simple_integer"), 32),
@@ -157,7 +184,20 @@ XML_DOCS = ["<a/>", "<a>1</a>", '<r k="v"><a>1</a><b>2</b></r>']
 XML_LABEL = "a small well-formed XML document (the function parses this parameter as XML)"
 # the flag differs_only_with_empty_string, in words: a statement about the calls made, not about the function
 EMPTY_ONLY = "in the calls made, only calls that pass an empty string differ"
-MAX_DERIVED = 60  # further tuples derived from the literals of the function's text and from the days of the data
+# the derived sources of values: each makes at most MAX_PER_SOURCE calls of its own, on top of the calls from the data
+# and the tool's fixed values and never taken from another source; a value that does not fit (not_fit) or repeats a
+# call counts against nothing, the source's next value takes its place (`build_tuples`, `effects.choose_tuples`)
+SOURCE_LITERAL = "literal"  # values built around the pieces of text the texts search for (`_derived`)
+SOURCE_DAYS = "days"  # days of the data, as they stand and at midnight (`_derived`)
+SOURCE_LENGTH = "length"  # text at declared or boundary lengths (`lengths`)
+SOURCE_NUMBER = "number"  # numbers inside ranges, at a declared scale or with long decimals (`scales`)
+SOURCE_EDGE = "number edge"  # numbers at the edges of the engines' number types (NUMBER_EDGES)
+DERIVED_SOURCES = (SOURCE_LITERAL, SOURCE_DAYS, SOURCE_LENGTH, SOURCE_NUMBER, SOURCE_EDGE)
+MAX_PER_SOURCE = 12  # calls each derived source makes at most, per routine compared by its effects
+MAX_DERIVED = MAX_PER_SOURCE * len(DERIVED_SOURCES)  # 60: the derived calls of such a routine at most, all sources
+# a function compared by its values (and a routine compared by its outputs or rows): each derived source keeps the
+# whole bound the derived sources shared before they had bounds of their own (60), so that none gives up a call
+MAX_PER_SOURCE_FUNCTION = 60
 DATE_SAMPLE = 4  # days taken from the data for a date parameter, besides the earliest and the latest
 NOT_FIT = "not_fit"  # the outcome of a call not made: an argument does not fit a parameter
 SECOND_PASS_GAP_S = 1.1  # seconds between the first and the second pass of a function that reaches a clock
@@ -216,6 +256,8 @@ class FnPair:
     rules: Any = None  # tolerance.Rules in force (the acceptance file), None for the strict reading only
     volatile: bool = False  # its text reaches a clock or a random value (`clock`): the second calls wait a second
     clock_note: str = ""  # an Oracle package routine: what on its way reaches a clock (`packages.ClockReach`)
+    stopper: Any = None  # its calls that ran out of time (`timeouts.Stopper`), over the whole run: made by run_calls
+    state_read: dict = field(default_factory=dict)  # package variables it reads that only another routine sets (J3)
 
 
 def _single_value(fn: Function, engine: str) -> str:
@@ -494,6 +536,66 @@ def origin_of(c: dict) -> str:
     return ORIGIN_DATA if c.get("origin") in ("data", "no parameters") else ORIGIN_TOOL
 
 
+def calls_text(n: int, noun: str = "call") -> str:
+    """'1 call', '3 calls'."""
+    return "%d %s%s" % (n, noun, "" if n == 1 else "s")
+
+
+def fail_text(n: int, noun: str = "call") -> str:
+    """'1 call fails', '3 calls fail'."""
+    return "%s fail%s" % (calls_text(n, noun), "s" if n == 1 else "")
+
+
+def both_failed_text(pairs: list[tuple[str, str]], noun: str = "routine") -> str:
+    """The reason of CANNOT TELL when every call failed on both sides (pairs: the two errors of each call): the
+    commonest error of each side, and, when every call failed with the same error on each side, that the routine may
+    need its package to be set up by another call first (each routine is called in a fresh state)."""
+    s = "every call failed on both sides"
+    if not pairs:
+        return s
+    same_each = True
+    for i, side in enumerate(("source", "target")):
+        errs = [" ".join(str(p[i] or "").split())[:160] for p in pairs]
+        counts = collections.Counter(errs)
+        e, n = counts.most_common(1)[0]
+        s += "; the commonest error on the %s (%d of %d calls): %s" % (side, n, len(errs), e)
+        same_each = same_each and len(counts) == 1
+    if same_each and len(pairs) > 1:
+        s += "; every call failed with the same error on each side: the %s may need its package to be set up by " \
+             "another call first, since each routine is called in a fresh state" % noun
+    return s
+
+
+def n_more(n: int) -> str:
+    return "%d more" % n
+
+
+def is_are(n: int) -> str:
+    """The verb after a count: '1 more ... is', '2 more ... are'."""
+    return "is" if n == 1 else "are"
+
+
+TURNS = (ORIGIN_DATA, ORIGIN_DATA_DAY, ORIGIN_LITERAL, ORIGIN_LENGTH, ORIGIN_NUMBER, ORIGIN_EDGE,
+         ORIGIN_TOOL)  # the order of the sources in `in_turns`
+
+
+def in_turns(items: list, key: Callable[[Any], str] = origin_of) -> list:
+    """The items in turns over the sources of their values (key: an item's source), one of each source at a time,
+    the sources in the order TURNS (any other after them, as first met), each source's items in their given order. It
+    is the order in which a routine's calls are made, so that the first calls made are spread over the sources: when
+    the calls of a routine stop early (`timeouts`), every source has had its first calls."""
+    buckets: dict[str, list] = {o: [] for o in TURNS}
+    for x in items:
+        buckets.setdefault(key(x), []).append(x)
+    queues = [list(q) for q in buckets.values() if q]
+    out: list = []
+    while queues:
+        for q in queues:
+            out.append(q.pop(0))
+        queues = [q for q in queues if q]
+    return out
+
+
 def integer_range(type_name: str) -> tuple | None:
     """(smallest, largest) value of an integer type, or None for a type that is not one (NUMBER, numeric, ...)."""
     t = re.sub(r"^(pg_catalog|sys)\.", "", (type_name or "").lower().strip()).strip('"').split("(")[0].strip()
@@ -520,16 +622,22 @@ def _typical(k: str) -> Any:
     return {"number": TYPICAL_NUMBER, "text": TYPICAL_TEXT, "date": TYPICAL_DATE, "boolean": True}.get(k)
 
 
-def fit_problems(src: Engine, tgt: Engine, fp: FnPair, values: list) -> list[dict]:
+def fit_problems(src: Engine, tgt: Engine, fp: FnPair, values: list, path: str = "sql") -> list[dict]:
     """The arguments of a tuple that cannot be given to their parameter as they are, on either side (the engines'
-    `fits`): [{"side", "index", "parameter", "value", "why"}]. Such a tuple is never called."""
+    `fits`), or that the call path cannot carry (the engines' `carries`: path "sql", a call from SQL, or "plsql", a call
+    from a PL/SQL block of the tool's own): [{"side", "index", "parameter", "value", "why"}]. Such a tuple is never
+    called."""
     out = []
     for i, v in enumerate(values):
         for side, eng, fn in (("source", src, fp.src), ("target", tgt, fp.tgt)):
             fits = getattr(eng, "fits", None)
             if fits is None or i >= len(fn.params):
                 continue
-            why = fits(v, fn.params[i]).replace("this side", "the " + side)
+            why = fits(v, fn.params[i])
+            carries = getattr(eng, "carries", None)
+            if not why and carries is not None:
+                why = carries(v, fn.params[i], path)
+            why = why.replace("this side", "the " + side)
             if why:
                 out.append({"side": side, "index": i, "parameter": fn.params[i].name, "value": v, "why": why})
         if i < len(fp.src.params) and i < len(fp.tgt.params) and not any(x["index"] == i for x in out):
@@ -583,8 +691,42 @@ def _instant_gap(sent: str, got: Any) -> str:
     return "a date it reads as another instant (%s is read as %s)" % (s, g)
 
 
+def compared_columns(texts: list[str], names: list[str], k_of: list[str], cols: dict, engine: str) -> dict[int, list]:
+    """Per parameter (by position), the columns the texts compare it with or set from it: `col = p`, `p = col` (and
+    <>, <, >, <=, >=, LIKE), each side possibly wrapped in one function or cast (`TRUNC(col) = TRUNC(p_day)`,
+    `e.col = p_day::date`), `col` optionally qualified by an alias. A column counts when a table held identically
+    (cols) that the same text names has it, with the parameter's kind: {index: [(table key, column)]}, in the order
+    found, tables named first. For the routines of phase 3 (`build_tuples`, phase3), whose parameters are seldom named
+    after a column."""
+    out: dict[int, list] = {}
+    op = r"(?:=|<>|!=|<=|>=|<|>|\blike\b)"
+    for text in texts:
+        c = strip_comments(text or "").lower()
+        ws = words(c)
+        tabs = [t for t in sorted(cols) if t[1] in ws]
+        for i, nm in enumerate(names):
+            n = re.escape(nm.lower())
+            pexpr = r"(?:[a-z_][\w$#.]*\s*\(\s*)?(?<![\w$#.:])%s(?![\w$#])(?:\s*(?:,[^()]*)?\))?(?:\s*::\s*[a-z_ ]+)?" % n
+            cexpr = r"(?:[a-z_][\w$#.]*\s*\(\s*)?(?:[a-z_][\w$#]*\.)?\"?(?P<col>[a-z_][\w$#]*)\"?" \
+                    r"(?:\s*(?:,[^()]*)?\))?(?:\s*::\s*[a-z_ ]+)?"
+            found = []
+            for pat in (r"%s\s*%s\s*%s" % (cexpr, op, pexpr), r"%s\s*%s\s*%s" % (pexpr, op, cexpr)):
+                for m in re.finditer(pat, c):
+                    col = m.group("col")
+                    if col != nm.lower() and col not in found:
+                        found.append(col)
+            for col in found:
+                for t in tabs:
+                    for cn, ty in cols[t]:
+                        if cn.lower() == col and kind(ty, engine) == k_of[i] and (t, cn) not in out.get(i, []):
+                            out.setdefault(i, []).append((t, cn))
+    return out
+
+
 def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: dict,
-                 tgt: Engine | None = None) -> dict[str, Any]:
+                 tgt: Engine | None = None, keys: set | None = None, phase3_texts: list | None = None,
+                 size_texts: list | None = None, path: str = "sql", target_texts: list | None = None,
+                 columns: list | None = None, per_source: int = MAX_PER_SOURCE_FUNCTION) -> dict[str, Any]:
     """The argument tuples of one function: {"tuples": [...], "data_from": ..., "notes": [...]}.
 
     1. Tuples from the data (call sites, else columns matched by name), at most MAX_DATA.
@@ -595,11 +737,18 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
        data tuple (without data, each parameter's first value), then the next ones while fewer than MIN_CALLS
        tuples are made; and the tuples where every parameter takes the j-th value of its kind ("aligned": all NULL,
        all empty strings and zeros, ...).
-    At most MAX_CALLS tuples in all; then at most MAX_DERIVED more ("derived", `_derived`): for a text parameter,
-    values built around the pieces of text the sources search for (`sources.search_literals`, `sources.wrappings`);
-    for a date parameter, days of the data as they stand and at midnight. A tuple holding an argument that does not
+    At most MAX_CALLS tuples in all; then, from each derived source (DERIVED_SOURCES), at most per_source more of its
+    own (MAX_PER_SOURCE_FUNCTION for a function, MAX_PER_SOURCE for a routine compared by its effects), the sources in turns, each such tuple carrying its "source": for a text parameter, values built around
+    the pieces of text the sources search for (`sources.search_literals`, `sources.wrappings`); for a date parameter,
+    days of the data as they stand and at midnight; text at declared and boundary lengths; numbers inside ranges, at
+    a declared scale or with long decimals; numbers at the edges of the number types. A tuple holding an argument that does not
     fit its parameter on either side (with tgt given: `fit_problems`) is kept, to be listed as not made, and is not
-    counted in these limits."""
+    counted in these limits. keys (phase 3, routines compared by their effects): {(table key, column lower)} of the
+    key columns of the tables; a parameter also matches a key column whose name is its own followed by '_' or 'id'
+    (p_order and ORDER_ID), or the one-column key of a table named after it (p_customer and CUSTOMERS.ID), so that
+    its values are keys that exist. phase3_texts (the routines of phase 3: their own texts on both sides): a parameter
+    that no column name matches also matches the columns those texts compare it with (`compared_columns`), so that
+    it gets the values, earliest and latest and days of that column."""
     rd = Reader(src)
     fn = fp.src
     params = fn.params
@@ -625,7 +774,12 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
     if data:
         data_from = "call sites"
     else:
-        data, matched, data_from = _name_match(src, rd, scat, params, cols, rowcount, notes)
+        by_text = compared_columns(phase3_texts, [p.name for p in params], [kind(p.type, eng) for p in params],
+                                   cols, eng) if phase3_texts else {}
+        if by_text:
+            notes.append("compared in the texts with: %s" % "; ".join("%s: %s" % (params[i].name, ", ".join(
+                "%s.%s" % (t[1], c.lower()) for t, c in v[:3])) for i, v in sorted(by_text.items())))
+        data, matched, data_from = _name_match(src, rd, scat, params, cols, rowcount, notes, keys, by_text)
         if not data:
             data_from = "no match"
             notes.append("no parameter matched a column: each parameter starts from its first value")
@@ -667,7 +821,7 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
     unfit: list[dict] = []  # tuples with an argument that does not fit its parameter: listed, never called
 
     def fits(vals: list) -> bool:
-        return tgt is None or not fit_problems(src, tgt, fp, vals)
+        return tgt is None or not fit_problems(src, tgt, fp, vals, path)
     tuples = []
     for i, v in enumerate(data):
         t_ = {"tid": "d%d" % i, "origin": origin, "values": list(v), "values_from": ORIGIN_DATA}
@@ -680,20 +834,26 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
     seen = {json.dumps(t["values"], sort_keys=True) for t in tuples + unfit}
     made: list[dict] = []
 
-    def add(vals: list, org: str, note: str, origins: list[str], limit: int = MAX_CALLS) -> None:
+    def add(vals: list, org: str, note: str, origins: list[str], limit: int = MAX_CALLS,
+            source: str = "") -> bool:
+        """Make the tuple (True), or list it as not made (an argument does not fit), or skip it (a repeat, a number
+        too long, the limit reached): False. source: the derived source that made it (DERIVED_SOURCES)."""
         key = json.dumps(vals, sort_keys=True)
         if key in seen or len(tuples) + len(made) >= limit:
-            return
+            return False
         if not both_hold(vals):
             seen.add(key)
             too_long[0] += 1
-            return
+            return False
         seen.add(key)
         t_ = {"values": vals, "origin": org, "note": note, "values_from": call_origin(origins)}
+        if source:
+            t_["source"] = source
         if not fits(vals):
             unfit.append(dict(t_, tid="n%d" % len(unfit)))
-            return
+            return False
         made.append(dict(t_, tid="e%d" % len(made)))
+        return True
 
     def first_value(i: int, vals: list) -> tuple:
         """A parameter's value in a base tuple without data: its first value from the data or the sources, else
@@ -759,16 +919,120 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
                     t_, ors = list(base), list(base_or)
                     t_[i], ors[i] = m[r], ORIGIN_TOOL
                     add(t_, "edge", "%s = %s (a further value of its kind)" % (names[i], _show(m[r])), ors)
-    # derived from the function's own text and from the days of the data: at most MAX_DERIVED more
-    before = len(tuples) + len(made)
+    # the derived sources (DERIVED_SOURCES), in turns: values built around the literals of the texts, days of the
+    # data, text at declared and boundary lengths (`lengths`), numbers inside ranges, at a scale or with long decimals
+    # (`scales`), numbers at the edges of the number types; each at most MAX_PER_SOURCE calls of its own, a value
+    # that does not fit or repeats a call not counted (its next value takes its place)
     d_origins: list[str] = []
-    for (vals, note), o in zip(_derived(src, rd, scat, cols, fp, k_of, matched, extra_dates, base, cache, d_origins),
-                               d_origins):
-        add(vals, "derived", note, [o if k < len(base) and vals[k] != base[k] else base_or[k]
-                                    for k in range(len(vals))], before + MAX_DERIVED)
+    derived = [(vals, note, [o if k < len(base) and vals[k] != base[k] else base_or[k] for k in range(len(vals))])
+               for (vals, note), o in zip(_derived(src, rd, scat, cols, fp, k_of, matched, extra_dates, base, cache,
+                                                   d_origins), d_origins)]
+    longs = _length_tuples(src, scat, fp, k_of, base, base_or, size_texts, columns)
+    nums = _number_tuples(fp, k_of, consts, base, base_or, size_texts, target_texts, columns)
+    edges_ = edge_tuples(fp, k_of, base, base_or)
+    lit = [x for x, o in zip(derived, d_origins) if o == ORIGIN_LITERAL]
+    days = [x for x, o in zip(derived, d_origins) if o != ORIGIN_LITERAL]
+    queues = [(SOURCE_LITERAL, "derived", lit), (SOURCE_DAYS, "derived", days), (SOURCE_LENGTH, "length", longs),
+              (SOURCE_NUMBER, "number", nums), (SOURCE_EDGE, "number edge", edges_)]
+    count = {src_: 0 for src_ in DERIVED_SOURCES}
+    pos = {src_: 0 for src_ in DERIVED_SOURCES}
+    while True:  # in turns: each source makes its next call, skipping values that are not made
+        moved = False
+        for src_, org, lst in queues:
+            while count[src_] < per_source and pos[src_] < len(lst):
+                vals, note, ors = lst[pos[src_]]
+                pos[src_] += 1
+                if add(vals, org, note, ors, 10 ** 9, src_):
+                    count[src_] += 1
+                    moved = True
+                    break
+        if not moved:
+            break
     if too_long[0]:
         notes.append("%d tuples not called: %s" % (too_long[0], NUMBER_TOO_LONG))
     return {"tuples": tuples + made + unfit, "data_from": data_from, "notes": notes}
+
+
+def _length_tuples(src: Engine, scat: Catalog, fp: FnPair, k_of: list[str], base: list, base_or: list,
+                   size_texts: list | None, columns: list | None = None) -> list[tuple[list, str, list]]:
+    """[(values, note, origins)]: each text parameter in turn takes the values of `lengths.values`, the others those of
+    the base tuple; each value in each text parameter before the next value. The sizes are those of the character
+    columns of the tables the routine writes (columns: [(type, engine)], both catalogs), then those its own text
+    declares, then those of the other texts it reaches (`lengths.merge_sizes`), each the smallest first."""
+    texts = list(size_texts) if size_texts is not None else [fp.src.source, getattr(fp.src, "unit_text", "") or ""]
+    # the sizes that can matter first: the columns the routine writes, then its own text, then the others it reaches
+    sizes = lengths.merge_sizes(lengths.column_sizes(columns or []), lengths.declared_sizes(texts[:1], scat),
+                                lengths.declared_sizes(texts[1:], scat))
+    bytes_counted = getattr(src, "length_semantics", "") == "BYTE" and getattr(src, "multibyte", False)
+    vals = lengths.values(sizes, bytes_counted)
+    text_params = [i for i, k in enumerate(k_of) if k == "text"]
+    out: list[tuple[list, str, list]] = []
+    for v, label in vals:
+        for i in text_params:
+            t_, ors = list(base), list(base_or)
+            t_[i], ors[i] = v, ORIGIN_LENGTH
+            out.append((t_, "%s = %s (%s)" % (fp.src.params[i].name, _show(v), label), ors))
+    return out
+
+
+def _number_tuples(fp: FnPair, k_of: list[str], consts: list, base: list, base_or: list, size_texts: list | None,
+                   target_texts: list | None, columns: list | None) -> list[tuple[list, str, list]]:
+    """[(values, note, origins)]: each numeric parameter in turn takes the values of `scales.values` (inside the
+    ranges between the literals the texts compare it with, and at one decimal more than the scales either side
+    declares), the others those of the base tuple."""
+    src_texts = list(size_texts) if size_texts is not None else [fp.src.source,
+                                                                 getattr(fp.src, "unit_text", "") or ""]
+    tgt_texts = list(target_texts) if target_texts is not None else [fp.tgt.source]
+    cols = columns or []
+    sc = scales.declared_scales(src_texts + [t for t, e in cols if e == "oracle"],
+                                tgt_texts + [t for t, e in cols if e != "oracle"])
+    out: list[tuple[list, str, list]] = []
+    per: list[list] = []
+    for i, k in enumerate(k_of):
+        if k != "number":
+            continue
+        lits = []
+        for typ, txt in consts[i] if i < len(consts) else []:
+            try:
+                d = decimal.Decimal(str(txt).strip())
+            except decimal.InvalidOperation:
+                continue
+            if d.is_finite():
+                lits.append(d)
+        near = _number_of(base[i]) if i < len(base) else None
+        vals = scales.values(scales.ranges(lits), sc, near)
+        per.append([(i, v, label) for v, label in vals])
+    for r in range(max((len(x) for x in per), default=0)):  # the parameters in turns
+        for lst in per:
+            if r < len(lst):
+                i, v, label = lst[r]
+                t_, ors = list(base), list(base_or)
+                t_[i], ors[i] = dec(v), ORIGIN_NUMBER
+                out.append((t_, "%s = %s (%s)" % (fp.src.params[i].name, _show(dec(v)), label), ors))
+    return out
+
+
+def edge_tuples(fp: FnPair, k_of: list[str], base: list, base_or: list) -> list[tuple[list, str, list]]:
+    """[(values, note, origins)]: each numeric parameter in turn takes the numbers at the edges of the engines' number
+    types (NUMBER_EDGES, in that order), the others those of the base tuple; the parameters in turns. A value that a
+    parameter's type cannot be given on either side is left to `fit_problems` (the call is listed as not made)."""
+    out: list[tuple[list, str, list]] = []
+    nums = [i for i, k in enumerate(k_of) if k == "number"]
+    for v, label in NUMBER_EDGES:
+        for i in nums:
+            t_, ors = list(base), list(base_or)
+            t_[i], ors[i] = dec(v), ORIGIN_EDGE
+            out.append((t_, "%s = %s (%s)" % (fp.src.params[i].name, v, label), ors))
+    return out
+
+
+EDGE_STATEMENTS = ("update a column to a number at the edges of the number types",
+                   "insert a number at the edges of the number types")  # `triggers.statements`, kinds
+
+
+def at_number_edges(c: dict) -> bool:
+    """A call (or a trigger's statement) that passes a number at the edges of the engines' number types."""
+    return c.get("values_from") in (ORIGIN_EDGE,) + EDGE_STATEMENTS or c.get("origin") == "number edge"
 
 
 def _derived(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair, k_of: list[str], matched: dict,
@@ -886,12 +1150,14 @@ def _date_sample(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair,
 def _show(v: Any) -> str:
     if v is None:
         return "NULL"
+    if isinstance(v, str) and lengths.short(v) is not v:
+        return str(lengths.short(v))
     s = json.dumps(v, ensure_ascii=False)
     return s if len(s) <= 40 else s[:37] + "..."
 
 
 def _name_match(src: Engine, rd: Reader, scat: Catalog, params: list, cols: dict, rowcount: dict,
-                notes: list) -> tuple:
+                notes: list, keys: set | None = None, by_text: dict | None = None) -> tuple:
     eng = src.engine
     cand = []
     for p in params:
@@ -908,7 +1174,11 @@ def _name_match(src: Engine, rd: Reader, scat: Catalog, params: list, cols: dict
                     exact.append((t, c))
                 elif any(cl_.endswith("_" + nm) for nm in names):
                     suffix.append((t, c))
-        cand.append(exact or suffix)
+                elif keys and (t, cl_) in keys and any(
+                        cl_.startswith(nm + "_") or cl_ == nm + "id" or
+                        (t[1] in (nm, nm + "s", nm + "es") and sum(k[0] == t for k in keys) == 1) for nm in names):
+                    suffix.append((t, c))
+        cand.append(exact or suffix or (by_text or {}).get(len(cand), []))
     tabs = {t for cs in cand for t, _ in cs}
     for t in sorted(tabs):
         if t not in rowcount:
@@ -1015,8 +1285,8 @@ def float_pair(a: dict, b: dict) -> bool:
 
 
 def _stable(o1: dict, o2: dict) -> bool:
-    if o1["kind"] != o2["kind"]:
-        return o1["kind"] == "limit" or o2["kind"] == "limit"
+    if o1["kind"] != o2["kind"]:  # a limit, or a read not made (`timeouts`), is never a result
+        return o1["kind"] in ("limit", NOT_MADE) or o2["kind"] in ("limit", NOT_MADE)
     if o1["kind"] != "value":
         return True
     return same_value(o1, o2) == "same"
@@ -1041,8 +1311,13 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
     """Make the calls of the given tuples: each on both sides, every tuple a second time after the first pass (a side
     whose first call reached the time limit is not called again); each call in a transaction rolled back right after
     the fetch. A tuple holding a number of more than MAX_NUMBER_DIGITS significant digits is not called (the tuples
-    and the proposals are checked before; this is the last guard). Returns (calls with their outcomes, unstable
-    calls, statements made)."""
+    and the proposals are checked before; this is the last guard). The calls are made in turns over the sources of
+    their values (`in_turns`) and listed in the tuples' order. Once TIMEOUTS_TO_STOP of the function's calls have run
+    out of time over the run (fp.stopper, `timeouts`), no further call is made: the calls left get the outcome
+    NOT_MADE. Returns (calls with their outcomes, unstable calls, statements made)."""
+    if fp.stopper is None:
+        fp.stopper = Stopper("function %s" % fp.name, timeout_s)
+    stop = fp.stopper
     calls, unfit = [], []
     for tp in tuples:
         if not both_hold(tp["values"]):
@@ -1062,31 +1337,51 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
         c["source_sql"], c["target_sql"] = src.call_sql(fp.src, tp["values"]), tgt.call_sql(fp.tgt, tp["values"])
         calls.append(c)
     made = 0
-    for c in calls:
-        if fp.reset_source_state:
-            src.reset_package_state()
-        c["source"] = _outcome(src.run_rolled_back(c["source_sql"], timeout_s))
-        c["target"] = _outcome(tgt.run_rolled_back(c["target_sql"], timeout_s))
-        made += 2
+    order = in_turns(calls)
+    for c in order:
+        for side, eng in (("source", src), ("target", tgt)):
+            if stop.stopped:  # its calls kept running out of time: no further call
+                c[side] = {"kind": NOT_MADE}
+                continue
+            def once(side: str = side, eng: Engine = eng) -> dict:
+                if side == "source" and fp.reset_source_state:
+                    src.reset_package_state()
+                return _outcome(eng.run_rolled_back(c["%s_sql" % side], timeout_s))
+            lost: list = []
+            c[side] = again_if_lost(once, side, lost)  # the server closed the connection: once more (`timeouts`)
+            _note(c, lost)
+            stop.see(c[side])
+            made += 1
     unstable = []
-    if fp.volatile and calls:
+    if fp.volatile and calls and not stop.stopped:
         time.sleep(SECOND_PASS_GAP_S)
-    for c in calls:
+    for c in order:
         for side, eng in (("source", src), ("target", tgt)):
             o1 = c[side]
-            if o1["kind"] == "limit":
-                continue  # a limit is never a result of the function: not called again
-            if side == "source" and fp.reset_source_state:
-                src.reset_package_state()
-            o2 = _outcome(eng.run_rolled_back(c["%s_sql" % side], timeout_s))
+            if o1["kind"] in ("limit", NOT_MADE) or o1.get("lost_connection"):
+                continue  # a limit is never a result of the function, and a call lost twice is not tried a third time
+            if stop.stopped:
+                stop.repeats_not_made += 1
+                continue
+            def again(side: str = side, eng: Engine = eng) -> dict:
+                if side == "source" and fp.reset_source_state:
+                    src.reset_package_state()
+                return _outcome(eng.run_rolled_back(c["%s_sql" % side], timeout_s))
+            lost = []
+            o2 = again_if_lost(again, side, lost)
+            _note(c, lost)
+            stop.see(o2)
             made += 1
             c.setdefault("second", {})[side] = o2
             if not _stable(o1, o2):
                 unstable.append({"tid": c["tid"], "side": side, "first": o1, "second": o2,
                                  "sql": c["%s_sql" % side]})
+    made += _through_plsql(src, tgt, fp, calls, unstable, timeout_s)
     for c in calls:
         s, t = c["source"], c["target"]
-        if s["kind"] == "limit" or t["kind"] == "limit":
+        if s["kind"] == NOT_MADE and t["kind"] == NOT_MADE:
+            c["outcome"] = NOT_MADE
+        elif s["kind"] in ("limit", NOT_MADE) or t["kind"] in ("limit", NOT_MADE):
             c["outcome"] = "limit"
         elif s["kind"] == "value" and t["kind"] == "value":
             c["outcome"] = same_value(s, t)
@@ -1097,6 +1392,8 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
         elif _too_long("source", src, fp.src, s, t) or _too_long("target", tgt, fp.tgt, t, s):
             c["outcome"] = SET_ASIDE
             c["set_aside"] = _too_long("source", src, fp.src, s, t) or _too_long("target", tgt, fp.tgt, t, s)
+            if c.get("through_plsql"):
+                c["set_aside"] += "; called from PL/SQL too, which hands back at most 32767 bytes, it failed again"
         elif s["kind"] == "value":
             c["outcome"] = "error_target"
         elif t["kind"] == "value":
@@ -1108,6 +1405,72 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
             if mark:
                 c["stable_difference"] = mark
     return calls + unfit, unstable, made
+
+
+def _through_plsql(src: Engine, tgt: Engine, fp: FnPair, calls: list, unstable: list, timeout_s: int) -> int:
+    """Phase 3, the 4000-byte limit removed: a call that one side failed because its character result is longer
+    than its SQL returns (`_too_long`) is made again on that side, both reads, from a PL/SQL block of the tool's own
+    (`OracleEngine.call_block`), where a VARCHAR2 result of up to 32767 bytes (a CLOB of any length) is handed back.
+    The call then compares that result. When the block cannot fetch it either, the call stays set aside. These calls
+    count towards the function's calls that ran out of time (fp.stopper) and are not made once it is stopped.
+    Returns the statements made."""
+    made = 0
+    stop = fp.stopper
+    for c in calls:
+        for side, eng, fn, other in (("source", src, fp.src, "target"), ("target", tgt, fp.tgt, "source")):
+            if not hasattr(eng, "call_block") or not _too_long(side, eng, fn, c[side], c[other]):
+                continue
+            if stop is not None and stop.stopped:
+                continue  # not made again: the call stays set aside as it is
+            reads = []
+            text = ""
+            for _ in range(2):
+                if stop is not None and stop.stopped:
+                    reads.append({"kind": NOT_MADE})
+                    stop.repeats_not_made += 1
+                    continue
+                got: dict = {}
+
+                def block(eng: Engine = eng, fn: Function = fn) -> dict:
+                    got["text"], o_ = eng.call_block_rolled_back(fn, list(fn.params), list(c["values"]), fn.returns,
+                                                                 timeout_s)  # type: ignore[attr-defined]
+                    return o_
+                lost = []
+                o = again_if_lost(block, side, lost)
+                text = got["text"]
+                _note(c, lost)
+                made += 1
+                if stop is not None:
+                    stop.see(o)
+                out = (o.get("outputs") or {}).get("return")
+                if o["kind"] == "value" and out is not None:
+                    reads.append({"kind": "value", "value": out["value"], "type": out["type"]})
+                else:
+                    reads.append({"kind": o["kind"], "error": o.get("error", ""), "limit": o.get("limit", "")}
+                                 if o["kind"] != "value" else {"kind": "error", "error": "no result"})
+            c[side] = reads[0]
+            c.setdefault("second", {})[side] = reads[1]
+            c["%s_sql" % side] = text
+            c["through_plsql"] = side
+            if not _stable(reads[0], reads[1]):
+                unstable.append({"tid": c["tid"], "side": side, "first": reads[0], "second": reads[1], "sql": text})
+    return made
+
+
+def _note(c: dict, notes: list) -> None:
+    """Add notes to a call's note (a call made again after a lost connection)."""
+    for n in notes:
+        c["note"] = (c["note"] + "; " if c.get("note") else "") + n
+
+
+def state_read_text(rec: dict) -> str:
+    """The reason's tail for a routine that reads package variables only another routine sets, or ''."""
+    r = rec.get("package_state_read") or {}
+    names = "; ".join("%s %s" % (side, ", ".join(r[side])) for side in ("source", "target") if r.get(side))
+    if not names:
+        return ""
+    return "; it reads package variables that another routine sets (%s): it was called in a fresh session state, " \
+           "so its behaviour after a set-up call was not compared" % names
 
 
 def stable_difference(c: dict) -> str:
@@ -1152,6 +1515,9 @@ def check_function(src: Engine, tgt: Engine, fp: FnPair, tuples: dict, timeout_s
         rec["empty_string_is_null_on"] = null_sides
     if fp.volatile:  # its text reaches a clock or a random value: variable by nature, whatever its two reads showed
         rec["variable_by_nature"] = fp.clock_note or clock.NOTE
+    if fp.state_read:  # package variables only another routine sets (J3): named, and said in the notes and reason
+        rec["package_state_read"] = fp.state_read
+        rec["notes"] = rec["notes"] + [state_read_text(rec)[2:]]
     return judge(rec, fp, calls, unstable, t0)
 
 
@@ -1164,11 +1530,11 @@ def judge(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> dict
     reading under the rules), the strict reading's to "strict"; calls set aside (too_long) and calls not made
     (not_fit) are the same in both readings, since a rule only ever applies to two values that were compared."""
     _judge(rec, fp, calls, unstable, t0)
-    strict_flag = bool(rec.get("differs_only_with_empty_string"))
+    strict_flags = {f: bool(rec.get(f)) for f in FLAGS}
     rules = fp.rules
     if rules is None or not rules.active:
         rec["strict"] = {k: rec[k] for k in ("verdict", "verdict_text", "reason", "fingerprint") if k in rec}
-        _strict_flag(rec, strict_flag)
+        _strict_flag(rec, strict_flags)
         rec["agree_only_under"] = {}
         return rec
     under: dict[int, str] = {}
@@ -1177,26 +1543,52 @@ def judge(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> dict
             r = tolerance.call_rule(c["source"], c["target"], rules)
             if r:
                 under[i] = r
+    aside = edges_set_aside(calls, rules, set(under))
     counts = collections.Counter(under.values())
-    if not under:
+    if aside:
+        counts[tolerance.EDGES] = len(aside)
+    if not under and not aside:
         tolerance.apply_reading(rec, None, counts, rules)
-        _strict_flag(rec, strict_flag)
+        _strict_flag(rec, strict_flags)
         return rec
     strict = {k: rec[k] for k in ("verdict", "verdict_text", "reason", "ways", "evidence", "fingerprint") if k in rec}
     shown, outcomes = rec["calls"], rec["outcomes"]
-    _judge(rec, fp, [dict(c, outcome="same") if i in under else c for i, c in enumerate(calls)], unstable, t0)
+    _judge(rec, fp, [dict(c, outcome="same") if i in under else dict(c, outcome=tolerance.EDGES_ASIDE) if i in aside
+                     else c for i, c in enumerate(calls)], unstable, t0)
     reading = {k: rec[k] for k in ("verdict", "verdict_text", "reason", "ways", "evidence", "fingerprint") if k in rec}
-    if reading["verdict"] == NO_DIFFERENCE:
+    if reading["verdict"] == NO_DIFFERENCE and under:
         reading["reason"] += "; of them %d agree only under the rules in force (%s)" % (len(under), ", ".join(
-            "%s: %d" % (rules.label(r), counts[r]) for r in tolerance.ORDER if counts.get(r)))
+            "%s: %d" % (rules.label(r), counts[r]) for r in tolerance.ORDER if counts.get(r) and r != tolerance.EDGES))
     for k, v in strict.items():
         rec[k] = v
     rec["calls"], rec["outcomes"] = shown, outcomes
     for i, r in under.items():
         rec["calls"][i]["agrees_under"] = r
+    for i in aside:
+        rec["calls"][i]["set_aside_under"] = tolerance.EDGES
     tolerance.apply_reading(rec, reading, counts, rules)
-    _strict_flag(rec, strict_flag)  # the record's own flag is the reading's, set by the second _judge
+    _strict_flag(rec, strict_flags)  # the record's own flags are the reading's, set by the second _judge
     return rec
+
+
+NOT_IN_AGREEMENT = ("differs", "error_source", "error_target", "not_comparable")
+
+
+def edges_set_aside(calls: list, rules: Any, skip: set | None = None) -> set[int]:
+    """Under the rule number_edges_set_aside: the indexes of the calls (or statements) not in agreement that pass a
+    number at the edges of the engines' number types (`at_number_edges`), which the reading under the rules sets
+    aside; else none."""
+    if rules is None or not getattr(rules, "number_edges_set_aside", False):
+        return set()
+    return {i for i, c in enumerate(calls) if i not in (skip or set()) and c.get("outcome") in NOT_IN_AGREEMENT
+            and at_number_edges(c)}
+
+
+def edges_aside_text(n: int, noun: str = "call") -> str:
+    """The reason's tail for the calls set aside under the rule number_edges_set_aside."""
+    return "; %s set aside under the rule %s: %s at the edges of the engines' number types and %s not in " \
+           "agreement" % (n_more(n) + " " + noun + ("" if n == 1 else "s"), tolerance.EDGES,
+                          "it passes a number" if n == 1 else "they pass numbers", "is" if n == 1 else "are")
 
 
 def cannot_tell_too_long(o: dict) -> bool:
@@ -1206,17 +1598,23 @@ def cannot_tell_too_long(o: dict) -> bool:
 
 
 def set_aside_or_not_made(o: dict) -> dict[str, int]:
-    """The calls of a function record that were not compared: {"too_long": n, "not_fit": n} (zero counts left out)."""
+    """The calls of a function record that were not compared: {"too_long": n, "not_fit": n, "not_made_time_limit": n}
+    (zero counts left out)."""
     out = o.get("outcomes") or {}
-    return {k: int(out[k]) for k in (SET_ASIDE, NOT_FIT) if out.get(k)}
+    return {k: int(out[k]) for k in (SET_ASIDE, NOT_FIT, NOT_MADE, "too_many_rows") if out.get(k)}
 
 
-def _strict_flag(rec: dict, flag: bool) -> None:
-    """The strict reading's flag differs_only_with_empty_string, under "strict" (absent when False)."""
-    if flag:
-        rec["strict"]["differs_only_with_empty_string"] = True
-    else:
-        rec["strict"].pop("differs_only_with_empty_string", None)
+FLAGS = ("differs_only_with_empty_string", "differs_only_at_number_edges")  # flags that belong to a reading
+
+
+def _strict_flag(rec: dict, flags: dict) -> None:
+    """The strict reading's flags (FLAGS: differs_only_with_empty_string, differs_only_at_number_edges), under
+    "strict" (absent when False)."""
+    for f in FLAGS:
+        if flags.get(f):
+            rec["strict"][f] = True
+        else:
+            rec["strict"].pop(f, None)
 
 
 def _judge(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> dict[str, Any]:
@@ -1225,6 +1623,7 @@ def _judge(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> dic
     _verdict(rec, fp, calls, unstable, t0)
     if rec.get("variable_by_nature") and rec["verdict"] != UNDEFINED:
         rec["reason"] = (rec["reason"] + "; " if rec["reason"] else "") + rec["variable_by_nature"]
+    rec["reason"] += state_read_text(rec)
     rec.pop("fingerprint", None)
     if rec["verdict"] in DIFFERS:
         rec["fingerprint"] = fingerprint.of_calls(fingerprint.found_calls(rec))
@@ -1252,11 +1651,20 @@ def _float_note(rec: dict, fp: FnPair, calls: list) -> None:
 
 
 def _verdict(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> dict[str, Any]:
-    for k in ("n", "unstable_calls", "differs_only_with_empty_string", "calls_set_aside", "not_repeatable"):
+    for k in ("n", "unstable_calls", "differs_only_with_empty_string", "differs_only_at_number_edges",
+              "calls_set_aside", "not_repeatable", timeouts.FIELD):
         rec.pop(k, None)
     counts = collections.Counter(c["outcome"] for c in calls)
-    origins = collections.Counter(c["origin"] for c in calls if c["outcome"] != NOT_FIT)
-    rec["calls_by_origin"] = dict(collections.Counter(origin_of(c) for c in calls if c["outcome"] != NOT_FIT))
+    origins = collections.Counter(c["origin"] for c in calls if c["outcome"] not in (NOT_FIT, NOT_MADE))
+    rec["calls_by_origin"] = dict(collections.Counter(origin_of(c) for c in calls
+                                                      if c["outcome"] not in (NOT_FIT, NOT_MADE)))
+    stopped = fp.stopper.record(counts.get(NOT_MADE, 0)) if fp.stopper is not None else None
+    if stopped:  # its calls kept running out of time: the calls not made (`timeouts`)
+        rec[timeouts.FIELD] = stopped
+    stop_tail = timeouts.not_made_text(rec)
+    # the calls made: neither those not made because an argument does not fit nor those not made after the stop
+    n_listed = len(calls) - counts.get(NOT_MADE, 0) - counts.get(NOT_FIT, 0) - counts.get(tolerance.EDGES_ASIDE, 0)
+    edges_tail = edges_aside_text(counts[tolerance.EDGES_ASIDE]) if counts.get(tolerance.EDGES_ASIDE) else ""
     narrowed = narrowing(fp, calls)
     rec.pop("narrowed", None)
     if narrowed:
@@ -1299,12 +1707,17 @@ def _verdict(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> d
         if len(null_on) == 1:
             only_empty += ", which the %s reads as NULL: the function received NULL there and '' on the %s" % (
                 null_on[0], "target" if null_on[0] == "source" else "source")
+    if not_equal and all(at_number_edges(c) for c in not_equal):
+        # every call not in agreement passes a number at the edges of the engines' number types
+        rec["differs_only_at_number_edges"] = True
+        only_empty += "; %s" % EDGES_ONLY
+    stop_tail = edges_tail + stop_tail
     if unstable:
         rec["unstable_calls"] = unstable[:3]
         u = unstable[0]
         moved = "the %s gave another result for the same call (%s) when called again" % (u["side"], u["tid"])
         if not differ and not one_sided:
-            return _final(rec, UNDEFINED, moved, t0)
+            return _final(rec, UNDEFINED, moved + stop_tail, t0)
         rec["not_repeatable"] = "its values are otherwise not repeatable (%s); only the calls whose two reads show " \
                                 "the same one-sided outcome are counted" % moved
     if differ:
@@ -1314,43 +1727,61 @@ def _verdict(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> d
             parts.append("%d with no arguments" % by_origin[ORIGIN_NONE])
         if by_origin[ORIGIN_TOOL]:
             parts.append("%d with fixed values of the tool" % by_origin[ORIGIN_TOOL])
-        why = "%d of %d calls differ (%s" % (len(differ), len(calls), ", ".join(parts))
+        why = "%d of %d calls differ (%s" % (len(differ), n_listed, ", ".join(parts))
         if proposed:
             why += ", %d proposed (%s)" % (len(proposed), proposed[0].get("from", "proposer"))
         why += ")"
         if one_sided:
-            why += "; %d more fail on one side only" % len(one_sided)
+            why += "; %s fail%s on one side only" % (n_more(len(one_sided)), "s" if len(one_sided) == 1 else "")
         why += only_empty
+        if counts.get(NOT_FIT):
+            why += "; %d more %s not made: an argument does not fit its parameter" % (
+                counts[NOT_FIT], "was" if counts[NOT_FIT] == 1 else "were")
         if aside:
             why += "; %d more set aside: %s" % (len(aside), aside[0]["set_aside"])
         if rec.get("not_repeatable"):
             why += "; " + rec["not_repeatable"]
-        return _final(rec, DIFFERENT, why, t0)
+        return _final(rec, DIFFERENT, why + stop_tail, t0)
     if counts.get("not_comparable") and not unstable:
-        return _final(rec, SHAPE, "the two results are of types that cannot hold the same value (%s / %s)" % (
-            fp.src.returns, fp.tgt.returns), t0)
+        return _final(rec, SHAPE, "the two results are of types that cannot hold the same value (%s / %s)%s" % (
+            fp.src.returns, fp.tgt.returns, stop_tail), t0)
     if one_sided:
         c = one_sided[0]
         side = "source" if c["outcome"] == "error_source" else "target"
-        why = "%d calls fail on one side only; e.g. the %s: %s" % (len(one_sided), side, c[side]["error"][:200])
+        why = "%s on one side only; e.g. the %s: %s" % (fail_text(len(one_sided)), side, c[side]["error"][:200])
         why += only_empty + (("; " + rec["not_repeatable"]) if rec.get("not_repeatable") else "")
-        return _final(rec, ERROR1, why, t0)
+        return _final(rec, ERROR1, why + stop_tail, t0)
     if counts.get("same"):
         rec["n"] = counts["same"] + counts.get("error_both", 0)
-        why = "%d calls: %d returned the same value on both sides, %d raised an error on both sides" % (
-            rec["n"], counts["same"], counts.get("error_both", 0))
+        why = "%s: %d returned the same value on both sides, %d raised an error on both sides" % (
+            calls_text(rec["n"]), counts["same"], counts.get("error_both", 0))
         if counts.get("limit"):
-            why += "; %d more reached the time limit and are not counted" % counts["limit"]
+            why += "; %s reached the time limit and %s not counted" % (n_more(counts["limit"]),
+                                                                      is_are(counts["limit"]))
         if counts.get(NOT_FIT):
-            why += "; %d more were not made: an argument does not fit its parameter" % counts[NOT_FIT]
+            why += "; %d more %s not made: an argument does not fit its parameter" % (
+                counts[NOT_FIT], "was" if counts[NOT_FIT] == 1 else "were")
         if aside:
             why += "; %d more set aside: %s" % (len(aside), aside[0]["set_aside"])
-        return _final(rec, NO_DIFFERENCE, why, t0)
+        return _final(rec, NO_DIFFERENCE, why + stop_tail, t0)
     if aside:
-        return _final(rec, CANNOT, "%s%s" % (aside[0]["set_aside"], "" if len(aside) == 1 else
-                                             " (%d calls; no other call could be judged)" % len(aside)), t0)
+        return _final(rec, CANNOT, "%s%s%s" % (aside[0]["set_aside"], "" if len(aside) == 1 else
+                                               " (%d calls; no other call could be judged)" % len(aside),
+                                               stop_tail), t0)
+    if counts.get(tolerance.EDGES_ASIDE) and not counts.get("error_both") and not counts.get("limit"):
+        return _final(rec, CANNOT, "every call that could be judged was set aside under the rule %s (%d: %s)" % (
+            tolerance.EDGES, counts[tolerance.EDGES_ASIDE], "they pass numbers at the edges of the engines' number "
+            "types and are not in agreement"), t0)
+    timed = [c for c in calls if c["outcome"] == "limit" and (ran_out_of_time(c["source"]) or
+                                                               ran_out_of_time(c["target"]))]
     if counts.get("error_both"):
-        why = "every call failed on both sides"
+        why = both_failed_text([(c["source"].get("error", ""), c["target"].get("error", "")) for c in calls
+                                if c["outcome"] == "error_both"], "function") + stop_tail
+    elif timed and (stopped or len(timed) == counts.get("limit")):
+        # no call could be compared: the calls ran out of time (and, once stopped, the others were not made)
+        why = timeouts.cannot_tell_reason(rec, len(timed), (fp.stopper.timeout_s if fp.stopper is not None else 0))
+        if len(timed) < counts.get("limit", 0):
+            why += "; %d more reached another limit" % (counts["limit"] - len(timed))
     elif counts.get("limit"):
         why = "a limit was reached on every call"
     else:
@@ -1394,20 +1825,29 @@ def narrowing(fp: FnPair, calls: list) -> list[dict]:
 
 
 def _show_call(c: dict) -> dict:
-    out = {"tid": c["tid"], "origin": c["origin"], "values_from": origin_of(c), "values": c["values"],
-           "source_sql": c["source_sql"], "target_sql": c["target_sql"]}
+    """A call as the reports show it; a long text (an argument, a result, a literal of a statement) in short form,
+    'a' x 32767 (`lengths.short`), never written out in full."""
+    out = {"tid": c["tid"], "origin": c["origin"], "values_from": origin_of(c),
+           "values": [lengths.short(v) for v in c["values"]],
+           "source_sql": lengths.short_sql(c["source_sql"]), "target_sql": lengths.short_sql(c["target_sql"])}
     for side in ("source", "target"):
         o = c[side]
         if o["kind"] == NOT_FIT:
             out[side] = {"not_called": "an argument does not fit its parameter"}
+        elif o["kind"] == NOT_MADE:
+            out[side] = {"not_called": timeouts.NOT_CALLED}
         else:
-            out[side] = o.get("value") if o["kind"] == "value" else {"error": o.get("error") or o.get("limit")}
+            out[side] = lengths.short(o.get("value")) if o["kind"] == "value" else \
+                {"error": o.get("error") or o.get("limit")}
     if c.get("not_fit"):
-        out["not_fit"] = [{k: x[k] for k in ("side", "parameter", "value", "why")} for x in c["not_fit"]]
+        out["not_fit"] = [dict({k: x[k] for k in ("side", "parameter", "why")}, value=lengths.short(x["value"]))
+                          for x in c["not_fit"]]
     if c.get("set_aside"):
         out["set_aside"] = c["set_aside"]
     if c.get("stable_difference"):
         out["stable_difference"] = c["stable_difference"]
+    if c.get("through_plsql"):  # phase 3: that side was called from PL/SQL (its result is longer than SQL returns)
+        out["through_plsql"] = c["through_plsql"]
     if c.get("note"):
         out["note"] = c["note"]
     for extra in ("from", "round", "reasoning"):  # set only by the model mode

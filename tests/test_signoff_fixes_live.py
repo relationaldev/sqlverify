@@ -17,11 +17,12 @@ import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
-DATABASE = "sqlverify_sfix"
+DATABASE = pg_database("sqlverify_sfix")
 ORACLE = [
     "CREATE TABLE sf_items (id NUMBER(10) PRIMARY KEY, price NUMBER(12,2), note VARCHAR2(20))",
     "INSERT INTO sf_items VALUES (1, 10, 'a')",

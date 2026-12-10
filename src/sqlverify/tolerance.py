@@ -16,6 +16,11 @@ the empty-string rule, and so stays a difference).
   timestamps_to_the_second  two timestamps (or two times of day) agree when they fall in the same whole second
                             (each with its fraction of a second dropped), or when one is a whole second and the
                             other, rounded to the nearest second (half a second up), is that second.
+  number_edges_set_aside    a call of a function or routine, or a trigger's statement, that passes a number at the
+                            edges of the engines' number types (`functions.ORIGIN_EDGE`) and is not in agreement (a
+                            value or an effect differs, or it failed on one side only) is set aside: neither a
+                            difference nor an agreement; the verdict rests on the other calls. It reads calls, not
+                            value pairs, and touches no view.
 
 Rows of a view are matched in two steps: strictly first (`compare.multiset_diff`), then the rows left over are
 matched again with the rules (`match_rows`): two rows match when every value pair agrees strictly or under a rule,
@@ -41,7 +46,8 @@ DIGITS = "significant_digits"
 TRAILING = "trailing_blanks"
 EMPTY = "empty_string_as_null"
 SECONDS = "timestamps_to_the_second"
-ORDER = (DIGITS, TRAILING, EMPTY, SECONDS)  # the order in which a pair is tried and rules are listed
+EDGES = "number_edges_set_aside"
+ORDER = (DIGITS, TRAILING, EMPTY, SECONDS, EDGES)  # the order in which a pair is tried and rules are listed
 MEANING = {
     DIGITS: "numbers agree when both, rounded to %s significant digits (a tie away from zero), are equal; never two "
             "whole numbers",
@@ -49,7 +55,10 @@ MEANING = {
     EMPTY: "NULL agrees with the empty text '' (not with a blank)",
     SECONDS: "timestamps agree when in the same whole second, or when one is a whole second and the other rounds "
              "to it (half up)",
+    EDGES: "calls and statements that pass a number at the edges of the engines' number types and are not in "
+           "agreement are set aside (neither a difference nor an agreement)",
 }
+EDGES_ASIDE = "set_aside_number_edges"  # a call's outcome in the reading under number_edges_set_aside
 MAX_DIGITS = 100
 KUHN_MAX = 40_000  # buckets whose product of sizes is at most this are matched exactly (augmenting paths)
 GREEDY_SCAN = 500  # in larger buckets, each row is tried against at most this many candidates
@@ -61,11 +70,12 @@ class Rules:
     trailing_blanks: bool = False
     empty_string_as_null: bool = False
     timestamps_to_the_second: bool = False
+    number_edges_set_aside: bool = False
 
     @property
     def active(self) -> bool:
         return bool(self.significant_digits) or self.trailing_blanks or self.empty_string_as_null or \
-            self.timestamps_to_the_second
+            self.timestamps_to_the_second or self.number_edges_set_aside
 
     def in_force(self) -> list[str]:
         """The names of the rules in force, in a fixed order."""

@@ -22,14 +22,17 @@ import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
-DATABASE = "sqlverify_signoff"
+DATABASE = pg_database("sqlverify_signoff")
+# 0.3.0: with the rule that sets aside the calls at the edges of the number types (numbers 1E126, 1E-131, ... at which
+# the engines differ in almost any function of a number), so that the four value rules are read as before
 RULES = "[rules]\nsignificant_digits = 15\ntrailing_blanks = true\nempty_string_as_null = true\n" \
-        "timestamps_to_the_second = true\n"
+        "timestamps_to_the_second = true\nnumber_edges_set_aside = true\n"
 
 
 def _oracle(statements: list[str]) -> list:
@@ -135,8 +138,13 @@ def test_tolerance_rules_cover_their_differences_and_hide_no_other(target: str, 
     assert code == 1
     objs = _by(rep)
     assert set(objs) == set(STRICT)
+    edges_only = set()
     for n, want in STRICT.items():
-        assert objs[n]["strict"]["verdict_text"].startswith(want), (n, objs[n]["strict"])
+        st = objs[n]["strict"]
+        if want.startswith("NO DIFFERENCE") and st.get("differs_only_at_number_edges"):
+            edges_only.add(n)  # 0.3.0: strictly it differs, only in calls at the edges of the number types
+            continue
+        assert st["verdict_text"].startswith(want), (n, st)
     for n, want in UNDER_RULES.items():
         assert objs[n]["verdict_text"].startswith(want), (n, objs[n]["verdict_text"], objs[n]["reason"])
     for n, rule in RULE_OF.items():
@@ -150,7 +158,7 @@ def test_tolerance_rules_cover_their_differences_and_hide_no_other(target: str, 
     # calendars no longer make a difference that the seconds rule could not cover
     stamp = [c for c in objs["so_f_stamp"]["calls"] if "1582-10-10" in json.dumps(c["values"])]
     assert stamp and all(c["outcome"] == "not_fit" for c in stamp)
-    assert rep["signoff"]["agreeing_only_under_a_rule"] == 9
+    assert rep["signoff"]["agreeing_only_under_a_rule"] == 9 + len(edges_only), edges_only
     md = open(os.path.join(str(tmp_path), "rules", "report.md"), encoding="utf-8").read()
     assert md.startswith("# sqlverify report\n\n## Sign-off summary")
     assert "Readings: strict DIFFERENT; under the rules in force SAME ON 5" in md
@@ -223,11 +231,16 @@ def test_since_the_last_run_after_the_second_state_and_a_recheck(target: str, tm
     code, rep = _run(tmp_path, target, "b", "--previous", prev, "--exit-on-new")
     assert code == 1
     cats = {r["name"]: r["category"] for r in rep["since_last_run"]["objects"]}
-    assert cats == {n: EXPECTED_B.get(n, "UNCHANGED") for n in cats}, cats
+    # 0.3.0, without rules: so_f_same differs in the first state only at the edges of the number types, and so_f_real
+    # in the second; each differs in both states, so each is CHANGED where it was NEW and FIXED
+    assert _by(first)["so_f_same"].get("differs_only_at_number_edges"), _by(first)["so_f_same"]["reason"]
+    assert _by(rep)["so_f_real"].get("differs_only_at_number_edges"), _by(rep)["so_f_real"]["reason"]
+    assert cats == {n: dict(EXPECTED_B, so_f_same="CHANGED", so_f_real="CHANGED").get(n, "UNCHANGED")
+                    for n in cats}, cats
     assert set(cats) == set(STRICT) | {"so_v_new"}
     # only the NEW and CHANGED count with --exit-on-new: once they are accepted, the exit code is 0
     acc = _file(tmp_path, "new.toml", "".join(_entry(n) for n in ("so_v_same", "so_f_same", "so_v_mix",
-                                                                  "so_v_hour")))
+                                                                  "so_v_hour", "so_f_real")))
     assert _run(tmp_path, target, "b2", "--previous", prev, "--exit-on-new", "--accept", acc)[0] == 0
     # recheck: only the objects not in agreement in the report given
     code, re_ = _run(tmp_path, target, "re", "--recheck", os.path.join(str(tmp_path), "b", "report.json"))

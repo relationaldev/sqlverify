@@ -19,11 +19,12 @@ import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
-DATABASE = "sqlverify_sclock"
+DATABASE = pg_database("sqlverify_sclock")
 WINDOW = 30  # seconds of one code
 ORA_CODE = "MOD(FLOOR(ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400) / 30) * 7919, " \
            "1000000)"

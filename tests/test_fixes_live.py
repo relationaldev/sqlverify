@@ -19,12 +19,13 @@ import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
-DATABASE = "sqlverify_fixes"
+DATABASE = pg_database("sqlverify_fixes")
 ORA_OBJECTS = [("PACKAGE", n) for n in ("fx_xml", "fx_bool", "fx_num", "fx_time", "fx_badspec", "fx_text",
                                         "fx_day")] + \
     [("FUNCTION", "fx_store_rows"), ("FUNCTION", "fx_negate"), ("TABLE", "fx_items"), ("TABLE", "fx_events")]

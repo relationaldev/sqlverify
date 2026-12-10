@@ -43,10 +43,19 @@ What it is and what it is not:
   call is listed in the report. A difference found is certain; "no difference" is not a proof. In the checks of this
   tool, a checker that made more calls kept finding more functions that differ
   ([`docs/FINDINGS.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/FINDINGS.md)).
-- It does not translate or create anything. It never writes to the source, and writes to the target only when asked
-  to copy the rows first (`--copy-rows`). It names a likely cause where its
+- It does not translate or create anything. By default it changes no data on the source: it reads, and calls only
+  functions it has decided from their texts change no data, each call in a transaction it rolls back. It writes to
+  the target only when asked to copy the rows first (`--copy-rows`). It names a likely cause where its
   cause table knows one ([`docs/CAUSES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/CAUSES.md)); many
   differences get none.
+- **One door to code that changes data.** Procedures, functions that change data and triggers are compared by what
+  they do only when you give BOTH `--compare-effects` and `--source-is-a-copy` (the second states that the source is
+  a copy that may be written to). Then they are called on both sides, the source included (for a trigger: the same
+  statements are run on its table on both sides), each call inside a transaction that is rolled back. One option without the other stops the run (exit code 2) before anything connects. A routine
+  that could end or leave that transaction (COMMIT, ROLLBACK, an autonomous transaction, DDL), runs dynamic SQL or
+  acts outside the database is never called; after every call the tool checks that its transaction is still the one
+  in force and stops the whole run (exit code 2) if it is not. What a rollback does not undo, sequences, moves: the
+  report lists every sequence that moved. See Procedures and functions that change data, and Triggers, below.
 
 A sample report, from the Quickstart below, is in
 [`docs/sample-report/`](https://github.com/relationaldev/sqlverify/blob/main/docs/sample-report/report.md). How the tool
@@ -257,15 +266,26 @@ object one verdict:
 | verdict | meaning |
 |---|---|
 | `SAME ON n` | a view: every one of its n rows agreed |
-| `NO DIFFERENCE IN n CALLS` | a function: none of the n calls made differed (each returned the same value on both sides, or raised an error on both). The report lists every call. Not a proof: other arguments may still differ |
+| `NO DIFFERENCE IN n CALLS` | a function, or a routine compared by its effects, its outputs or its rows (the entry's `compared_by` says which; procedures and functions that change data only with `--compare-effects` and `--source-is-a-copy`): no difference was found in the n calls made (each returned the same value on both sides, or, for a routine compared by its effects, had the same OUT values, result, returned rows and rows inserted, updated and deleted, or raised an error on both). The report lists every call. The function or routine is not shown to be the same: other arguments may still differ |
 | `DIFFERENT` | both ran, with the same number of rows and columns, and at least one value differs |
 | `SHAPE` | both ran, and the number of rows, the number of columns, the column names, or a column type that cannot hold the same value (a number against a text) differ |
-| `ERROR ON ONE SIDE` | one side raised an error where the other returned a result |
+| `ERROR ON ONE SIDE` | one side raised an error where the other returned a result: a view read, or, for a function, a procedure or a trigger's statement, at least one call or statement that failed on one side only while none differed otherwise. A call after which one server closed the connection twice (the second time in a new session) counts as an error on that side |
 | `UNDEFINED ON THIS DATA` | one side's own result changed when run again, or when run with another plan, on the same rows (the clock, a random value, an order the text leaves open). For a view, the columns that changed are set aside and named, and the other columns agree; when they do not, the view is `DIFFERENT` (or `SHAPE`) instead, with the set-aside columns named |
-| `CANNOT TELL` | nothing to compare, with the reason: both sides failed, a time limit was reached, or neither returned a row |
+| `CANNOT TELL` | nothing to compare, with the reason: both sides failed (for a routine: every call failed on both sides, and the reason gives the commonest error of each side), the calls or the read ran out of time, neither side returned a row, no call could be made (every argument tuple holds a value that does not fit a parameter), both sides returned more than 100000 rows, the source's result is longer than its SQL returns, or (a trigger's table) the table has no row. Neither a difference nor an agreement |
+| `NO DIFFERENCE IN n STATEMENTS` | a table and an event (insert, update or delete) compared by its triggers (only with `--compare-effects` and `--source-is-a-copy`): no difference was found in the n statements run on both sides (the same rows changed, in that table and in every table the triggers write, and the same errors). The triggers are not shown to do the same: other rows and values may still differ |
+| `ONE SIDE ONLY` | a table and an event whose triggers exist on one side only (none of the other side fires on the event; only with the two options): a difference by itself, whatever the statements showed, which the entry also gives |
+| `NO ERROR ON ONE SIDE IN n CALLS` | such a routine whose calls showed nothing but whether they raised an error: no call changed a row or handed back a value or rows, on either side, so only errors were compared, and none was raised on one side only. Weaker than `NO DIFFERENCE IN n CALLS`: what the routine does otherwise was not observed (the package variables it sets, named in its reason, are not compared). Counted with the objects with no difference found |
+| `DIFFERENT EFFECTS` | such a routine: at least one call did something else on the two sides (an OUT value, returned rows, a changed row, a row written on one side only, a write to another table); such a table and event: at least one statement did, or failed on both sides with errors of different classes ("a different error", Triggers below). Calls that failed on one side only are counted in its reason too |
 
 For every object that differs, is undefined or cannot be told, the report gives the evidence (the rows found on one side only, or the calls
-and the two results) and, where its cause table knows one, a likely cause.
+and the two results) and, where its cause table knows one, a likely cause. For a routine compared by its effects,
+outputs or rows, and for a trigger's table and event, only the five rules of the cause table that read such evidence
+apply: a text of multi-byte characters refused by a size counted in bytes on Oracle and taken by a size counted in
+characters on PostgreSQL (`oracle-byte-length-multibyte-text`), a number rounded to a declared scale on one side
+only (`port-numeric-scale-rounds-one-side`), a number beyond what Oracle's `NUMBER` holds
+(`oracle-number-range-edges`), the digits of a division shown by a number of long decimals
+(`oracle-number-division-digits`), and a key checked row by row on PostgreSQL (`pg-unique-key-checked-row-by-row`);
+see `docs/CAUSES.md`.
 
 Views are verified: the whole output of each view is compared, row by row. Functions are tested, never certified:
 every call made is listed, the optional model mode (below) looks harder, and a function with no difference in its
@@ -291,8 +311,13 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
 - It compares only what runs on the rows you have. A view that returns no row tells nothing (`CANNOT TELL`); a
   function is called with arguments taken from your data, the constants its own source compares its parameters
   with, and values chosen by the parameter's type (see How functions are called), not with every possible argument.
-- Functions: only scalar functions that change no data, decided by reading their source on both sides. Functions
-  that write (INSERT, UPDATE, DELETE, MERGE, COMMIT, sequences, DDL) or run dynamic SQL are left out and listed.
+- Functions: without the two options of the door, only functions that change no data, decided by reading their
+  source on both sides: scalar functions called from SQL, functions that only PL/SQL can call (an OUT or IN OUT
+  parameter, a cursor, a BOOLEAN on an Oracle server without SQL BOOLEAN) and functions that return rows (table
+  functions; see Procedures and functions that change data). Functions
+  that write (INSERT, UPDATE, DELETE, MERGE, COMMIT, sequences, DDL) or run dynamic SQL are left out and listed;
+  with `--compare-effects` and `--source-is-a-copy`, those that only INSERT, UPDATE, DELETE, MERGE or take a sequence
+  value are compared by their effects.
   On an Oracle source the rule is default deny: a function that reaches, directly or through any routine it calls,
   code whose effect the verifier cannot read (an Oracle-supplied routine that is not on the list in Oracle-supplied
   code below, a schema that is not read, a database link, a wrapped body) is left out and listed with the routine
@@ -302,22 +327,25 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   Functions that read the engine's own catalog (Oracle's dictionary views such as `USER_CONSTRAINTS` or `V$SESSION`,
   PostgreSQL's `pg_catalog` and `information_schema`, SQL Server's `sys` and `INFORMATION_SCHEMA`, Db2's `SYSCAT`
   and `SYSIBM`) are left out as not comparable, with the catalog named: two engines never hold their catalogs alike.
-  Stored procedures, triggers and table functions are not compared.
-- Packages: only Oracle packages are read, and of them only the functions their specifications declare are
-  compared. Their procedures, their private routines (defined in the body only), functions with an OUT or IN OUT
-  parameter, functions that take or return a PL/SQL-only type (a record, a collection declared in a package, a
-  cursor; BOOLEAN only on Oracle before 23ai), and functions that take or return a collection or object of a SQL type
-  created with `CREATE TYPE` (not one value) are listed with the reason, not compared. Db2 modules and the routines of other engines'
-  packages are not read.
+  Stored procedures and triggers are compared only with `--compare-effects` and `--source-is-a-copy`.
+- Packages: only Oracle packages are read, and of them only the routines their specifications declare are
+  compared. Their procedures are compared only with the two options of the door; their private routines (defined in
+  the body only), functions that take or return a record or a collection declared in a package, and functions that
+  take a collection or object of a SQL type created with `CREATE TYPE` (not one value) are listed with the reason,
+  not compared. Db2 modules and the routines of other engines' packages are not read.
 - Names: a pair of objects is found by the same name, by a rule for the functions of Oracle packages, or by a pair
   the mapping file gives. Columns are not mapped: a column renamed on the target still makes its table's stored
   columns differ and its view `SHAPE`.
-- It never writes to the source. On the target it writes only when you pass `--copy-rows`, and only into a
-  PostgreSQL target (copying into Oracle or SQL Server is not in this version). It still calls the source's
-  functions, inside transactions it rolls back, after deciding from their texts that they change no data; a rule
-  read from a text can be wrong. The safest way to run it against a source is with an account that may read the
-  application's tables and execute its functions but not change them (no INSERT, UPDATE, DELETE or other write
-  privilege on them), against a standby or a copy of the database rather than the production server.
+- Without `--compare-effects` and `--source-is-a-copy` it changes no data on the source. On the target it writes
+  only when you pass `--copy-rows`, and only into a PostgreSQL target (copying into Oracle or SQL Server is not in
+  this version). It still calls the source's functions, inside transactions it rolls back, after deciding from their
+  texts that they change no data; a rule read from a text can be wrong. The safest way to run it against a source
+  is with an account that may read the application's tables and execute its functions but not change them (no
+  INSERT, UPDATE, DELETE or other write privilege on them), against a standby or a copy of the database rather than
+  the production server.
+- With both options it writes on both sides, inside transactions it rolls back: give them only against a copy.
+  Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
+  could do what a rollback does not undo (see Known limits).
 - A change of type whose values agree (Oracle `NUMBER` against PostgreSQL `integer`) is a note, not a verdict.
 - The undefined-result test changes plans with session settings and query hints; it does not reorder rows on disk,
   so a result that depends only on the physical order of rows can go unnoticed.
@@ -362,10 +390,10 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--source URL`, `--target URL` | the two databases (both required) |
 | `--out DIR` | where `report.md` and `report.json` are written (required; made if missing) |
 | `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only) |
-| `--objects views,functions` | what to compare (default both) |
+| `--objects views,functions` | what to compare: `views`, `functions`, `procedures`, `triggers` (default views and functions; with `--compare-effects` also procedures and triggers, which need it) |
 | `--only REGEX`, `--exclude REGEX` | choose objects by name (repeatable) |
-| `--call-timeout 30`, `--statement-timeout 120` | seconds per function call and per view read |
-| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing and call nothing; `report.md`, which lists every pair (source object, target object, how it was found), the objects left without a counterpart and the mapping file's entries, is printed and the exit code is 0 |
+| `--call-timeout 30`, `--statement-timeout 120` | seconds per call (of a function, procedure or trigger statement) and per view read; a routine 3 of whose calls reach the call timeout gets no further call (When calls keep running out of time, below) |
+| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing and call nothing; `report.md`, which lists every pair (source object, target object, how it was found; a standalone procedure with whether it would be compared, which needs the two options of the door), the objects left without a counterpart and the mapping file's entries, is printed and the exit code is 0 |
 | `--mapping FILE` | a mapping file (TOML) of names that differ between the two sides (see Names that differ, below) |
 | `--package-naming auto` | how the target names the functions of Oracle packages: `schema`, `dollar`, `underscore`, `double-underscore`, or `auto` (default: detected per package) |
 | `--time-zone UTC` | the session time zone set on both sides before anything is read or called: `UTC` (default), an offset (`+05:30`; a negative one written with an equals sign, `--time-zone=-05:00`, so that it is not taken for an option) or a region name (`Europe/Paris`) that both engines know; recorded in both reports |
@@ -374,6 +402,9 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--exit-on-new` | the exit code is 1 only for a difference that is new or changed since the previous report (`--previous` or `--recheck`) and is not accepted |
 | `--recheck REPORT` | run only the objects that were not in agreement in that `report.json`; it is also the previous report unless `--previous` names another |
 | `--write-acceptance FILE` | after the run, write an acceptance file with one entry per difference not accepted, each with an empty reason; FILE must not exist |
+| `--compare-effects` | also compare procedures, functions that change data and triggers, by their effects: every call or statement runs on both sides inside a transaction that is rolled back (needs `--source-is-a-copy`; see Procedures and functions that change data, and Triggers) |
+| `--source-is-a-copy` | state that the source is a copy of the database that may be written to (needs `--compare-effects`); one of the two without the other is exit code 2 |
+| `--effects-max-rows 100000` | with the two options: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
 | `--version` | prints `sqlverify 0.2.0` and stops |
@@ -386,10 +417,14 @@ When the run ends, one line is printed, for example:
 sqlverify: 12 views, 3 functions compared; 2 differ (1 with a named cause); 1 undefined on this data, 1 cannot tell; 0 left out; exit code 1; reports in out
 ```
 
-"compared" counts the objects run on both sides. "differ" counts the objects `DIFFERENT`, `SHAPE` or `ERROR ON ONE
-SIDE` (the ones that make the exit code 1), and "with a named cause" how many of them have a cause from the cause
+"compared" counts the objects run on both sides. "differ" counts the objects `DIFFERENT`, `SHAPE`, `ERROR ON ONE
+SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY` (the ones that make the exit code 1), and "with a named cause" how many of them have a cause from the cause
 table. The objects `UNDEFINED ON THIS DATA` and `CANNOT TELL` are counted apart: they are neither differences nor
-agreements. "left out" counts the objects listed in the report's Left out section.
+agreements. "left out" counts the objects listed in the report's Left out section. After the count of objects that
+differ come, when not zero, how many of them differ only in calls at the edges of the number types and how many only
+in calls that pass an empty string (When numbers reach the edges of the number types; Text, NULL and the empty
+string), for example `37 differ (20 with a named cause; 3 only at number edges; 1 only with an empty string)`; the
+report's Result says the same.
 
 With `--accept` the line also says how many of the objects that differ are accepted and how many are not, and, when
 the file states tolerance rules, how many objects agree only under them; with `--previous` or `--recheck`, how many
@@ -403,9 +438,9 @@ Exit codes:
 
 | exit code | without `--exit-on-new` | with `--exit-on-new` |
 |---|---|---|
-| **0** | no object differs (`DIFFERENT`, `SHAPE` or `ERROR ON ONE SIDE`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
+| **0** | no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
 | **1** | at least one object differs and no entry accepts it | at least one object differs, is not accepted, and is NEW, CHANGED or APPEARED since the previous report |
-| **2** | the run could not be made: a connection failed, a wrong argument or combination of options, an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
+| **2** | the run could not be made: a connection failed, a wrong argument or combination of options (`--compare-effects` without `--source-is-a-copy`, or the reverse), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
 
 Without `--accept` no object is accepted and no rule is in force, so the exit code is that of version 0.1.0: 1 when
 an object differs. `UNDEFINED ON THIS DATA` and `CANNOT TELL` never make the exit code 1; read them in the report.
@@ -452,9 +487,16 @@ Then each parameter is given, in turn, these values:
   documents, in this order: `<a/>`, `<a>1</a>` and `<r k="v"><a>1</a><b>2</b></r>` (a root with two children and an
   attribute; `functions.XML_DOCS`). Without them such a function is called only with values that are not XML, fails on
   both sides on every call, and cannot be told. They are fixed values of the tool; the function's notes name the
-  parameters.
+  parameters;
+- for a number, within the derived calls below: numbers inside the ranges its texts compare it with, at one decimal
+  more than a declared scale, and with 20 and 30 decimals (When numbers have a scale); and numbers at the edges of the
+  engines' number types (When numbers reach the edges of the number types).
 
-Then, beyond the limits below, at most 60 further calls are derived, in a fixed order (`functions.MAX_DERIVED`):
+Then, beyond the limits below, further calls are derived, in a fixed order, each derived source with calls of its own
+(the derived sources, below: the values built around the texts' literals and the days of the data here; text at
+declared or boundary lengths; numbers inside ranges, at a declared scale or with long decimals; numbers at the edges
+of the number types): for a function at most 60 calls a source (`functions.MAX_PER_SOURCE_FUNCTION`, the bound the
+sources shared before each had its own), never taken from another source:
 
 - for a text parameter, from the function's own text on either side: every string literal it uses to search, split,
   compare or replace (an argument of `INSTR`, `SUBSTR`, `REPLACE`, `TRANSLATE`, a `REGEXP_` function, `STRPOS`,
@@ -490,13 +532,17 @@ PostgreSQL `date` takes no time of day) and is reported as one; the others are n
 
 No call passes a number of more than 38 significant digits: Oracle would receive it rounded and PostgreSQL exact, so
 the two engines would be called with different values. Such a call is not made, and the function's notes say how many.
+A number beyond what a parameter's type holds on either side (on Oracle 1E126 or more, or below 1E-130 other than
+zero) is not passed either: outcome `not_fit`, "more than the source's number type holds" or "less than the source's
+number type holds" (When numbers reach the edges of the number types).
 
 When these values make at most 200 combinations, every combination is called. Otherwise each parameter takes each
 of its values while the others keep the values of the first tuple (and of the next tuples while fewer than 40 calls
 are made), plus the calls in which every parameter takes the same kind of value at once (all NULL, all empty strings
 and zeros, ...). While a function has fewer than 40 calls, each parameter in turn takes further values of its type
 (more numbers, texts and dates of the same sorts). A function gets at least 40 calls where its parameters allow (a
-function without parameters gets one), and at most 240, plus at most 60 derived ones (above); calls not made because
+function without parameters gets one), and at most 240, plus at most 60 from each of the five derived sources (above:
+at most 540 calls in all); calls not made because
 an argument does not fit are not counted in these limits. Every call runs
 inside a transaction that is rolled back right after the fetch, with a time limit, and is made twice; a function
 whose result changes between the two calls is `UNDEFINED ON THIS DATA`, unless a call shows a stable difference: both
@@ -508,15 +554,154 @@ such call carries `stable_difference`). The calls whose values merely changed ar
 the first pass over all of the function's tuples; for a function whose text reaches a clock or a random value (see
 Objects that reach a clock or a random value, below) the second pass starts more than one second after the first
 ended. A call in which one side fails because its
-character result is longer than its SQL returns, while the other side returns that longer value, is set aside
-(outcome `too_long`) and not compared: Oracle, called from SQL, raises ORA-06502 at the function's `RETURN` for a
-`VARCHAR2` of more than 4000 bytes (32767 under `MAX_STRING_SIZE = EXTENDED`, read on connecting), so the source's
-result was never seen. The verifier tells this from an overflow inside the function by the line of Oracle's error
-stack: the call is set aside only when the error is raised at a line of the function's own text that holds `RETURN`.
-A function judged on its other calls says how many were set aside; when no other call can be judged it is
-`CANNOT TELL`, with the reason "the source's result is longer than its SQL returns". The report lists every call
+character result is longer than its SQL returns, while the other side returns that longer value, is made again on
+that side, both reads, from a PL/SQL block of the tool's own, where a `VARCHAR2` result of up to 32767 bytes comes
+back, and then compared (the call is marked `through_plsql` in `report.json`, and its statement is the block): Oracle,
+called from SQL, raises ORA-06502 at the function's `RETURN` for a `VARCHAR2` of more than 4000 bytes (32767 under
+`MAX_STRING_SIZE = EXTENDED`, read on connecting). The verifier tells this from an overflow inside the function by
+the line of Oracle's error stack: only an error raised at a line of the function's own text that holds `RETURN`
+counts. Only when the block fails the same way (a result of more than 32767 bytes) is the call set aside (outcome
+`too_long`) and not compared. A function judged on its other calls says how many were set aside; when no other call
+can be judged it is `CANNOT TELL`, with the reason "the source's result is longer than its SQL returns". The report lists every call
 made, for every function, with both results. After the calls every table is checked again on both sides, and the report says whether
 any changed.
+
+### When calls keep running out of time
+
+Every call has the time limit `--call-timeout` (30 seconds by default); a call that reaches it is not a result and is
+not counted either way (outcome `limit`). A routine whose calls are slow for some arguments (a loop over a large
+"window" value) would otherwise wait out the limit on every such call, on both sides, and hold up the run. So when the
+calls of one routine have run out of time 3 times (`timeouts.TIMEOUTS_TO_STOP`, a constant, not an option), on either
+side, counted together, no further call is made to that routine in the run: neither the calls left in the first pass,
+nor the second runs, nor the calls through PL/SQL, nor the calls the model mode proposes (a function stopped is not
+sent to the proposer). This holds for functions, for procedures and functions compared by their effects, outputs or
+rows (cursor routines and table functions among them), and for the statements of a table and event compared by its
+triggers. A call that ran out of time on one side and was then not made on the other has the outcome `limit`. Only a
+time limit counts: a lost connection is a limit too, and does not.
+
+The calls not made are listed with the outcome `not_made_time_limit` (each side shown as not called), counted in the
+routine's record (`calls_not_made_time_limit` in `report.json`: the calls not made, the calls that ran out of time,
+the second runs not made, the limit and why) and in its reason, for example "10 calls: 10 returned the same value on
+both sides, 0 raised an error on both sides; 2 more reached the time limit and are not counted; 28 more were not made:
+3 calls ran out of time (--call-timeout 2 s), so no further call was made; the second runs of 20 made once were not
+made either". The verdict rests on the calls that were made, as without the stop; the calls made only once were not
+read a second time, so a value that changes between two reads may not be seen. When no call could be compared because
+the calls ran out of time, the routine is `CANNOT TELL`, with the reason "the calls ran out of time: 2 reached the time
+limit on one side or both (--call-timeout 30 s) and 38 more were not made". The verbose log line of the routine ends
+with `stopped=after 3 time limits, 38 calls not made`, and the run's summary counts the routines stopped
+(`summary.routines_stopped_time_limit`, `summary.calls_not_made_time_limit`, and a line under Result in `report.md`).
+
+The calls of a routine are made in turns over the sources of their values (from the data, the data's days, built
+around a literal of the texts, the fixed values of the tool; `functions.in_turns`), one of each source at a time, and
+listed in the order they were built; the statements of a table and event in turns over their kinds. So the first
+calls made, before any stop, are spread over the sources: slow values of one source (the tool's large numbers, say)
+cannot use up the 3 time limits before the values of the data are tried. A timed-out call leaves the session usable
+for the next one (on Oracle, python-oracledb's thin mode interrupts the call and keeps the session; on PostgreSQL the
+statement is cancelled and the transaction rolled back), and, compared by its effects, leaves nothing behind: the run
+is rolled back and the guard checks its transaction as for any call.
+
+### When the server closes the connection
+
+When a call ends because one server closed the connection (an internal error that ends the session, a terminated
+session), the engine opens a new session, as before, and the tool makes that same call once more on that side in it
+(the server rolled the dead session's transaction back, so nothing of the lost call remains; compared by its effects,
+the guard and the rollback hold as for any call). Closed again: the call failed on that side, with the error "the
+server closed the connection during the call, twice (the second time in a new session): " and the driver's message;
+it counts as any error does (`ERROR ON ONE SIDE` when the other side completed the call or failed otherwise, an error
+on both sides when both lost the connection twice) and is in the evidence. When the second try completes, its result
+is used and the call's note says that the first try lost its connection. This holds for every kind of call: functions,
+the calls through PL/SQL, routines compared by their effects, outputs or rows, and trigger statements. A lost
+connection is never a time limit (When calls keep running out of time). When a new session cannot be opened, the run
+stops with exit code 2, as before.
+
+### When text is long
+
+Some differences show only with long or multi-byte text: Oracle fails when a text built in PL/SQL passes 32767
+bytes, and a variable declared `VARCHAR2(2000)` under byte length semantics refuses 1001 two-byte characters that a
+PostgreSQL port accepts. So a text parameter, of a function or of a routine compared by its effects, also takes text
+at the lengths its source declares (`lengths`, origin *text at a declared or boundary length*): for each size N
+declared for a character type in the routine's source (its parameters' types, the columns behind `table.column%TYPE`,
+its local variables, the variables of its package) and for each character column of the tables it can write, read
+from both catalogs (on Oracle counted in bytes unless the column was declared in `CHAR`, `CHAR_USED`; on PostgreSQL
+in characters), at most 6 sizes (those of the columns the routine writes first, then those of its own text, then the
+others, each the smallest first): N one-byte characters, then, when the source counts lengths in bytes (Oracle's
+`NLS_LENGTH_SEMANTICS` BYTE, or a declaration in `BYTE`) in a multi-byte character set (AL32UTF8), floor(N/2) + 1
+two-byte characters, then N + 1 one-byte characters; and after every size the boundaries 4000 and 4001, 32767 and
+32768 one-byte characters and 16384 two-byte characters. Each value is tried in each text parameter before the next
+value. These calls are a derived source of their own, with calls of their own on top of the others: at most 12 a
+routine compared by its effects (`functions.MAX_PER_SOURCE`), at most 60 a function; a value that does not fit counts
+against nothing, the next value takes its place. A value the call path cannot carry is not made (outcome `not_fit`): on
+Oracle a text of more bytes than SQL takes (4000, or 32767 under `MAX_STRING_SIZE = EXTENDED`) for a call from SQL, or
+more than 32767 bytes for a call from a PL/SQL block (a CLOB parameter takes any length). A long text is written as a
+literal in pieces joined by `||`. Every report shows such a value in short form, `'a' x 32767` (or `'é' x 1001`), never
+written out in full, in the arguments, the results and the statements alike. The values at the declared sizes come
+before the general boundaries, so that they are tried first: a procedure with a number and a text parameter writing
+one `VARCHAR2(10 BYTE)` column, run on the tests' fixture, listed 8 such calls: 6 made (10 one-byte characters, 6
+two-byte characters, 11 one-byte characters, then 4000, 4001 and 32767) and 2 not made, the call path not carrying them
+(32768 one-byte and 16384 two-byte characters); and a procedure writing a `VARCHAR2(200 BYTE)` column, with every
+derived source active, made 101 two-byte characters, which fail on Oracle only. The statements run to compare a table's triggers take the sizes of the table's character columns the same
+way (at most 3 columns). On PostgreSQL a text is cast to its type without the length (`varchar`, `bpchar`), since an
+explicit cast to `varchar(10)` cuts a longer text where the column would refuse it.
+
+### When numbers have a scale
+
+A rate that the code accepts only strictly between two literals (greater than 0, less than 0.5), kept in a `NUMBER` on
+the source and in a `numeric(5,2)` on the target, is rounded on one side only when it has three decimals. So a numeric
+parameter, of a function or of a routine compared by its effects, also takes (`scales`, origin *a number inside a
+compared range or at a declared scale*): between each pair of adjacent numeric literals that the texts of either side
+compare it with or bound it by, values strictly inside, the midpoint and values with 1, 3 and 5 decimals (0.25, 0.2,
+0.186 and 0.18568 between 0 and 0.5); and, for each scale s declared for a numeric type in either side's texts or in the
+columns the routine writes (those declared on one side only first, at most 3), values with s + 1 decimals whose last
+digit is 4 and 5, rounding down and up (0.194 and 0.195 for a scale of 2), inside those ranges when there are any, else
+next to a value from the data (or 1). After these come long decimals: values with 20 and 30 decimals, within 38
+significant digits, strictly inside each of those ranges, or, without one, next to a value from the data (or 1):
+1.37135791357913579136 and 1.371357913579135791357913579136 next to 1. A division by such a number keeps 38
+significant digits on Oracle and, on PostgreSQL, as many decimals as its operands carry (at least 16), often fewer
+digits; for a routine compared by its
+effects such a call names the cause `oracle-number-division-digits` when its two results agree to 12 significant
+digits and differ beyond (`docs/CAUSES.md`). They are a derived source of their own, with calls of their own (at most
+12 a routine compared by its effects, 60 a function), never taken from another source.
+
+### When numbers reach the edges of the number types
+
+Oracle's `NUMBER` holds numbers from 1E-130 to just under 1E126 in magnitude (the largest is 38 nines times 10^88,
+9.9999999999999999999999999999999999999E125); PostgreSQL's `numeric` holds far more. A routine that computes past
+Oracle's limit fails there with numeric overflow (ORA-01426) in SQL, gets an infinity in PL/SQL arithmetic (read back
+as 1E126), or reads zero below 1E-130, where PostgreSQL keeps the value. So a numeric parameter, of a function or of a
+routine compared by its effects, also takes (`functions.NUMBER_EDGES`, origin *a number at the edges of the engines'
+number types*), in this order, each positive and then negative, the parameters in turns: the largest number `NUMBER`
+holds, 1E-130, 1E40, 1E125, 1E39, 1E38 and 1E-40, after 1E126 and 1E-131 (not made where a side's type cannot hold
+them, below, and then taking no call). They are a derived source of their own, with calls of their own (at most 12 a
+routine compared by its effects, 60 a function), never taken from another source. Oracle is given such a number in exponent form (`1E125`, `-1E-130`), as it reads one; written in
+digits, 0.000...1 with 131 decimals is misread by Oracle's parser as -9E-129, and the tool never writes it so.
+
+A value that the parameter's type on either side cannot hold is no value of the routine's domain: the call is not
+made, on any call path (from SQL, from a PL/SQL block, a routine compared by its effects, a trigger's statement), and
+is listed with the outcome `not_fit` and the reason "more than the source's number type holds (NUMBER holds magnitudes
+below 1E126)" or "less than the source's number type holds (NUMBER holds no magnitude below 1E-130 but zero)" (or the
+target's, for a PostgreSQL `numeric` past its own limits). So for an Oracle `NUMBER` (or `FLOAT`, or any Oracle number
+type but `BINARY_DOUBLE` and `BINARY_FLOAT`) against a PostgreSQL `numeric`, 1E126 and 1E-131 and their negatives are never
+passed; the others are. A parameter that cannot take a value for another reason is not called with it either: an
+integer type (`PLS_INTEGER`, `bigint`: outside its range, or a fraction), a PostgreSQL `real`, an Oracle
+`BINARY_DOUBLE` or `BINARY_FLOAT` (the tool writes numbers as `NUMBER` literals). A trigger's table gets at most 2
+statements a table and event (`functions.MAX_EDGES_PER_TABLE_EVENT`) that write such a number into a numeric column
+that is not a key, the columns the triggers read first, the positive values first, each only where both sides'
+columns hold it as written (within Oracle's range, no more whole digits and no more decimals than either declares).
+
+A difference these numbers then show is one of the routine itself: it computes past what one engine's type holds. It
+shows in almost any routine that multiplies or divides a number, whether the application ever meets such a number or
+not. So that it does not hide the rest:
+
+- an object where, in the calls made (or statements run), every call not in agreement passes such a number is flagged
+  `differs_only_at_number_edges`; its reason says "in the calls made, only calls that pass a number at the edges of
+  the engines' number types differ", `summary.differ_only_at_number_edges` counts such objects that differ, and the
+  summary line, the report's Result, the sign-off summary and its line of each object not accepted show it. The flag is
+  a statement about the calls made: values never tried may still differ;
+- the cause `oracle-number-range-edges` is named when a call with such a number shows Oracle's side passing its limit:
+  numeric overflow on the source only, an infinity on the source against another number, or zero on the source
+  against a number below 1E-130 on the target (`docs/CAUSES.md`);
+- the tolerance rule `number_edges_set_aside` (Tolerance rules), off unless the acceptance file turns it on, sets such
+  calls and statements aside when they are not in agreement: the verdict rests on the other calls.
 
 ### When a view's result changes between two reads
 
@@ -597,10 +782,12 @@ With an Oracle source, every routine that a package specification declares is ac
 function is compared, under the same rules as a standalone function, or listed as left out with one reason; the
 routines that only the package body defines are listed as private to the package body. Oracle's own catalog
 (`ALL_PROCEDURES`, `ALL_ARGUMENTS`) says which routines are public and gives their parameters, types, modes and
-defaults; the texts are read from `ALL_SOURCE`. A function is left out, with the first reason that holds, when it is a
-procedure (procedures are not compared in this version), a pipelined table function, has an OUT or IN OUT
-parameter, takes or returns a PL/SQL-only type (a record, a collection declared in a package, a cursor; BOOLEAN only
-where SQL cannot pass it, see below), a collection or object of a schema-level SQL type (created with `CREATE TYPE`,
+defaults; the texts are read from `ALL_SOURCE`. A procedure, a pipelined table function, a function with an OUT or IN
+OUT parameter, one that takes or returns a cursor or (where SQL cannot pass it) a BOOLEAN, and one that changes data
+are compared by Procedures and functions that change data, below (a procedure, and a function that changes data,
+only with `--compare-effects` and `--source-is-a-copy`; otherwise each is left out with the reason it had before).
+A function is otherwise left out, with the first reason that holds, when it takes or returns a PL/SQL-only type (a
+record or a collection declared in a package), a collection or object of a schema-level SQL type (created with `CREATE TYPE`,
 listed in Oracle's type catalog: the reason names it so) or another type that is not one value of SQL, its package does not compile or has no body, it has no
 counterpart on the target, it is an overload that cannot be paired or called without doubt, its counterpart does not
 return one value, it changes data or runs dynamic SQL, it reaches code whose effect is unknown, or it reads the
@@ -731,6 +918,372 @@ sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql:/
           --mapping mapping.toml --plan-only --out plan/
 ```
 
+## Procedures and functions that change data
+
+Until this version sqlverify called only code that changes no data. Comparing what a procedure does means running it,
+and running it writes. So this part runs only behind one door, and every call is rolled back and guarded.
+
+### The door: two options, both required
+
+```sh
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
+          --compare-effects --source-is-a-copy --out effects/
+```
+
+`--compare-effects` asks for the comparison by effects; `--source-is-a-copy` states that the source is a copy that
+may be written to. One without the other (or `--effects-max-rows`, `--objects procedures` or `--objects triggers`
+without both) stops the run before anything connects, with exit code 2 and the reason. Without them nothing that
+changes data is called, on either side: procedures are not called (standalone procedures are not listed, as before;
+package procedures are listed as left out), no statement is run on a trigger's table, functions that change data
+stay left out with the reason they had, and on a PostgreSQL source the session stays read only. With them,
+`--objects` takes `procedures` and `triggers` too, and is `views,functions,procedures,triggers` unless you name
+fewer.
+
+Why two options and not one: comparing what a routine does means running it on the source as well as on the target,
+and every such call writes, inside a transaction that is then rolled back. The first option asks for that comparison;
+the second is a statement about the database you point it at, which the tool cannot check for itself: that the source
+is a copy, so that a routine whose text the rules misread, or a sequence that moves for good, does no harm to a
+database anyone depends on. Neither is assumed from the other.
+
+### Which routines, and which are never called
+
+Routines are paired as functions are: standalone ones by name and the `[functions]` table of the mapping file
+(which pairs standalone procedures too), those of Oracle packages under the package's naming convention and
+`[package_functions]`. A procedure on one side may be a function on the other (converters turn a procedure with OUT
+parameters into a function with OUT parameters, or into a function whose result is its one OUT parameter): the pair
+is made and the record says so (`pairing_note`). Parameters are mapped by name (without prefixes such as `p_`), else
+by position when both sides have as many; an OUT parameter may be ported as an IN OUT one (given NULL). A function
+with OUT parameters ported with one more OUT parameter for its result is paired so too.
+
+Two more ports are read when the parameters do not correspond one for one (`effects.port_shapes`), each said in the
+record's `pairing_note` and in the report ("Paired: ..."): a `REF CURSOR` (an OUT parameter, or a function's result)
+may be the rows a set-returning function returns (`RETURNS TABLE` or `SETOF`), when the other parameters correspond
+and the target has no OUT parameter: the cursor's rows are compared with the function's rows; and two or more OUT
+parameters of a procedure (none a cursor) may be the columns of the one row a set-returning function returns, when
+the other parameters correspond and the target names as many columns: each OUT value is compared with the column of
+its name (without prefixes such as `p_`), else of its position; a call that returns no row gives NULL for each, one
+that returns several rows differs. A target that fits two ways, or two targets of the name that fit, are never paired
+on a guess: the routine is left out with that reason.
+
+`--plan-only` lists the standalone procedures paired, each with whether it would be compared (with the two options)
+or not (without them); its plan summary counts them. Procedures found on one side only are listed in Unmatched
+objects, with the nearest name, in a run with the two options and with `--plan-only` (without the options a run
+reports what it reported before, and pairs no standalone procedure).
+
+What each routine reaches is read from texts: its own, every unit it names (to any depth; for a routine of an Oracle
+package, the package routines and initialisations it reaches), the triggers of every table it can write and what
+they name, and the tables that a foreign key with `ON DELETE` or `ON UPDATE` `CASCADE`, `SET NULL` or `SET DEFAULT`
+makes it write. A routine is **never called, whatever the options**, and is listed with the text that holds the
+reason, when anything it reaches (`writes.forbidden`):
+
+- can end or leave the transaction: `COMMIT`, `ROLLBACK` (`ROLLBACK TO` a savepoint stays inside it and is allowed),
+  `PRAGMA AUTONOMOUS_TRANSACTION` (a trigger's too);
+- runs DDL (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `RENAME`, `COMMENT ON`, `ANALYZE`: on Oracle
+  each commits) or `ALTER SESSION` (a setting the rollback does not undo);
+- runs dynamic SQL: when its text is built at run time, what it runs cannot be read; when it is a fixed literal of
+  the source (`EXECUTE IMMEDIATE 'TRUNCATE TABLE t'`), the reason quotes it (shortened) and the routine is left out
+  all the same, since the tool does not read a statement given as text;
+- acts outside the database: on Oracle by the default deny of Oracle-supplied code (`DBMS_SCHEDULER`, `DBMS_JOB`,
+  `UTL_FILE`, `UTL_HTTP`, `UTL_SMTP`, `UTL_MAIL`, `DBMS_AQ`, `DBMS_PIPE` and every routine not on the list of
+  Oracle-supplied code, with one addition for this comparison only: the writing routines of `DBMS_LOB`, `WRITE`,
+  `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM`, `CONVERTTOCLOB`, `CONVERTTOBLOB`, `OPEN`, `CLOSE`, which change a LOB
+  only through the transaction, `writes.EFFECTS_ALLOWED`); on PostgreSQL `dblink`, the server's files, session-level
+  advisory locks, actions on other sessions, and `COPY` to or from a file or a program.
+
+A routine is also left out, with the reason, when it writes a name the catalog cannot place as a table of the
+schemas read (a view without an `INSTEAD OF` trigger, a table of another schema, a name over a database link: the
+tool cannot tell which rows it changes), writes a table of more than `--effects-max-rows` rows (default 100000; the
+rows are counted once), reads or writes a table whose rows are not the same on both sides (Same rows first), has a
+parameter of a type a PL/SQL block cannot hold and hand back (a record, a collection, an object), or has no
+counterpart or a doubtful one. Comparing by effects is implemented for Oracle and PostgreSQL only.
+
+### How a routine is called and what is compared
+
+On Oracle every routine is called from a PL/SQL block of the tool's own: IN arguments written as literals and given
+by name, each OUT or IN OUT parameter a local variable (an IN OUT one starting with its value) handed back after the
+call through a bind variable, a function's result likewise, a BOOLEAN handed back as 1 or 0, a `REF CURSOR` fetched at
+once (with a bound: Rows without end, below). Before each call the session's package state is reset (`DBMS_SESSION.RESET_PACKAGE`). On PostgreSQL a procedure
+is called with `CALL` (an OUT parameter given as a typed NULL), a function with `SELECT * FROM f(...)` (its OUT
+parameters, its columns or its one value); a `refcursor` among the results is fetched (`FETCH 100001`, never
+`FETCH ALL`) inside the transaction, and a set-returning function's rows are read as rows.
+
+For each call, on each side, the tool compares: the OUT and IN OUT values, the result, the rows of each cursor (an
+Oracle cursor against a PostgreSQL `refcursor` or set-returning function), the error when one side fails, and the
+rows the call inserted, updated and deleted in every table its texts can write. Changed rows are captured by reading
+each such table whole inside the call's transaction before the call (once: every call is rolled back, so the rows
+before are the same each time) and again after it: a table with a primary key is compared by key (a key only after
+is an inserted row, only before a deleted one, in both with other values an updated one, compared by its values
+after), a table without one as a multiset of whole rows (an update shows as one row deleted and one inserted). The
+two sides' changed rows are then compared per table, as a view's rows are (multisets, values across types, the float
+tolerance and, with an acceptance file, the tolerance rules), each row with its kind of change; the columns compared
+are those both tables hold, by name. A row written on one side only, a different value, a write to a table that the
+other side does not write: each is a difference, shown with the call, the table, the row (its key among its values),
+the column and both values.
+
+Arguments come from the same places as for functions (How functions are called): the data, the constants of the
+texts, NULL and the values by type, over the IN and IN OUT parameters; a parameter also matches a primary key
+column named after it (`p_order` and `ORDER_ID`) or the one-column primary key of a table named after it
+(`p_customer` and `CUSTOMERS.ID`), so that its values are keys that exist. A parameter that no column name matches
+also matches a column that the routine's own text, on either side, compares it with or sets from it (`col = p`,
+`TRUNC(col) = TRUNC(p_day)`, `e.col = p_day::date`, and `<>`, `<`, `>`, `<=`, `>=`, `LIKE`; a column of a table the same
+text names; `functions.compared_columns`): it then takes that column's values, and for a date its earliest and latest
+day and days of it as they stand and at midnight, as a function's parameter named after the column would. A routine
+compared by its effects gets at most 40 calls from the data and the tool's fixed values (and the constants its texts
+compare a parameter with; `effects.MAX_EFFECT_CALLS`), taken in turns over those sources, one of each at a time; and
+each derived source makes at most 12 calls of its own on top (`functions.MAX_PER_SOURCE`): the values built around
+the texts' literals, the days of the data, text at declared or boundary lengths, numbers inside ranges, at a scale or
+with long decimals, numbers at the edges of the number types. No source takes a call from another, and a value that
+does not fit (`not_fit`) counts against nothing: at most 100 calls a routine (`effects.MAX_ROUTINE_CALLS`), each made
+twice on each side, so at most 400 runs of the routine, each with the reading of the tables it writes. The others
+(below) every call a function would get. The calls are
+made in that same turn order (When calls keep running out of time, above).
+
+**Where the values come from.** Every call, of a function or of a routine compared by its effects, outputs or rows,
+is labelled with the source of its arguments (`values_from` in `report.json`, and per routine `calls_by_origin`). A call
+whose arguments come from several sources takes the first of them in the order length, number, number at the edges,
+fixed value, literal, data at midnight, data:
+
+| label | the values |
+|---|---|
+| *from the data* | call sites and columns matching the parameter's name; a key column named after it, or a column its texts compare it with; the earliest and the latest date; a day of the data as it stands |
+| *from the data at midnight or another time of day* | a day of the data moved to midnight, or to 12:30:00 |
+| *built around a literal of the function's text* | a constant the texts compare the parameter with (a number also one below and one above), a package constant read as its literal, a value built around a piece of text the texts search for, split at or replace |
+| *text at a declared or boundary length* | N and N + 1 one-byte characters, floor(N/2) + 1 two-byte characters, and the boundaries (When text is long, above) |
+| *a number inside a compared range, at a declared scale or with long decimals* | values inside the ranges the texts compare the parameter with, at one decimal more than a declared scale, and with 20 and 30 decimals (When numbers have a scale, above) |
+| *a number at the edges of the engines' number types* | the largest number Oracle's `NUMBER` holds, 1E-130, 1E40, 1E125, 1E39, 1E38, 1E-40 and their negatives; 1E126 and 1E-131, listed as not made where a side's type cannot hold them (When numbers reach the edges of the number types, above) |
+| *a fixed value of the tool* | NULL, the values by type, further values of a kind, the edges of a narrower integer type, the small XML documents |
+| *proposed* | a call the model mode's proposer gave (functions only) |
+| *no arguments* | the one call of a function without parameters |
+
+A trigger's statement is labelled with its kind instead (`update itself`, `update one column`, `insert`, `delete`,
+`update a column the triggers read`, `insert a value the triggers read`, `update a column at its declared size`,
+`insert a column at its declared size`, `update a column to a number at the edges of the number types`, `insert a
+number at the edges of the number types`, `update several rows at once`, `update a key column over several rows`), and
+its own label says which value it writes and where that value comes from.
+
+**The limits of one routine**, all constants of the tool except the two options named:
+
+| limit | value |
+|---|---|
+| calls of a function compared by its values | at least 40 where its parameters allow (one without parameters gets one), at most 240, plus at most 60 from each of the five derived sources (`functions.MAX_PER_SOURCE_FUNCTION`): at most 540 (How functions are called) |
+| calls of a routine compared by its effects | at most 40 from the data and the fixed values, in turns (`effects.MAX_EFFECT_CALLS`), plus at most 12 from each of the five derived sources (`functions.MAX_PER_SOURCE`): at most 100 (`effects.MAX_ROUTINE_CALLS`), each made twice on each side |
+| statements of a trigger's table and event | at most 80 (`triggers.MAX_STATEMENTS`), plus at most 12 at the declared sizes of character columns and 2 numbers at the edges: at most 94 |
+| runs of each call or statement | two on each side; the second pass starts more than a second after the first always for a routine compared by its effects and a trigger's statement, and for a function only when its texts reach a clock |
+| time limit of one call or statement | `--call-timeout`, 30 seconds by default (for a routine that returns rows, held by the wall clock over all its fetches) |
+| time limits before the routine is stopped | 3, counted over both sides (`timeouts.TIMEOUTS_TO_STOP`); the calls left are not made |
+| rows held of one call | 100000 (`engines.base.MAX_CALL_ROWS`), fetched in batches of 2000 |
+| rows of a table read before and after a call | `--effects-max-rows`, 100000 by default; a larger table leaves its writers out |
+| a connection the server closes | the call is made once more in a new session; closed twice, it is an error on that side |
+
+A call never made is not counted among the calls of a reason: "1 of 38 calls differ" counts the calls made, and the
+reason says how many more were not made, because an argument does not fit its parameter or because the routine was
+stopped.
+
+### Values that differ by nature
+
+Every call is made twice on each side, each run in its own rolled-back transaction, the second pass more than a
+second after the first (`effects.PASS_GAP_S`). A sequence does not roll back, so the second run takes later numbers;
+a clock moves. What changes between the two runs of the same call on one side (a column of changed rows, an OUT
+value, a column of returned rows) is set aside, for every call and on both sides, and named in the record
+(`by_nature`, with why) and in the reason. So are, even when two close runs show the same value: the columns that a
+text feeds from a clock, a random value or a sequence's next value (`INSERT ... VALUES` and `UPDATE ... SET` by
+position, `:NEW.c :=` in a trigger, an OUT parameter assigned one), the columns whose default does, and identity
+columns (`writes.fed_by_nature`). A call whose two runs on one side differ otherwise (an error once, another number of
+changed rows) is not repeatable and is not counted, except an error on the same one side in both runs.
+
+### The guard, and what a rollback does not undo
+
+Each call runs in a transaction opened for it. On Oracle the session first refuses COMMIT and ROLLBACK inside PL/SQL
+(`ALTER SESSION DISABLE COMMIT IN PROCEDURE`: a routine that tries fails with ORA-00034, which is then its result);
+the transaction is made to exist and its id read (`DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(TRUE)`). On PostgreSQL the
+transaction is made writable (`SET TRANSACTION READ WRITE`) and its id read (`pg_current_xact_id()`); a procedure's
+COMMIT fails inside a transaction the client opened, and each call runs after a savepoint, so that a call that fails
+undoes only its own work, as on Oracle. After every call, before the rows are read again and the transaction rolled
+back, the tool reads the id of the transaction in force (`LOCAL_TRANSACTION_ID(FALSE)`,
+`pg_current_xact_id_if_assigned()`). When it is not the id it opened (the routine committed or rolled back
+although its text was read as not doing so), the whole run stops at once with exit code 2, naming the routine and
+the side, and the sequences that moved so far: the damage is that one call. The tests force such a call on each
+engine (`tests/test_effects_live.py`).
+
+A rollback does not move a sequence back. The report lists every sequence that moved during the run, with the
+routines whose calls moved it (`effects.sequences_moved` in `report.json`, the section Sequences that moved in
+`report.md`): on PostgreSQL a sequence whose last value changed (`pg_sequences.last_value`, which no reading moves);
+on Oracle a sequence from which the tool's session took a value: its `CURRVAL`, read without taking a value, became
+defined or changed (`effects.sequence_moved`). Oracle's high-water mark `LAST_NUMBER`, which moves in steps of the
+sequence's cache and may move without any value taken (another session, the cache aged out), decides only when the
+session that took values was lost (its connection broke, and its `CURRVAL` went with it; a call that reaches the
+time limit does not end the session in python-oracledb's thin mode); such an entry says so
+(`read_by`). After all calls every table held identically is read again on both sides, as after the function
+calls.
+
+### Functions that change no data: through PL/SQL, and by their rows
+
+Two kinds of function need neither option, because they change no data (read from their texts by the rules of the
+functions above):
+
+- a function that SQL cannot call (an OUT or IN OUT parameter, a `REF CURSOR`, a BOOLEAN where the server's SQL has
+  none) is called from the PL/SQL block above, inside a transaction rolled back, and compared by its OUT values,
+  result and cursor rows. A function that SQL can call is called from SQL as before; only a result longer than SQL
+  returns is called again through PL/SQL (How functions are called).
+- a function that returns rows (an Oracle pipelined function, or one returning a collection of a SQL type, read
+  with `SELECT * FROM TABLE(f(...))`; a PostgreSQL set-returning function, `SELECT * FROM f(...)`) is compared by its
+  rows for each call, like a view with arguments.
+
+#### Rows without end
+
+A routine that returns rows may return as many as its argument says (a pipelined function called with 2147483647).
+The tool never reads such rows without bound: of one call it holds at most 100000 rows (`engines.base.MAX_CALL_ROWS`, a
+constant). It asks the server for no more than 100001 (`SELECT * FROM TABLE(f(...)) FETCH FIRST 100001 ROWS ONLY` on
+Oracle, which stops a pipelined function once that many rows are made; `SELECT * FROM f(...) LIMIT 100001` on
+PostgreSQL; `FETCH 100001` from a `refcursor`), fetches them in batches of 2000 (an Oracle cursor handed back the same
+way, closed when the read stops; on PostgreSQL through a cursor of the server), and holds all the fetches of the call
+to `--call-timeout` by the wall clock, checked between batches: a call whose rows are still coming then has reached
+the time limit, like any other, and counts toward the stop after 3 (When calls keep running out of time). A PL/pgSQL
+function makes all its rows on the server before the first comes back: the statement time limit stops it.
+
+A side that returns more than 100000 rows is shown as "more than 100000 rows". When both sides do, the call is not
+compared: its outcome is `too_many_rows`, the record counts such calls (`calls_too_many_rows`: calls, `max_rows`, why),
+the reason says "n more not compared: both sides returned more than 100000 rows" (`CANNOT TELL` when no other call can
+be compared), and the run's summary counts them (`summary.calls_not_compared_too_many_rows`, a line under Result). When
+only one side does, the call differs in the number of rows, with both counts as evidence: "the number of returned rows
+(return): source more than 100000 rows, target 30 rows". The verbose log line of the routine ends with
+`too_many_rows=n calls (both sides more than 100000 rows)` or `more_rows_one_side=n calls`. The tables read before and
+after a call compared by its effects are read with the bound `--effects-max-rows` the same way: a table that a call made
+grow past it is not read, and the call reaches a limit and is not counted. SQL Server and Db2 table functions are not
+compared (the comparison by effects, outputs and rows is implemented for Oracle and PostgreSQL only).
+
+Their verdicts are those of functions (`NO DIFFERENCE IN n CALLS`, `DIFFERENT`, ...); a procedure and a function that
+changes data get `NO DIFFERENCE IN n CALLS` (compared by its effects, as its entry says) or `DIFFERENT EFFECTS`. Such a function is variable by nature as any
+function is (Objects that reach a clock or a random value): on an Oracle source read routine by routine through its
+package and what it calls, on the target by the functions its text names.
+
+### In the report and the sign-off
+
+`report.md` gains the section Procedures and functions compared by their effects, outputs or rows (every call of
+each, with a summary of each side's run), the sequences that moved, and a column for procedures in the table of
+verdicts; a routine that differs is shown among the Objects that differ with how it was compared, the tables read,
+what was set aside and up to three calls with each difference. In `report.json` such a record has `compared_by`
+(`effects`, `outputs` or `rows`), `params` and `target_params` with their modes, `outputs_compared`,
+`tables_written`, `by_nature`, `pairing_note`, `sequences_moved`, `package_state_written` (the package variables it
+sets, per side: on Oracle a variable of a package specification or body assigned by it or by the package routines
+it reaches; on PostgreSQL a custom setting it sets with `set_config` or `SET`), `narrowed` (the parameters the port
+narrowed, as for functions), `differs_only_with_empty_string` (as for functions), `differs_only_at_number_edges`
+(When numbers reach the edges of the number types), `package_state_read` (the package
+variables it reads that it does not set and that no declaration gives an initial value, so that only another routine,
+an initialising one, sets them, per side; its notes and reason then say that it was called in a fresh session state,
+so its behaviour after a set-up call was not compared; `summary.reads_state_set_elsewhere` counts such routines and
+functions), and its calls; `effects` holds the run's count
+and the sequences that moved. The acceptance file takes `kind = "procedure"`; Since the last run, `--recheck`,
+`--exit-on-new`, fingerprints (over the calls that differ, by what was compared) and the sign-off summary treat these
+records as any other object. Without the two options the report is that of the version before, with the functions
+of the section above added.
+
+## Triggers
+
+Triggers are compared only with `--compare-effects` and `--source-is-a-copy` (`--objects` takes `triggers`; with the
+two options it is in the default), by what they do: the same statements are run on their table on both sides, each
+inside a transaction that is rolled back, guarded after every statement as a routine's call is, and what changed is
+compared (`src/sqlverify/triggers.py`). Without the two options no statement is run.
+
+**One entry per table and event, never per trigger name.** The unit compared is a table and an event, named
+`table:event` in lower case (`orders:update`, kind `trigger`): that is the name the report prints, and the name an
+acceptance entry gives (`object = "orders:update"` with `kind = "trigger"`), as do Since the last run, `--recheck`
+and the fingerprints. One Oracle trigger for three events may be three PostgreSQL triggers on one function, or one:
+the comparison is by table and event, so it is the same either way. In each entry the triggers of each side that fire
+on the event are listed and paired by timing (BEFORE, AFTER, or COMPOUND for an Oracle compound trigger), level (ROW,
+STATEMENT) and, for an update, the columns of `UPDATE OF`; when what is left is one trigger on each side, they are
+paired with a note that their timing or level differs; anything else is listed as without a counterpart. Several
+triggers of the same timing and level on a side are compared together, not paired one by one. When the triggers of a
+table and event exist on one side only (none of the other side fires on the event: a trigger not ported, or ported
+elsewhere), the entry is a difference of its own kind, `ONE SIDE ONLY`, whatever the statements showed: the
+statements tried may simply not reach what the trigger does. It counts among the objects that differ (and in the exit
+code), can be accepted in an acceptance file like any difference, has a fingerprint (the side, the triggers and the
+statements not in agreement) and takes part in Since the last run; its reason names the triggers and gives what the
+statements showed, and its statements are listed. When both sides have triggers on the event but one side has more
+that find no counterpart of the same timing and level, the entry is judged by the effects as before, and its reason
+says so. A disabled trigger does
+not fire and is listed as disabled.
+
+**Never run.** The statements of an event are never run when a trigger they fire, or anything that trigger reaches
+(the units it names, the triggers of the tables it writes, the tables a foreign key with an action changes), can end
+or leave the transaction (COMMIT, ROLLBACK, an autonomous transaction), runs DDL or dynamic SQL, or acts outside the
+database: the same rules and the same reading as for routines (Which routines, and which are never called, above).
+The entry is left out with the text that holds the reason; the other events of the same table, whose triggers reach
+no such thing, still run. An event whose triggers write a name the catalog cannot place is left out too.
+
+**The statements**, built from a sample of 3 rows of the table on the source (`triggers.SAMPLE_ROWS`), and the same in
+meaning on both sides (the tables are held identically, Same rows first). The rows are chosen among the first 50 in the
+order of the primary key (of every column that can be written as a literal, when it has none;
+`triggers.CANDIDATE_ROWS`) for variety in the columns the triggers read: the first row, then each time the earliest
+row that adds the most that the sample lacks (a column NULL or not, a value not yet seen); without such columns, the
+first 3 rows.
+
+A row trigger is a function of the row: the columns that the row-level triggers of the event read or set, on either
+side (`:NEW.c`, `:OLD.c` and the names of a `REFERENCING` clause on Oracle, `NEW.c` and `OLD.c` on PostgreSQL, in their
+texts and `WHEN` conditions, and the columns of `UPDATE OF`; `triggers.row_columns`), are fed as a function's
+parameters are. Each such column (at most 6, `triggers.MAX_TRIGGER_COLUMNS`) takes at most 12 values
+(`triggers.MAX_VALUES_PER_COLUMN`), in this order: the tool's fixed kinds of value for its type (NULL; a text: a single
+blank, a value of the column with leading blanks, with trailing blanks, in lower, upper and mixed case; a number: zero,
+a negative and the largest whole number the column holds; a date: an ordinary day with and without a time of day, 29
+February and the last second of a year; a boolean: true and false), the literals the triggers' texts compare it with
+or search for (a named package constant read as its literal), and up to 3 values of other rows of the table. A value
+is tried only when both sides' columns take it: NULL only where neither side declares the column NOT NULL, a text no
+longer than either side allows, a number with no more whole digits and, for a column without decimals, a whole one, a
+time of day only where neither side is a date without one (a statement refused alike on both sides is agreement all the
+same). An empty string is not tried where Oracle is one side: Oracle stores it as NULL, so the statement itself would
+differ before any trigger ran. A key column, and for an insert a column the engine supplies, is not varied.
+
+| event | statements |
+|---|---|
+| update | (a) each sampled row set to its own values (`SET c = c` for every column both sides hold, except identity and generated columns): an update that changes nothing; (b) one column of the first sampled row set to another value that exists in that column (the smallest other value on the source), one statement per column an `UPDATE OF` trigger of either side names and for the first 3 other columns that can be written as a literal (`triggers.OTHER_COLUMNS`), at most 10 in all (`triggers.MAX_COLUMN_UPDATES`) |
+| insert | (c) for each sampled row, one `INSERT ... VALUES` that copies it (a single-row insert, as an application makes one: on Oracle a row trigger that reads its own table fails for `INSERT ... SELECT`), with its primary key changed to a value not in use (a number above the largest, a text with a suffix, a later day); a large object or a floating value is copied by a scalar subquery from the row. A column that a sequence, an identity, a clock, a default or a trigger fills by nature on either side is left out of the statement, as an application leaves it: the engine supplies it, and a side that does not shows NULL or fails |
+| update | (m) the first column of (b) set to its value in all the sampled rows in one statement (`update several rows at once`); (k) when the table has a primary or unique key with a numeric column and two rows that share the rest of the key: that column (the key's last numeric one) shifted by one, `SET c = c + 1`, over the two rows with the largest numbers of that rest, two one apart first (`update a key column over several rows`). After it no two rows share a key, so where the key is checked at the end of the statement (Oracle) it runs; PostgreSQL checks a key that is not deferrable row by row and fails with a duplicate key when the first row meets the second's old value (cause `pg-unique-key-checked-row-by-row`) |
+| delete | (d) each sampled row deleted |
+| update, insert | (v, w) for each column the triggers read or set, in turns across the columns, one statement per value above: the first sampled row's column set to it (update), or a copy of the first sampled row with the column given it (insert); and, the same way, up to 3 character columns of the table at their declared sizes (When text is long, above) and at most 2 numbers at the edges of the number types in a numeric column that is not a key (When numbers reach the edges of the number types, above) |
+
+At most 80 statements for a table and event (`triggers.MAX_STATEMENTS`): for an update 3 of (a), at most 10 of (b), at
+most 2 of (m) and (k), then the values of the columns the triggers read (v); for an insert 3 of (c), then those of (w);
+those values cut at 80, the columns in turns; 3 for a delete. The character columns at their declared sizes (at most
+12 statements, `functions.MAX_PER_SOURCE`) and the numbers at the edges of the number types (at most 2) have
+statements of their own on top, never taken from the columns' values: at most 94 for a table and event. Each runs twice on each side (the second pass more
+than a second after the first), in turns over the kinds of statement; after 3 statements of a table and event ran out
+of time none of its further statements is run (When calls keep running out of time). Each entry says how many statements were run and how many of them varied a column
+the triggers read (`statements_run`, `statements_varied`, `columns_read` in `report.json`). A table with no row gets
+no statement (`CANNOT TELL`).
+
+**What is compared**: the rows the statement changed in its table and in every table its triggers (and what they
+reach) can write, read before and after inside the transaction, as for a routine: inserted, updated and deleted rows,
+compared under the rules of view rows (and the tolerance rules, with an acceptance file); and the errors. A statement
+that fails on both sides is agreement, unless the two errors are of classes the tool tells apart and that differ (a
+unique, foreign key, not null or check constraint, or an error raised by the code: Oracle ORA-20000 to ORA-20999,
+PostgreSQL `RAISE EXCEPTION`), or both were raised by the code with other messages: then it differs ("a different
+error"). A statement that fails on one side only is `ERROR ON ONE SIDE`.
+
+**Values by nature** (a clock, a random value, a sequence, an identity: from the triggers' texts, the columns'
+defaults and identity columns, the key the engine supplies, and what changed between the two runs of one side; and,
+for triggers only, the session's login, `USER`, `SYS_CONTEXT`, `current_user` and the like, `writes.SESSION`, since
+the two sides are reached by two different logins) are not dropped but reduced to what is stable: in an inserted row, a value or NULL; in an updated row, changed or its
+unchanged value. A stamp written on one side only, or an audit row with a sequence key on one side only, is still a
+difference; the stamp's value is not compared. The record names these columns (`by_nature`).
+
+**In the report**: the section Triggers lists every table and event with the triggers of each side that take part,
+how they pair, what is one-sided, and every statement with both outcomes; one that differs is among the Objects that
+differ with the statements and exactly what differs (the table, the row, the column, both values, or the two errors);
+the table of verdicts has a column for triggers; the sequences that moved are listed with the entries that moved
+them; the sign-off summary, the acceptance file, Since the last run, `--recheck` and the fingerprints treat each
+entry as any object. What is left out is listed in Left out and in the section.
+
+**Compared or not**:
+
+| kind | compared? |
+|---|---|
+| `INSTEAD OF` triggers on views | no: left out and listed (no statement of the tool writes a view) |
+| Oracle compound triggers | yes: by the effects of the statements of each event they fire on (timing `COMPOUND`) |
+| DDL and system triggers (Oracle triggers on a schema or the database, PostgreSQL event triggers) | no: left out and listed |
+| statement-level triggers with transition tables (PostgreSQL `REFERENCING ... TABLE`) | yes: by the effects of the statements (the transition tables hold the rows of the one statement) |
+| the order in which several triggers of the same table, timing and event fire (Oracle `FOLLOWS`, PostgreSQL by name) | not as such: only the end effects of each statement are compared, so an order that changes them shows there |
+| triggers on `TRUNCATE` | no: left out and listed (the tool never runs `TRUNCATE`) |
+
 ## Accepting differences and signing off
 
 A migration is signed off by people. After the first run some differences are bugs to fix and some are known and
@@ -825,6 +1378,7 @@ significant_digits = 15
 trailing_blanks = true
 empty_string_as_null = true
 timestamps_to_the_second = true
+number_edges_set_aside = true
 
 [[accept]]
 object = "c_invoice_linetax_v"
@@ -848,7 +1402,7 @@ by = "the database administrator"
 | key | in an `[[accept]]` table |
 |---|---|
 | `object` | required: the object's name exactly as the report prints it in the heading of the object (`### c_invoice_v (view): DIFFERENT`), which is lower case and without its schema: a view or function as `c_invoice_v`; when both sides are read in more than one schema, the report prints `schema.name` (`app.c_invoice_v`) and the entry must too; a function of an Oracle package as `package.function` (`pkg_price.net`); one of several overloads with its parameter types as the report prints it (`pkg_price.label(number)`). Case and blanks are ignored when an entry is matched (`PKG_Price.Label( NUMBER )` names the same object) |
-| `kind` | `view` or `function`; needed only when a view and a function share the name (otherwise the entry names more than one object and accepts nothing) |
+| `kind` | `view`, `function`, `procedure` or `trigger` (a table and an event, `orders:update`); needed only when two objects of other kinds share the name (otherwise the entry names more than one object and accepts nothing) |
 | `columns` | views only: a list of column names, compared ignoring case (`["discount"]` and `["DISCOUNT"]` are the same). The entry then accepts the view only when it is `DIFFERENT` and every column that differs is in the list; a difference in any other column, a `SHAPE` or an `ERROR ON ONE SIDE` is not accepted and counts. Without `columns` the entry accepts any difference of the object |
 | `reason` | required, not empty: why the difference is accepted |
 | `by` | required, not empty: who accepted it |
@@ -858,7 +1412,7 @@ Rules for the file, each of which stops the run before any connection with exit 
 entry: it must be valid TOML in UTF-8; it may hold only `[rules]` and `[[accept]]`; an entry may hold only the keys
 above, with values of the types above; `reason` and `by` must be present and not empty (every entry that lacks one is
 named in the message); two entries may not name the same object; in `[rules]`, `significant_digits` is a whole number
-from 1 to 100 and the other three are `true` or `false`.
+from 1 to 100 and the other four are `true` or `false`.
 
 An accepted object is still compared, called and reported like any other. It is listed in the report's section
 Accepted differences with its entry and its evidence, and it does not count towards exit code 1.
@@ -894,6 +1448,12 @@ in the section Objects that agree only under the rules in force. A rule never to
 call set aside because one side's result is too long (`too_long`) or not made because an argument does not fit
 (`not_fit`) is the same in both readings. `empty_string_as_null` is not the flag for functions where, in the calls
 made, only calls that pass an empty string differ (see Text, NULL and the empty string).
+
+One rule reads calls, not value pairs:
+
+| rule | what it does | what it leaves |
+|---|---|---|
+| `number_edges_set_aside` | a call of a function or of a routine compared by its effects, outputs or rows, or a statement on a trigger's table, that passes a number at the edges of the engines' number types (the values labelled `a number at the edges of the engines' number types`, How functions are called) and is not in agreement (a value or an effect differs, or it failed on one side only) is set aside in the reading under the rules: neither a difference nor an agreement. The verdict rests on the other calls, and its reason says how many were set aside (`set_aside_under` on each such call in `report.json`; counted under the rule in `agree_only_under`). An object every judged call of which was set aside is `CANNOT TELL` | a call with such a number that agrees (it still counts as one); a call that differs and passes no such number; views (no such number is passed to them). It is the rule for objects flagged `differs_only_at_number_edges` (Known limits): the differences of the engines' own number types, which almost any routine that stores a number shows, set aside so that they do not hide the rest |
 
 ### Entries that no longer fit
 
@@ -977,7 +1537,7 @@ the section says so above its table: a reading may have changed with the rules.
 
 A function is never NEW or FIXED by calls that one of the two runs did not compare: calls set aside because one
 side's result is longer than its SQL returns (`too_long`), or not made because an argument does not fit its parameter
-(`not_fit`). The calls of the two runs are matched by their arguments. A function that differed before is CHANGED,
+(`not_fit`) or because earlier calls of the routine ran out of time (`not_made_time_limit`). The calls of the two runs are matched by their arguments. A function that differed before is CHANGED,
 not FIXED, when a call that found the difference then (differs, error on one side, not comparable) was set aside or
 not made now: an earlier version that reported an Oracle ORA-06502 at the `RETURN` as `ERROR ON ONE SIDE`, or called a
 date Oracle reads as another day, is not fixed by this version's setting that call aside. A function that differs
@@ -996,7 +1556,7 @@ same-verdict change of evidence (CHANGED) stops the pipeline as a new difference
 A report written by version 0.1.0 is read too: it has no strict reading (so it holds no
 object that agrees only under the rules), no rules, and no list of objects not run (an object it lacks counts as
 APPEARED). A file that is not JSON, is not a `report.json` of sqlverify, was written by `--plan-only`, or holds an
-object without a name, a kind (`view` or `function`) or a verdict this version knows, stops the run with exit code 2.
+object without a name, a kind (`view`, `function`, `procedure` or `trigger`) or a verdict this version knows, stops the run with exit code 2.
 
 ### Recheck
 
@@ -1034,7 +1594,9 @@ The first section of `report.md`, and `signoff` in `report.json`:
   then how many differences not accepted remain and their categories); of the
   functions that differ and are not accepted, those where, in the calls made, only calls that pass an empty string
   differ (`differ_only_with_empty_string`, each marked in the list) and their calls that found the difference by where their
-  arguments come from (`differing_calls_by_origin`, the `values_from` labels); the functions `CANNOT TELL` because
+  arguments come from (`differing_calls_by_origin`, the `values_from` labels); of the objects that differ and are not
+  accepted, those where, in the calls made or statements run, only those that pass a number at the edges of the
+  engines' number types differ (`differ_only_at_number_edges`, each marked in the list); the functions `CANNOT TELL` because
   every call they could judge was set aside as too long (`cannot_tell_too_long`, counted within cannot tell); the
   function calls set aside as too long and not made because an argument does not fit; the objects in which floating
   values were compared and those in which some value pair agreed only at the built-in float tolerance
@@ -1067,7 +1629,8 @@ Python's sets) were compared call by call and object by object, and were the sam
 and end times and the seconds each object took change from run to run; they are a record, not a result. Two things
 are not repeatable by nature and are not made so: the model mode (a proposer may propose other calls each time), and
 an entry's `until` date, which is compared with the day the run started. What can still vary between two runs: a call
-or a read that reaches a time limit on one run and not on the other (`--call-timeout`, `--statement-timeout`); a view
+or a read that reaches a time limit on one run and not on the other (`--call-timeout`, `--statement-timeout`), and
+with it, for a routine stopped after 3 calls ran out of time, which of its calls were made; a view
 whose result depends on the order of rows or on the plan, when a read again or another plan shows it on one run and
 not on the other; and an object that reaches a clock by a name not on the list (Known limits).
 
@@ -1212,12 +1775,16 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
    (`none` without them), the acceptance file and the previous report.
 3. **Result**: the exit code and what it means for the options in force, a table of verdicts for views and functions (the readings under the rules in force)
    with the count left out, and the counts of objects that differ, of those undefined or that cannot be told (counted
-   apart), and of those with no difference. Two counts follow the table of verdicts when they are not zero: the
+   apart), and of those with no difference. Three counts follow the table of verdicts when they are not zero: the
    functions that differ where, in the calls made, only calls that pass an empty string differ (Oracle reads `''` as
    NULL, so the function received NULL there and `''` on the other side: a likely triage first, though values never
-   tried may still differ; with tolerance rules, in both readings), and the
+   tried may still differ; with tolerance rules, in both readings), the objects that differ where, in the calls made
+   or statements run, only those that pass a number at the edges of the engines' number types differ (When numbers
+   reach the edges of the number types; with tolerance rules, in both readings), and the
    calls set aside because one side's result is longer than its SQL returns (with the functions `CANNOT TELL` for
-   that reason alone). Then, when a call was not made because an argument does not fit its parameter, **Arguments
+   that reason alone). A third line, when not zero: the routines stopped early because their calls ran out of time,
+   and the calls not made (When calls keep running out of time); and the calls of routines that return rows not
+   compared because both sides returned more than 100000 rows (Rows without end). Then, when a call was not made because an argument does not fit its parameter, **Arguments
    that do not fit a parameter**: per function and parameter, the two types, what cannot be passed, and how many
    calls were not made.
 4. **Rows**: whether rows were copied, how many tables are held identically, and every table that is not (with
@@ -1244,8 +1811,10 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
    compares the parameter with, one below or above it, a value built around a piece of text it searches for, pieces
    of its patterns included: the text between the wildcards of a `LIKE` pattern or between the metacharacters of a
    regular expression, such as `0-9` from `'[0-9]+'`); *a fixed value of the tool* (NULL, the values by type, the
-   further values, the edges of an integer type, the small XML documents). A call with
-   arguments of several origins takes the first of these in the order fixed value, literal, data at midnight, data.
+   further values, the edges of an integer type, the small XML documents); *text at a declared or boundary length*
+   (When text is long, below); *a number inside a compared range or at a declared scale* (When numbers have a scale,
+   below). A call with arguments of several origins takes the first of these in the order length, number, fixed value,
+   literal, data at midnight, data.
    The reason of a `DIFFERENT` function counts its differing calls by these origins; a function where, in the calls
    made, only calls that pass an empty string differ (by value or by an error on one side) says so.
 7. With `--accept`: **Accepted differences**, each object as above with the entry that accepts it (its reason, who
@@ -1261,12 +1830,18 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
    counts of public functions, public procedures, private routines, compared, differing, without a difference found
    and left out; then every routine: `package.function`, its target, how the target was found, its verdict or the
    reason it is left out, and the package variables it reads or sets.
-13. **Unmatched objects**: the tables, views, functions and package functions found on one side only, each with the
-   most similar name among the unmatched objects of the other side when one is close (to complete a mapping file).
+13. **Unmatched objects**: the tables, views, functions and package functions found on one side only (and, with the
+   two options of the door or `--plan-only`, the standalone procedures), each with the most similar name among the
+   unmatched objects of the other side when one is close (to complete a mapping file).
 14. **Mapping file** (with `--mapping`): every entry, applied or the reason it was not.
-15. **Function calls made**: for every function, whatever its verdict, every call with how it was built, its
+15. With procedures or the functions of Procedures and functions that change data: **Procedures and functions
+   compared by their effects, outputs or rows**, with the sequences that moved (with the two options) and every call
+   of each routine; with the two options, **Triggers**: every table and event compared, the triggers that take part,
+   every statement, and the triggers left out.
+16. **Function calls made**: for every function, whatever its verdict, every call with how it was built, its
    arguments, both results, the outcome (`same`, `differs`, `not_comparable`, `error_source`, `error_target`,
-   `error_both`, `limit`, `not_fit`, `too_long`) and where its arguments come from; a call that differs strictly and
+   `error_both`, `limit`, `not_fit`, `too_long`, `not_made_time_limit`; for routines that return rows also
+   `too_many_rows`) and where its arguments come from; a call that differs strictly and
    agrees under a rule is marked with the rule, as in `differs (agrees under trailing_blanks)`.
 
 With `--model-mode` a section **Model mode** comes before Function calls made (see Model mode below).
@@ -1278,8 +1853,14 @@ every pair with how it was found (`pairing.objects`), the parameters the port na
 `narrowed` in each function's record; the calls not made have the outcome `not_fit`), each call's origin
 (`values_from`; per function `calls_by_origin`, and `by_origin` in the way `changed value`, whose `from_the_data` and
 `edge_values` count the calls from the data and with fixed values of the tool), the flag
-`differs_only_with_empty_string` with the count `summary.differ_only_with_empty_string`, the calls set aside as too
-long (`calls_set_aside` in a function's record, `summary.calls_set_aside_too_long`), the session time zone
+`differs_only_with_empty_string` with the count `summary.differ_only_with_empty_string`, the flag
+`differs_only_at_number_edges` with the count `summary.differ_only_at_number_edges` (each call set aside under the
+rule `number_edges_set_aside` carries `set_aside_under`), the calls set aside as too
+long (`calls_set_aside` in a function's record, `summary.calls_set_aside_too_long`), the calls not made because a
+routine's calls ran out of time (`calls_not_made_time_limit` in its record, `summary.routines_stopped_time_limit` and
+`summary.calls_not_made_time_limit`), the calls of routines that return rows not compared because both sides returned
+more rows than are read (`calls_too_many_rows` in its record, `summary.calls_not_compared_too_many_rows`), the session
+time zone
 (`settings.time_zone`, `source.session`, `target.session`), the objects without a counterpart (`unmatched`), the packages
 (`packages`: `naming`, `per_package`, `routines`) and the mapping file's entries (`mapping`); a package function's
 record carries `package`, `paired_by` and, when it has any, `package_state`. The sign-off adds: `signoff` (the
@@ -1473,8 +2054,94 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 - **Functions left out.** Functions that change data, run dynamic SQL, exist on one side only (or with another
   number of parameters), do not compile on the source, or do not return one value are left out and listed. Whether a
   function changes data or runs dynamic SQL is read from its source text by rules, not by running it.
-- **Procedures and triggers are not examined.** Their texts are read only to find calls of functions and to decide
-  whether a function calls code that changes data, runs dynamic SQL or reads a catalog.
+- **Effects: a column set aside can hide a real difference.** A column, OUT value or returned column that changes
+  between two runs of the same call, or that a text, a default or an identity feeds from a clock, a random value or a
+  sequence, is not compared at all (Values that differ by nature): a port that computes such a column wrongly (a
+  timestamp an hour off, the wrong sequence) is not reported. The record names every column set aside.
+- **Effects: which tables are read is decided from the texts.** A routine's writes are found by rules over its texts
+  and what they reach (INSERT, UPDATE, DELETE, MERGE; triggers; foreign keys with an action). A write the rules do not
+  see (through a name that looks like a variable, a synonym of another kind than an Oracle private synonym of a
+  table) is not captured; a name the catalog cannot place leaves the routine out. Only the tables of the schemas
+  read are compared, by the columns both sides hold.
+- **Effects: the guard sees the tool's own transaction.** It finds a COMMIT or a ROLLBACK that ended the transaction
+  it opened. Work committed elsewhere (an autonomous transaction, a database link, a job, a file) is out of its
+  sight: such routines are never called because their texts name these things, so a text the rules misread could
+  still do what a rollback does not undo. Run it against a copy.
+- **Effects: sequences on Oracle.** A sequence is reported as moved when the tool's own session took a value from
+  it: its `CURRVAL` became defined or changed, read without taking a value. That is exact for the values the tool's
+  session took. What remains inexact: Oracle offers its sessions no reading of a sequence's next value that does not
+  take one, so when the session is lost (its connection broke) its `CURRVAL` goes with it, and a value taken before that
+  is then known only if the high-water mark `LAST_NUMBER` moved, which moves in steps of the sequence's cache (the
+  entry says it was read so, `read_by`); a value taken in that call itself, after the last reading, is seen only that
+  way. A sequence whose `CURRVAL` the session may not read is judged by `LAST_NUMBER` too (and says so). A
+  `LAST_NUMBER` that moves while `CURRVAL` does not (another session, or the cache aged out of the shared pool) is not
+  listed. Sequences of schemas that are not read are not looked at.
+- **Effects: the cost.** Each call runs four times (twice on each side), and each run reads every table the routine
+  can write, after the call (and once before, for the first call). Tables of more than `--effects-max-rows` rows
+  leave their writers out; a routine gets at most 100 calls (40 from the data and the fixed values, 12 from each of
+  the five derived sources), 400 runs, and none after 3 of its calls ran out of time.
+- **Views are read whole.** A view's rows are all held in memory on both sides (no bound like that of a routine's
+  rows, Rows without end); `--statement-timeout` stops a long read, on PostgreSQL by the server's statement time limit,
+  on Oracle by each round trip to the server and by the wall clock over all the fetches of the read.
+- **Package variables are not compared.** What a routine compared by its effects leaves in a package variable (or, on
+  PostgreSQL, in a custom setting) is not read on either side. The record names the variables it sets
+  (`package_state_written`), and a routine whose calls showed nothing else is `NO ERROR ON ONE SIDE IN n CALLS`, never
+  `NO DIFFERENCE IN n CALLS`.
+- **Errors are compared by whether one is raised.** For a routine, a call that fails on both sides agrees, whatever
+  the two messages say; a call that fails on one side only is a difference. (For triggers, errors of different
+  classes differ, Triggers above.)
+- **What a set-up call would change is not compared.** A routine that reads a package variable only another routine
+  sets (`package_state_read`) is compared as it behaves before that set-up call, never after it; the record says so.
+- **Each routine is called in a fresh state.** Every call starts from the packages' initial state (on Oracle the
+  package state is reset before each call; on PostgreSQL each call is a new transaction), so a routine that needs a
+  set-up call first (a document builder that must be opened) fails on both sides; its reason gives the commonest error
+  of each side and says so when every call fails with the same error. There is no way to run a set-up call first.
+- **Effects: what was run.** The comparison by effects was run only from Oracle AI Database 26ai Free to PostgreSQL
+  17.12: on the fixtures of the tests (`tests/fixtures/oracle_effects.sql` and its port), on an order-handling
+  application written for the checks and ported by hand, and on the four libraries converted by Ora2Pg of
+  `docs/FINDINGS.md`, none of whose compared procedures writes a table (`docs/HOW_IT_WAS_CHECKED.md`).
+  PostgreSQL as a source and Oracle as a target are implemented but were not run. A table function that changes data
+  is left out.
+- **An agreement is only as good as the values tried.** `NO DIFFERENCE IN n CALLS`, `NO ERROR ON ONE SIDE IN n CALLS`
+  and `NO DIFFERENCE IN n STATEMENTS` say that no difference was found in the calls made, not that the routine or
+  the triggers are the same. Three independent checkers, each making calls of its own after reading the code, broke
+  such entries every time: 6 of 10 on the converted libraries, then 8 of 21 and 10 of 16 on the test application
+  (a rate with three decimals, multi-byte text at a column's size, numbers at the edges of the number types, a percent
+  of many decimals divided, a key renumbered over several rows; `docs/HOW_IT_WAS_CHECKED.md`). Each class they used
+  was then added, and what was added after the third check has not been checked by a checker. Expect a reader of the
+  code to find values the tool did not try.
+- **Numbers of more than 38 significant digits are not passed.** Oracle's `NUMBER` keeps 38; such a value would reach
+  Oracle rounded and PostgreSQL exact, so the call is not made (the notes say how many). Nor is a number beyond what
+  a side's type holds (1E126 or 1E-131 for an Oracle `NUMBER`): it is no value of the routine's domain (`not_fit`).
+  The numbers at the edges that both sides hold (the largest `NUMBER`, 1E125, 1E-130, 1E38 to 1E40, 1E-40) are passed,
+  and a routine that computes past Oracle's limit with them differs (flagged `differs_only_at_number_edges` when that
+  is all that differs). A difference that only a number of more than 38 significant digits, or one beyond a side's
+  type, shows is not found.
+- **A difference that only numbers at the edges make stays a difference.** Such an object differs, flagged and
+  counted apart; whether the application ever stores such a number is not known to the verifier. The rule
+  `number_edges_set_aside` sets these calls aside when asked; without it they count.
+- **Five rules of the cause table read routines and triggers.** For a routine compared by its effects, outputs or
+  rows, and for a trigger's table and event, a cause is named only by the rules for bytes against characters, for a
+  scale declared on one side only, for numbers beyond Oracle's `NUMBER`, for the digits of a division (only for a call
+  with a number of 20 or 30 decimals) and for a key checked row by row; the other causes are not looked for there, so
+  such an entry often has none.
+- **Triggers: a sample, not every row.** Each table and event is tried with a bounded set of statements on 3 rows
+  (Triggers, above): the columns the triggers read take a fixed set of values and the literals of their texts, but a
+  trigger whose effect depends on another column, on a value none of these reaches, on several columns at once, or
+  on rows of other tables can differ and not be seen; statements over several rows are two only (one update of the
+  sampled rows at once, one shift of a numeric key over two rows), and a key without a numeric column gets no shift
+  (a deferrable key is checked at the end of the statement on PostgreSQL too, so its shift agrees); a column the texts reach only through a variable, a routine or
+  dynamic SQL is not seen as read. An empty string is not tried with Oracle on one side. Like functions, triggers are
+  tested, never certified.
+- **Triggers: what is set aside.** A column a clock, a random value, a sequence or an identity fills is compared only
+  as set or changed: a stamp an hour off, or a key from another sequence, is not seen. Two errors on both sides are
+  the same failure unless their classes, or the messages the code raised, differ: two different constraint errors of
+  a class the tool does not tell apart agree.
+- **Triggers: what is not compared.** `INSTEAD OF` triggers on views, DDL and system triggers and triggers on
+  `TRUNCATE` are left out and listed; the order of several triggers of one event is seen only through the end effects
+  (Triggers, above). Comparing triggers was run only from Oracle AI Database 26ai Free to PostgreSQL 17.12: on the
+  fixtures of the tests (`tests/fixtures/oracle_triggers.sql` and its port), on the order-handling application of the
+  checks, and on the four converted libraries, whose 2 tables and events with a trigger hold no row.
 - **The Anthropic API proposer was run against the real API once, on a small sample.** On 2026-12-05, sqlverify
   0.1.0 installed from PyPI was run with `--model-mode --proposer anthropic` (model `claude-opus-5-5`) on five
   ADempiere functions that had shown no difference in the ordinary run (Oracle to PostgreSQL). The model proposed 282
@@ -1501,12 +2168,13 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
   purpose. Calls are found by name: a method of an object type (`v.getClobVal()`) and a type's constructor are not
   followed, and a local collection named like a public synonym of an Oracle-supplied function leaves a function out.
 - **BOOLEAN before Oracle 23ai.** Where the source's SQL cannot pass BOOLEAN, a function that takes or returns one,
-  in a package or standalone, is left out with the version named.
-- **Results longer than SQL returns are not compared.** Called from SQL, Oracle returns at most 4000 bytes of a
-  `VARCHAR2` (32767 under `MAX_STRING_SIZE = EXTENDED`); a call whose source fails at the `RETURN` while the target
-  returns a longer value is set aside, and a function with no other call is `CANNOT TELL`. Calling such a function
-  through PL/SQL, where the longer value can be returned, is not done in this version. A call whose error stack does
-  not name a line of the function's own text holding `RETURN` stays `ERROR ON ONE SIDE`.
+  in a package or standalone, is called from a PL/SQL block (a BOOLEAN result handed back as 1 or 0 and read as a
+  boolean). This was checked only by building the blocks offline: the test server was Oracle 26ai, whose SQL passes
+  BOOLEAN.
+- **Results longer than PL/SQL returns are not compared.** Such a call is made again from PL/SQL (How functions are
+  called), which hands back a `VARCHAR2` of at most 32767 bytes; a result longer than that is still set aside, and a
+  function with no other call is `CANNOT TELL`. A call whose error stack does not name a line of the function's own
+  text holding `RETURN` stays `ERROR ON ONE SIDE`.
 - **Dates are checked on Oracle and PostgreSQL only.** That both sides receive the same instant is asked of the two
   servers when both are Oracle or PostgreSQL, for parameter types without a time zone; with SQL Server or Db2 on a
   side, or a `TIMESTAMP WITH TIME ZONE` or `timestamptz` parameter, a date is passed as written.
@@ -1552,6 +2220,9 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 | `src/sqlverify/engines/` | one adapter per engine (connection, catalog, canonical values, calls) |
 | `src/sqlverify/rows.py` | table checksums and copying rows |
 | `src/sqlverify/views.py`, `functions.py` | the comparison of views, and the function calls |
+| `src/sqlverify/scales.py` | numbers inside the ranges a routine's texts compare a parameter with, at one decimal more than the scales either side declares, and with 20 and 30 decimals |
+| `src/sqlverify/lengths.py` | text at the lengths a routine's source declares and at the boundaries of the call paths, and the short form of long text in the reports |
+| `src/sqlverify/timeouts.py` | a routine whose calls keep running out of time: the count of its time limits, the stop after 3, and the wording of the calls not made |
 | `src/sqlverify/compare.py`, `values.py`, `kinds.py`, `verdicts.py` | canonical values, the comparison rules, the kinds of parameters and columns, and the verdicts |
 | `src/sqlverify/sources.py` | reading sources: data changes, dynamic SQL, call sites |
 | `src/sqlverify/plsql.py`, `packages.py` | Oracle packages: their texts split into routines; which public functions are compared, the reasons the others are left out, package state, and their counterparts under the naming conventions |
@@ -1564,6 +2235,10 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 | `src/sqlverify/history.py`, `fingerprint.py` | the previous report: reading it, what `--recheck` runs, and the categories of Since the last run; the fingerprints that compare an object's evidence between runs |
 | `src/sqlverify/signoff.py` | after the comparisons: the acceptance file applied, the exit code, the sign-off summary, and the start of an acceptance file (`--write-acceptance`) |
 | `src/sqlverify/clock.py` | the views and functions whose texts reach a clock or a random value |
+| `src/sqlverify/effects.py` | procedures, functions that change data, functions only PL/SQL can call and functions that return rows: pairing, what is never called, calls on both sides, values by nature, verdicts |
+| `src/sqlverify/capture.py` | one guarded run in a rolled-back transaction and the rows it changed (for routine calls, and for any statement: `Capturer.run_statement`) |
+| `src/sqlverify/triggers.py` | triggers: the tables and events compared, the pairing of triggers by timing and level, what is never run, the statements, values by nature reduced to what is stable, errors by class, verdicts |
+| `src/sqlverify/writes.py` | reading routine texts for effects: the tables written, what must never be called, the columns fed by a clock, a random value or a sequence |
 | `src/sqlverify/model_mode.py`, `proposer_api.py`, `data/proposer_prompt.md` | the model mode: the file exchange, the checks of proposals, the Anthropic API proposer and its prompt |
 | `docs/HOW_IT_WAS_CHECKED.md` | how the verifier was checked, and the evidence behind the measured figures in this README |
 | `docs/FINDINGS.md` | what was measured on real applications: views and functions that differ after a migration |
@@ -1573,7 +2248,7 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 | `examples/planted-orders/` | the planted example: an Oracle application with packages, its PostgreSQL port under three naming conventions, its rows, the answer key `KEY.json`, `mapping_renamed.toml`, `run_example.py`, its README and `expected.json` |
 | `.github/workflows/tests.yml` | the test suite on Python 3.12 and 3.13, with a PostgreSQL service for the live tests |
 | `.github/workflows/publish.yml` | publishes a new version to the Python Package Index when the version in `pyproject.toml` changes on `main`, after the test suite |
-| `tests/` | the test suite (see `CONTRIBUTING.md`): offline tests (`test_*_offline.py` and the others), which need no server; `test_live_postgres.py`, run against a PostgreSQL server named by `SQLVERIFY_TEST_PG`; seven `test_*_live.py` files run against an Oracle server (`SQLVERIFY_TEST_ORA`) and a PostgreSQL server; `test_readme.py`, which checks this README's command blocks and options; `fixtures/`, small example applications written for the tests (packages and their port under three naming conventions with a mapping file, `oracle_packages.sql`, `postgres_packages.sql`, `mapping_hand_port.toml`; the cases of the fix and polish rounds, `oracle_fixes.sql`, `oracle_polish.sql` and their ports; the sign-off workflow, `oracle_signoff.sql`, `postgres_signoff.sql` and its second state `postgres_signoff_b.sql`; and the shops of 0.1.0 for each engine) |
+| `tests/` | the test suite (see `CONTRIBUTING.md`): offline tests (`test_*_offline.py` and the others), which need no server; `test_live_postgres.py`, run against a PostgreSQL server named by `SQLVERIFY_TEST_PG`; fourteen `test_*_live.py` files run against an Oracle server (`SQLVERIFY_TEST_ORA`) and a PostgreSQL server; `test_readme.py`, which checks this README's command blocks and options; `fixtures/`, small example applications written for the tests (packages and their port under three naming conventions with a mapping file, `oracle_packages.sql`, `postgres_packages.sql`, `mapping_hand_port.toml`; the cases of the fix and polish rounds, `oracle_fixes.sql`, `oracle_polish.sql` and their ports; the sign-off workflow, `oracle_signoff.sql`, `postgres_signoff.sql` and its second state `postgres_signoff_b.sql`; the procedures and data-changing functions compared by their effects, `oracle_effects.sql` and `postgres_effects.sql`, loaded by `effects_fixtures.py`; the triggers, `oracle_triggers.sql` and `postgres_triggers.sql`, loaded by `triggers_fixtures.py`; and the shops of 0.1.0 for each engine) |
 
 ## Licence
 

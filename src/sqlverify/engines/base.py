@@ -2,11 +2,42 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 log = logging.getLogger("sqlverify")
+
+# The rows of one call of a routine that returns rows (a table or pipelined function, a set-returning function, a
+# cursor it hands back) that the tool holds at most: the server is asked for no more than MAX_CALL_ROWS + 1 rows where
+# it allows it (FETCH FIRST), the rows are fetched in batches of FETCH_BATCH, and a call that returns more is "more
+# than MAX_CALL_ROWS rows" (Result.too_many), its rows not kept. All the fetches of one call together are held to the
+# call's time limit by the wall clock, checked between batches.
+MAX_CALL_ROWS = 100_000
+FETCH_BATCH = 2000
+
+
+def fetch_bounded(fetch: Callable[[int], list], convert: Callable[[list], list], max_rows: int,
+                  deadline: float | None) -> tuple[list, int, bool]:
+    """Fetch rows in batches (fetch(n): at most n more rows, [] at the end), each converted (convert: the batch in
+    canonical form): (rows, too_many, out_of_time). More than max_rows rows: ([], max_rows, False), no row kept and
+    no further fetch. The wall clock past deadline (time.time()), checked between batches: (rows so far, 0, True)."""
+    rows: list = []
+    while True:
+        batch = fetch(min(FETCH_BATCH, max_rows + 1 - len(rows)))
+        if not batch:
+            return rows, 0, False
+        rows.extend(convert(batch))
+        if len(rows) > max_rows:
+            return [], max_rows, False
+        if deadline is not None and time.time() > deadline:
+            return rows, 0, True
+
+
+def more_rows_text(n: int) -> str:
+    """How a side that returned more rows than the tool reads is shown: 'more than 100000 rows'."""
+    return "more than %d rows" % n
 
 
 @dataclass
@@ -15,6 +46,7 @@ class Result:
     rows: list = field(default_factory=list)  # canonical values
     error: str = ""
     limit: str = ""  # a time limit or a lost connection: never a result of the object
+    too_many: int = 0  # read with a bound (`run_rows_rolled_back`): more than this many rows came; rows left empty
 
     @property
     def ok(self) -> bool:
@@ -105,6 +137,38 @@ class Package:
 
 
 @dataclass
+class Trigger:
+    """A trigger on a table (phase 3: what a write to the table also runs). `text` is what the trigger runs: on
+    Oracle its own text (ALL_SOURCE, type TRIGGER), on PostgreSQL the text of its trigger function (`function`)."""
+    schema: str
+    name: str
+    table: tuple  # (schema, name) lower case of the table it is on
+    timing: str = ""  # BEFORE, AFTER, INSTEAD OF (as the catalog gives it)
+    events: str = ""  # INSERT, UPDATE, DELETE, TRUNCATE (as the catalog gives them, joined by ' OR ')
+    level: str = ""  # ROW or STATEMENT
+    enabled: bool = True
+    text: str = ""
+    function: str = ""  # PostgreSQL: the trigger function's name (lower case)
+    columns: list = field(default_factory=list)  # the columns of UPDATE OF (empty: any update)
+    when: str = ""  # its WHEN condition, as the catalog gives it ('' without one)
+    transition: str = ""  # PostgreSQL: its transition tables (REFERENCING OLD TABLE / NEW TABLE), '' without
+
+
+@dataclass
+class TableFacts:
+    """What phase 3 reads of a table besides its columns: its primary key, the foreign keys that point at it with an
+    action (a write to it changes rows of the referring table), and the columns whose value a default, an identity or a
+    generation gives (with that expression, lower case)."""
+    primary_key: list = field(default_factory=list)  # column names, in key order
+    referred_by: list = field(default_factory=list)  # [(referring table key, delete rule, update rule)]
+    defaults: dict = field(default_factory=dict)  # column name (lower) -> default expression (lower case)
+    identity: set = field(default_factory=set)  # column names (lower) of identity (or serial) columns
+    generated: set = field(default_factory=set)  # column names (lower) of virtual or generated columns (not written)
+    not_null: set = field(default_factory=set)  # column names (lower) declared NOT NULL (the values tried for triggers)
+    unique_keys: list = field(default_factory=list)  # [[column names, in key order]] of its unique constraints
+
+
+@dataclass
 class Catalog:
     schemas: list[str]
     tables: dict = field(default_factory=dict)  # key -> Table
@@ -118,6 +182,17 @@ class Catalog:
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
+    # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
+    triggers: list = field(default_factory=list)  # [Trigger]
+    facts: dict = field(default_factory=dict)  # table key -> TableFacts
+    sequences: list = field(default_factory=list)  # [(schema, name)] of the schemas read
+    other_triggers: list = field(default_factory=list)  # DDL and system triggers: [{"name", "what"}] (not compared)
+    effects_read: bool = False  # whether effects_catalog has filled the three above
+
+
+class TransactionEscaped(Exception):
+    """A routine called inside a transaction the tool opened ended or left that transaction (a COMMIT or a ROLLBACK
+    the reading of its text did not find): the run stops at once (exit code 2)."""
 
 
 class Engine:
@@ -152,6 +227,13 @@ class Engine:
 
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
         """One statement inside a transaction that is rolled back right after the fetch."""
+        raise NotImplementedError
+
+    def run_rows_rolled_back(self, sql: str, timeout_s: int, max_rows: int = MAX_CALL_ROWS) -> Result:
+        """The rows a routine returns, as `run_rolled_back` reads them, but fetched in batches, never more than
+        max_rows of them held (more: Result.too_many = max_rows, no row kept), and all the fetches together held to
+        timeout_s by the wall clock (over it: a time limit). Only the engines that compare routines by their rows
+        (`supports_effects`) implement it."""
         raise NotImplementedError
 
     def stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
@@ -218,3 +300,34 @@ class Engine:
         fraction', 'outside the range of bigint', ...). A value that does not fit is never passed: the call is not
         made, and the report says so apart from the calls made."""
         return ""
+
+    # ---- phase 3: calls compared by their effects (Oracle and PostgreSQL adapters only)
+    supports_effects = False  # the adapter implements the methods below
+
+    def effects_catalog(self, cat: Catalog) -> None:
+        """Fill cat.triggers, cat.facts and cat.sequences (read once, when effects are compared)."""
+        raise NotImplementedError
+
+    def effects_begin(self, timeout_s: int, write: bool = True) -> str:
+        """Open a transaction for one call and return its identifier (the transaction is made to exist: Oracle's
+        local transaction id, PostgreSQL's transaction id). write: False when the door is closed (a call that
+        changes no data): the transaction stays as the session makes it."""
+        raise NotImplementedError
+
+    def effects_txid(self) -> str | None:
+        """The identifier of the transaction in force now (None when none is)."""
+        raise NotImplementedError
+
+    def effects_exec(self, sql: str) -> Result:
+        """One statement inside the open transaction. A statement that fails leaves the transaction open and
+        undoes only its own work (Oracle: statement-level rollback; PostgreSQL: a savepoint taken before it)."""
+        raise NotImplementedError
+
+    def effects_rollback(self) -> None:
+        """Roll the transaction back and return to autocommit."""
+        raise NotImplementedError
+
+    def sequence_values(self, cat: Catalog) -> dict:
+        """'schema.name' -> what this side can tell of the sequence now (see the adapters), for the report of the
+        sequences that moved (a rollback does not move a sequence back)."""
+        return {}

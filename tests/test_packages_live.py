@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterator
 
 import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import edges_rule, only_edges_set_aside, pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
@@ -52,8 +54,8 @@ def render(convention: str, app_schema: str) -> str:
     return head + re.sub(r"@(\w+)\.(\w+)@", name, body)
 
 
-def load_oracle(url: str, password_env: str) -> None:
-    """Drop the fixture's objects in the schema, then create them (statements separated by lines holding '/')."""
+def drop_oracle(url: str, password_env: str) -> None:
+    """Drop the fixture's objects in the schema (those that are there)."""
     import oracledb
     ep = parse(url, password_env)
     con = oracledb.connect(user=ep.user, password=ep.password, dsn="%s:%d/%s" % (ep.host, ep.port, ep.database))
@@ -62,7 +64,17 @@ def load_oracle(url: str, password_env: str) -> None:
         try:
             cur.execute("DROP %s %s%s" % (typ, name, " PURGE" if typ == "TABLE" else ""))
         except oracledb.DatabaseError:
-            pass  # not there yet
+            pass  # not there
+    con.close()
+
+
+def load_oracle(url: str, password_env: str) -> None:
+    """Drop the fixture's objects in the schema, then create them (statements separated by lines holding '/')."""
+    import oracledb
+    drop_oracle(url, password_env)
+    ep = parse(url, password_env)
+    con = oracledb.connect(user=ep.user, password=ep.password, dsn="%s:%d/%s" % (ep.host, ep.port, ep.database))
+    cur = con.cursor()
     text = open(os.path.join(FIX, "oracle_packages.sql"), encoding="utf-8").read()
     for st in re.split(r"(?m)^/\s*$", text):
         st = "\n".join(l for l in st.splitlines() if not l.startswith("-- ")).strip()
@@ -106,9 +118,10 @@ def _counts(url: str, password_env: str, tables: list[str]) -> dict:
 
 
 @pytest.fixture(scope="module")
-def oracle_loaded() -> str:
+def oracle_loaded() -> Iterator[str]:
     load_oracle(ORA, "SQLVERIFY_TEST_ORA_PASSWORD")
-    return ORA
+    yield ORA
+    drop_oracle(ORA, "SQLVERIFY_TEST_ORA_PASSWORD")  # the objects are removed at the end, as CONTRIBUTING.md says
 
 
 def _run(tmp_path: os.PathLike, target: str, *extra: str) -> tuple[int, dict]:
@@ -138,15 +151,16 @@ EXPECTED = {  # package routine -> the verdict, or the start of the reason it is
 
 @pytest.mark.parametrize("convention", list(CONVENTIONS))
 def test_package_functions_under_each_convention(oracle_loaded: str, convention: str, tmp_path: os.PathLike) -> None:
-    database = "sqlverify_pk_%s" % convention
+    database = pg_database("sqlverify_pk_%s" % convention)
     app = "shop" if convention == "hand" else "app"
     base = load_postgres(PG, "SQLVERIFY_TEST_PG_PASSWORD", database, convention, app)
     try:
         extra = ["--mapping", os.path.join(FIX, "mapping_hand_port.toml")] if convention == "hand" else []
         target = base if convention == "hand" else base + "?schema=app"
         before = _counts(ORA, "SQLVERIFY_TEST_ORA_PASSWORD", ["items", "audit_log"])
-        code, res = _run(tmp_path, target, *extra)
+        code, res = _run(tmp_path, target, *(extra + edges_rule(str(tmp_path))))
         assert code == 1
+        only_edges_set_aside(res)
         assert _counts(ORA, "SQLVERIFY_TEST_ORA_PASSWORD", ["items", "audit_log"]) == before
         assert res["tables_after_calls"]["changed"] == []
         routines = {r["name"]: r for r in res["packages"]["routines"]}
@@ -185,7 +199,7 @@ def test_package_functions_under_each_convention(oracle_loaded: str, convention:
 
 def test_plan_only_shows_the_pairing_and_calls_nothing(oracle_loaded: str, tmp_path: os.PathLike,
                                                        capsys: pytest.CaptureFixture) -> None:
-    database = "sqlverify_pk_plan"
+    database = pg_database("sqlverify_pk_plan")
     base = load_postgres(PG, "SQLVERIFY_TEST_PG_PASSWORD", database, "dollar", "app")
     try:
         out = os.path.join(str(tmp_path), "out")

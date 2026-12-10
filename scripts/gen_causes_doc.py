@@ -4,8 +4,9 @@
 Usage, from the folder that holds pyproject.toml:  python3 scripts/gen_causes_doc.py
 With --check it writes nothing and exits 1 when docs/CAUSES.md is not what it would write.
 
-The worked examples below are differences found on the three test estates (docs/HOW_IT_WAS_CHECKED.md) and in the
-example runs of this repository; a cause without one has none recorded. Object names are the applications' own.
+The worked examples below are differences found on the three test estates (docs/HOW_IT_WAS_CHECKED.md), in the
+example runs of this repository and in the live tests' fixtures; a cause without one has none recorded. Object names
+are the applications' own.
 """
 from __future__ import annotations
 
@@ -41,7 +42,25 @@ EXAMPLES = {
     "oracle-number-division-digits":
         "ADempiere, `c_invoice_linetax_v` and three similar views: `(il.PriceList-il.PriceActual)/il.PriceList*100` "
         "is 5.01539815222173339199296084469863616366 on Oracle and 5.015398152221733392 on PostgreSQL. ADempiere's function "
-        "`currencyrate` gives 40 significant digits on Oracle and 20 on PostgreSQL for the same rate.",
+        "`currencyrate` gives 40 significant digits on Oracle and 20 on PostgreSQL for the same rate. For a routine "
+        "compared by its effects, the live tests' fixture (`tests/test_values_j_live.py`): the procedure "
+        "`jv_ratio(p_id, p_pct)` stores `BASE / p_pct`; with a base of 100, `jv_ratio(1, 1.37135791357913579136)` "
+        "(20 decimals, a long decimal next to 1) stores 72.9204236252284437414384068041767510848 on Oracle and "
+        "72.92042362522844374144 on PostgreSQL.",
+    "oracle-number-range-edges":
+        "The live tests' fixture (`tests/test_values_j_live.py`): the procedure `jv_set_amt(p_id, p_v)` stores ten "
+        "times its number in a column `NUMBER`, ported as `numeric`. Given the largest number `NUMBER` holds "
+        "(9.9999999999999999999999999999999999999E125), the update fails on Oracle with ORA-01426 (numeric overflow) "
+        "and stores the product on PostgreSQL; the function `jv_twice(p_v)` returns `p_v * 2`, which for that number "
+        "is an infinity on Oracle (read back as 1E126) and 1.99999999999999999999999999999999999998E126 on "
+        "PostgreSQL. Both entries are flagged `differs_only_at_number_edges` and name this cause. 1E126 and 1E-131 "
+        "themselves are not passed: Oracle's `NUMBER` cannot hold them (`not_fit`).",
+    "pg-unique-key-checked-row-by-row":
+        "The live tests' fixture (`tests/test_values_j_live.py`): the table `jv_lines`, primary key `(ord_id, "
+        "line_no)`, rows (7, 1), (7, 2), (7, 3) and (8, 1), with a row trigger after update. `UPDATE jv_lines SET "
+        "line_no = line_no + 1 WHERE ord_id = 7 AND line_no IN (2, 3)` runs on Oracle (the trigger writes two rows) "
+        "and fails on PostgreSQL: duplicate key value violates unique constraint \"jv_lines_pk\", Key (ord_id, "
+        "line_no)=(7, 3) already exists. The entry `jv_lines:update` is `ERROR ON ONE SIDE` with this cause.",
     "oracle-julian-calendar-before-1582":
         "ADempiere, `paymenttermduedate(100, DATE '1582-10-04')`: Oracle 1582-11-13, PostgreSQL 1582-11-03; "
         "`nextbusinessday(DATE '0001-01-01')`: Oracle 0001-01-03, PostgreSQL 0001-01-01.",
@@ -75,6 +94,18 @@ EXAMPLES = {
         "ADempiere, `rv_orderline_storage`: 67 columns on both sides; at positions 61 and 62 Oracle names them "
         "`st_qtyonhandtotal` and `st_qtyorderedtotal`, PostgreSQL `qtyonhandtotal` and `qtyorderedtotal`. The verdict "
         "is `SHAPE`; the 27 rows agree on every value.",
+    "oracle-byte-length-multibyte-text":
+        "The live tests' fixture (`tests/test_values_j_live.py`): the procedure `jv_note(p_id, p_text)` writes its text "
+        "into a column `VARCHAR2(10 BYTE)`, ported as `varchar(10)`. Called with `'éééééé'` (6 characters, 12 bytes), "
+        "Oracle raises ORA-12899 (actual: 12, maximum: 10) and PostgreSQL updates the row; the entry `jv_log:insert`, "
+        "whose statement inserts the same six characters into another such column, fails on Oracle only the same way. "
+        "Both entries name this cause.",
+    "port-numeric-scale-rounds-one-side":
+        "The live tests' fixture (`tests/test_values_j_live.py`): the procedure `jv_apply(p_id, p_rate)` accepts a "
+        "rate strictly between 0 and 0.5 and stores `BASE * rate`; its port keeps the rate in a variable "
+        "`numeric(5,2)`. With a base of 100, `jv_apply(1, 0.194)` (3 decimals, one more than the declared scale 2) "
+        "stores 19.4 on Oracle and 19 on PostgreSQL, and `jv_apply(1, 0.195)` 19.5 and 20; the entry is `DIFFERENT "
+        "EFFECTS` with this cause.",
     "oracle-firstof-null-date-part":
         "ADempiere, `firstof(TIMESTAMP '0001-03-02 00:00:00', NULL)`: Oracle raises ORA-01899 (bad precision "
         "specifier), PostgreSQL returns NULL.",
@@ -125,7 +156,28 @@ def render(data: dict) -> str:
         "and the two object texts. A named cause is a likely explanation, not a proof; many differences get no cause. "
         "The causes were found by executing SQL on the engines themselves. This page lists every cause in the table "
         "(%d), with the engines it concerns and, where one was recorded, a worked example from the test estates "
-        "(ADempiere and Openbravo, Oracle to PostgreSQL; AdventureWorks, SQL Server to PostgreSQL)." % len(causes),
+        "(ADempiere and Openbravo, Oracle to PostgreSQL; AdventureWorks, SQL Server to PostgreSQL) or from the live "
+        "tests' fixtures." % len(causes),
+        "",
+        "For a routine compared by its effects, outputs or rows, and for a trigger's table and event, only the rules "
+        "that read such an entry's evidence (the calls' arguments and labels, and the errors) are applied: "
+        "`byte_char_length`, `scale_rounding`, `number_edges`, `decimal_digits` and `key_row_by_row`. The others read "
+        "the evidence of views and of functions compared by their values. `byte_char_length` (functions too) needs a call in which the source refuses a text of "
+        "multi-byte characters with ORA-12899 or ORA-06502 while the target takes it, its characters fitting a size "
+        "the source counts in bytes (the size in ORA-12899's message, or one its texts or columns declare in bytes) "
+        "and its bytes not; and a call that passes more one-byte characters than that size, none of which fails on "
+        "the source only (one that does shows a size the target does not hold at all). `scale_rounding` (functions "
+        "too) needs a call that differs and passes a number at one decimal more than a declared scale, and that "
+        "scale declared at another precision, or not at all, on the other side (in the texts and the columns "
+        "written). `number_edges` (functions too) needs a call or statement not in agreement that passes a number "
+        "at the edges of the number types (one both sides' types hold: the largest number Oracle's `NUMBER` holds, "
+        "1E125, 1E-130, 1E38 to 1E40, 1E-40) and shows Oracle's side passing its limit inside the routine: numeric "
+        "overflow on the source only (ORA-01426, or PLS-00569 in PL/SQL), an infinity on the source (read back as "
+        "1E126) against another number, or zero on the source against a number below 1E-130 on the target. `decimal_digits`, for such an entry, needs a call "
+        "that passes a number of 20 or 30 decimals and gives two numbers that agree to 12 significant digits and "
+        "differ beyond, the target's having fewer digits, and texts that divide (for views and functions compared by "
+        "value it needs only the two numbers and the division). `key_row_by_row` needs a trigger's statement that "
+        "shifts a numeric key column by one over two rows and fails on the target only with a duplicate key.",
         "",
         "A cause whose rule is `none` is in the table for the record but is not named by the report automatically: "
         "these are mostly places where two hand-written scripts simply say different things.",

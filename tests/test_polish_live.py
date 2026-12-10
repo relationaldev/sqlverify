@@ -20,12 +20,13 @@ import pytest
 
 from sqlverify import cli
 from sqlverify.endpoint import parse
+from live_names import edges_rule, only_edges_set_aside, pg_database
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
-DATABASE = "sqlverify_polish"
+DATABASE = pg_database("sqlverify_polish")
 ORA_OBJECTS = [("PACKAGE", n) for n in ("px_cal", "px_long", "px_kw", "px_types", "px_int", "px_txt", "px_geo")] + \
     [("FUNCTION", "px_heading"), ("TABLE", "px_days"), ("TYPE", "px_num_list"), ("TYPE", "px_point")]
 
@@ -89,11 +90,12 @@ def run(estate: str, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, st
     (before,) = _oracle(["SELECT COUNT(*) FROM px_days"])
     code = cli.main(["--source", ORA, "--target", estate, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows", "--objects", "functions",
-                     "--only", "^px_", "--out", out])
+                     "--only", "^px_", "--out", out] + edges_rule(out + "-rule"))
     (after,) = _oracle(["SELECT COUNT(*) FROM px_days"])
     assert code == 1 and before == after == [(2,)]
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
     assert res["tables_after_calls"]["changed"] == []
+    only_edges_set_aside(res)
     return res, open(os.path.join(out, "report.md"), encoding="utf-8").read()
 
 
@@ -125,19 +127,20 @@ def test_q1_a_day_oracle_does_not_have_is_not_passed_and_the_calendar_cause_is_n
 
 
 def test_q2_a_result_longer_than_sql_returns_is_set_aside(run: tuple) -> None:
+    """Phase 3 (item 7) removed the 4000-byte limit: a call whose source failed at the RETURN because its result is
+    longer than SQL returns is made again from PL/SQL, where up to 32767 bytes come back, and compared. Before phase 3
+    these calls were set aside (too_long) and px_long.always_long was CANNOT TELL."""
     res, md = run
     objs = _objects(res)
     lt = objs["px_long.long_text"]
     assert lt["verdict"] == "NO DIFFERENCE IN n CALLS", lt["reason"]
-    assert lt["outcomes"]["too_long"] >= 2 and "set aside: the source's result is longer than its SQL returns " \
-        "(at most 4000 bytes" in lt["reason"]
+    assert "too_long" not in lt["outcomes"] and sum(c.get("through_plsql") == "source" for c in lt["calls"]) >= 2
     al = objs["px_long.always_long"]
-    assert al["verdict"] == "CANNOT TELL" and al["reason"].startswith(
-        "the source's result is longer than its SQL returns (at most 4000 bytes; the other side returned 45")
+    assert al["verdict"] == "NO DIFFERENCE IN n CALLS" and "too_long" not in al["outcomes"], al["reason"]
     sb = objs["px_long.small_buf"]  # an overflow inside the function, at an assignment: a real error on one side
     assert sb["verdict"] == "ERROR ON ONE SIDE" and "too_long" not in sb["outcomes"]
-    assert res["summary"]["calls_set_aside_too_long"] == lt["outcomes"]["too_long"] + al["outcomes"]["too_long"]
-    assert "Calls set aside, not compared, because one side's result is longer than its SQL returns" in md
+    assert res["summary"]["calls_set_aside_too_long"] == 0
+    assert "Calls set aside, not compared, because one side's result is longer than its SQL returns" not in md
 
 
 def test_q3_a_package_text_with_headers_comments_and_types_gives_no_keyword_calls(run: tuple) -> None:

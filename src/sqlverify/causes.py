@@ -79,8 +79,33 @@ def r_concat_null(rec: dict, ctx: dict) -> str:
     return ""
 
 
+def _sig(d: decimal.Decimal) -> int:
+    """The significant digits of a number other than zero."""
+    return len(d.normalize(decimal.Context(prec=1000)).as_tuple().digits)
+
+
+_LONG_LABEL = re.compile(r"\((20|30) decimals[,)]")  # a call's note: a number of long decimals (`scales.LONG_DECIMALS`)
+
+
 def r_decimal_digits(rec: dict, ctx: dict) -> str:
+    """Two exact numbers that agree to 12 significant digits and differ beyond, and texts that divide. For a routine
+    compared by its effects, outputs or rows, or a trigger's statement: only in a call not in agreement that passes a
+    number of long decimals (20 or 30, `scales.LONG_DECIMALS`), its OUT values, returned values or changed rows."""
     if "/" not in _texts(ctx):
+        return ""
+    if rec.get("compared_by") or rec["kind"] == "trigger":
+        ev = rec.get("evidence", {})
+        for c in rec.get("calls") or ev.get("differing_calls", []):
+            if c.get("outcome") != "differs" or not _LONG_LABEL.search(str(c.get("note") or "")):
+                continue
+            for s, t in _value_pairs({"differences": c.get("differences") or []}):
+                a, b = _dec(s), _dec(t)
+                if a is not None and b is not None and a != b and a != 0 and \
+                        abs((a - b) / a) < decimal.Decimal("1e-12") and _sig(b) < _sig(a):
+                    return "a call that passes a number of %s decimals gives a number that agrees to 12 " \
+                           "significant digits on both sides and differs beyond, the target keeping fewer digits " \
+                           "(source %s, target %s; call %s), and the texts divide" % (
+                               _LONG_LABEL.search(c["note"]).group(1), a, b, c.get("tid", "?"))
         return ""
     for s, t in _pairs(rec):
         a, b = _dec(s), _dec(t)
@@ -259,7 +284,239 @@ def r_number_integer_type(rec: dict, ctx: dict) -> str:
     return ""
 
 
+_ORA_12899 = re.compile(r"ORA-12899\b.*?\(actual: (\d+), maximum: (\d+)\)", re.S)
+_SHORT = re.compile(r"^'(.)' x (\d+)$")  # a long text of one character as the reports show it (`lengths.short`)
+_LITERAL = re.compile(r"'(.)' x (\d+)|'((?:[^']|'')*)'")  # in a statement: the short form, or a literal
+
+
+def _texts_of(c: dict) -> list[str]:
+    """Every text a call passes: its arguments (a long one in the reports' short form read back as the text it stands
+    for), and the literals of its statements (a trigger's statement carries its values there)."""
+    found: list[str] = []
+    for v in c.get("values") or []:
+        if isinstance(v, str):
+            m = _SHORT.match(v)
+            found.append(m.group(1) * int(m.group(2)) if m else v)
+    for k in ("source_sql", "target_sql"):
+        for m in _LITERAL.finditer(c.get(k) or ""):
+            found.append(m.group(1) * int(m.group(2)) if m.group(1) is not None else m.group(3).replace("''", "'"))
+    return found
+
+
+def _multibyte_texts(c: dict) -> list[tuple[int, int]]:
+    """(characters, bytes in UTF-8) of every text a call passes that has a character of more than one byte."""
+    out = []
+    for t in _texts_of(c):
+        n, b = len(t), len(t.encode("utf-8"))
+        if b > n and (n, b) not in out:
+            out.append((n, b))
+    return out
+
+
+def _one_byte_runs(c: dict) -> set[int]:
+    """The lengths of the texts of one repeated one-byte character a call passes (the tool's values at a size,
+    `lengths`: 'a' x N)."""
+    return {len(t) for t in _texts_of(c) if t and len(set(t)) == 1 and len(t[0].encode("utf-8")) == 1}
+
+
+def _error(side: Any) -> str:
+    return str(side.get("error", "")) if isinstance(side, dict) else ""
+
+
+def _target_holds_more(calls: list, size: int) -> str:
+    """Whether the calls show that the target does not refuse what the source refuses for its length alone: a text of
+    more than `size` one-byte characters refused by the source only ('' when none was, and at least one such text was
+    passed: then the refusal of the multi-byte text is by its bytes). 'none passed' when no call passed one."""
+    longer = [c for c in calls if any(m > size for m in _one_byte_runs(c)) and
+              c.get("outcome") not in ("not_fit", "not_made_time_limit")]
+    if not longer:
+        return "none passed"
+    return "refused by the source only" if any(c.get("outcome") == "error_source" for c in longer) else ""
+
+
+def r_byte_char_length(rec: dict, ctx: dict) -> str:
+    """A text of multi-byte characters at a declared size: only when a call passes such a text, the source refuses it
+    with ORA-12899 (a column) or ORA-06502 "character string buffer too small" (a variable) while the target accepts
+    it (no error), and its characters fit a size the source counts in bytes while its bytes do not (the size of
+    ORA-12899's message, or for ORA-06502 a size declared in the source's texts or columns and counted in bytes); and
+    when the calls also passed a text of more one-byte characters than that size, and no such call failed on the
+    source only (one that did shows a size the target does not hold at all, not a size counted otherwise)."""
+    if rec["kind"] == "view":
+        return ""
+    sizes = [n for n, sem in ctx.get("source_sizes") or []
+             if sem == "byte" or (sem == "" and ctx.get("source_bytes_default"))]
+    ev = rec.get("evidence", {})
+    calls = rec.get("calls") or (ev.get("one_sided_errors", []) + ev.get("differing_calls", []))
+    for c in calls:
+        if c.get("outcome", "error_source") != "error_source":
+            continue
+        err, terr = _error(c.get("source")), _error(c.get("target"))
+        if not err or terr:
+            continue  # the source refuses, the target accepts
+        m = _ORA_12899.search(err)
+        for n, b in _multibyte_texts(c):
+            if m:
+                fit = [int(m.group(2))] if n <= int(m.group(2)) < b else []
+                how = "with ORA-12899 at a size of %d bytes" % fit[0] if fit else ""
+            elif "ORA-06502" in err and "character string buffer too small" in err:
+                fit = [x for x in sizes if n <= x < b]
+                how = "with ORA-06502 where its text declares a size of %d bytes" % fit[0] if fit else ""
+            else:
+                fit = []
+            if fit and not _target_holds_more(calls, fit[0]):
+                return "the source refuses %d characters (%d bytes) %s, and the target takes them, while no text of " \
+                       "more one-byte characters fails on the source only (call %s)" % (n, b, how, c.get("tid", "?"))
+    return ""
+
+
+_SCALE_LABEL = re.compile(r"one more than the declared scale (\d+)")
+
+
+def r_scale_rounding(rec: dict, ctx: dict) -> str:
+    """A number rounded to a declared scale on one side only: only when a call that differs carries the label of a
+    number at a declared scale (`scales`: s + 1 decimals) and the two sides declare different precisions or scales for
+    that scale s (in their texts and the columns written: `ctx["source_numeric"]`, `ctx["target_numeric"]`, sets of
+    (precision, scale))."""
+    if rec["kind"] == "view":
+        return ""
+    src = {tuple(x) for x in ctx.get("source_numeric") or []}
+    tgt = {tuple(x) for x in ctx.get("target_numeric") or []}
+    # every call that differs (the evidence shows only the first three)
+    differ = [c for c in rec.get("calls") or [] if c.get("outcome") == "differs"] or \
+        rec.get("evidence", {}).get("differing_calls", [])
+    for c in differ:
+        m = _SCALE_LABEL.search(str(c.get("note") or ""))
+        if not m:
+            continue
+        sc = int(m.group(1))
+        s_at, t_at = {x for x in src if x[1] == sc}, {x for x in tgt if x[1] == sc}
+        if s_at != t_at:
+            def said(xs: set) -> str:
+                return ", ".join("(%d,%d)" % x for x in sorted(xs)) or "none"
+            return "a call that differs passes a number of %d decimals, one more than the scale %d, which the two " \
+                   "sides declare differently (source %s, target %s; call %s)" % (
+                       sc + 1, sc, said(s_at), said(t_at), c.get("tid", "?"))
+    return ""
+
+
+ORA_NUMBER_MAX = decimal.Decimal("1e126")  # Oracle's NUMBER holds less in magnitude; it reads its infinity as this
+ORA_NUMBER_MIN = decimal.Decimal("1e-130")  # the smallest magnitude it holds other than zero
+_EXP_LITERAL = re.compile(r"(?<![\w.])-?\d(?:\.\d+)?E[+-]?\d+\b")  # a number the Oracle side was given as 1E125
+EDGE_VALUES = ("update a column to a number at the edges of the number types",
+               "insert a number at the edges of the number types")  # `functions.EDGE_STATEMENTS`
+ORIGIN_EDGE = "a number at the edges of the engines' number types"  # `functions.ORIGIN_EDGE`
+
+
+def _beyond_oracle(d: decimal.Decimal) -> str:
+    """'above' or 'below' when a number other than zero is beyond what Oracle's NUMBER holds, else ''."""
+    if d == 0:
+        return ""
+    return "above" if d.copy_abs() >= ORA_NUMBER_MAX else "below" if d.copy_abs() < ORA_NUMBER_MIN else ""
+
+
+def _edge_passed(c: dict) -> decimal.Decimal | None:
+    """The number at the edges of the number types a call passes or a statement writes (the label of the call or the
+    statement's kind says it is one): its largest argument in magnitude, else the exponent literal of the Oracle side's
+    statement; None for any other call."""
+    if c.get("values_from") not in (ORIGIN_EDGE,) + EDGE_VALUES and c.get("origin") != "number edge":
+        return None
+    nums = [_dec(v) for v in c.get("values") or [] if isinstance(v, dict) and "dec" in v]
+    nums = [d for d in nums if d is not None and d != 0]
+    nums += [decimal.Decimal(m.group(0)) for m in _EXP_LITERAL.finditer(c.get("source_sql") or "")]
+    if not nums:
+        return None
+    return max(nums, key=lambda d: (abs(d.adjusted()), d.copy_abs()))
+
+
+def _value_pairs(x: Any) -> list[tuple[Any, Any]]:
+    """(source value, target value) pairs that differ in a call's evidence: a function's two results, an OUT value or
+    a returned value, the values of paired rows."""
+    out: list[tuple[Any, Any]] = []
+    if isinstance(x, dict):
+        if x.get("pairs"):
+            for p in x["pairs"]:
+                if isinstance(p, dict) and isinstance(p.get("source"), list) and isinstance(p.get("target"), list):
+                    out += [(a, b) for a, b in zip(p["source"], p["target"]) if a != b]
+        elif x.get("only_source") and x.get("only_target"):  # rows not paired: one of each side, column by column
+            for r, q in zip(x["only_source"], x["only_target"]):
+                if isinstance(r, list) and isinstance(q, list):
+                    out += [(a, b) for a, b in zip(r, q) if a != b]
+        elif "source" in x and "target" in x and x.get("source") != x.get("target"):
+            out.append((x["source"], x["target"]))
+        for d in x.get("differences") or []:
+            out += _value_pairs(d)
+    return out
+
+
+def _sci(d: decimal.Decimal) -> str:
+    """A number as the reason shows it: in exponent form when its power of ten is beyond 20 either way (1E+126)."""
+    return str(d.normalize(decimal.Context(prec=1000))) if d != 0 and abs(d.adjusted()) > 20 else str(d)
+
+
+def r_number_edges(rec: dict, ctx: dict) -> str:
+    """A number at the edges of what Oracle's NUMBER holds, inside the routine: named only when a call (or statement)
+    not in agreement passes a number at the edges of the number types (one both sides' types hold: the largest
+    magnitude Oracle holds, 1E125, 1E-130, 1E38 to 1E40, 1E-40) and its evidence shows Oracle's side passing the limit
+    where PostgreSQL's numeric does not: the source fails with numeric overflow (ORA-01426, or PLS-00569 in a PL/SQL
+    block) where the target does not fail; or the source holds an infinity (read back as 1E126) where the target holds
+    another number; or the source holds zero where the target holds a number other than zero below 1E-130."""
+    if rec["kind"] == "view":
+        return ""
+    ev = rec.get("evidence", {})
+    calls = rec.get("calls") or (ev.get("one_sided_errors", []) + ev.get("differing_calls", []))
+    for c in calls:
+        if c.get("outcome") not in ("error_source", "differs"):
+            continue
+        passed = _edge_passed(c)
+        if passed is None:
+            continue
+        tid = c.get("tid", "?")
+        if c["outcome"] == "error_source":
+            err, terr = _error(c.get("source")), _error(c.get("target"))
+            m = re.search(r"\b(ORA-01426|PLS-00569)\b", err)
+            if m and not terr:
+                return "a call that passes %s fails on the source with %s (numeric overflow), and the target takes it " \
+                       "(call %s)" % (_sci(passed), m.group(1), tid)
+            continue
+        for a, b in _value_pairs({"differences": c.get("differences") or []}) + \
+                ([(c.get("source"), c.get("target"))] if "differences" not in c else []):
+            da, db = _dec(a), _dec(b)
+            if da is None or db is None:
+                continue
+            if da.copy_abs() == ORA_NUMBER_MAX and db != da:
+                return "a call that passes %s gives an infinity on the source (read back as %s) where the target " \
+                       "holds %s (call %s)" % (_sci(passed), _sci(da), _sci(db), tid)
+            if da == 0 and _beyond_oracle(db) == "below":
+                return "a call that passes %s gives 0 on the source where the target holds %s, below the smallest " \
+                       "number the source's NUMBER holds (call %s)" % (_sci(passed), _sci(db), tid)
+    return ""
+
+
+KEY_SHIFT = "update a key column over several rows"  # `triggers.KEY_SHIFT`, the kind of such a statement
+
+
+def r_key_row_by_row(rec: dict, ctx: dict) -> str:
+    """A key checked row by row on one side and at the end of the statement on the other: only for a trigger's
+    statement that shifts a numeric key column by one over two rows (`triggers.KEY_SHIFT`) and that fails on the target
+    only with a duplicate key (PostgreSQL: "duplicate key value violates unique constraint", SQLSTATE 23505), the
+    source running it."""
+    if rec["kind"] != "trigger":
+        return ""
+    ev = rec.get("evidence", {})
+    for c in rec.get("calls") or ev.get("one_sided_errors", []):
+        if c.get("values_from") != KEY_SHIFT or c.get("outcome") != "error_target":
+            continue
+        err = _error(c.get("target"))
+        if re.search(r"duplicate key value violates unique constraint|\b23505\b", err) and not _error(c.get("source")):
+            return "a statement that shifts a key column by one over two rows fails on the target only with a " \
+                   "duplicate key (statement %s)" % c.get("tid", "?")
+    return ""
+
+
 WEAK = {"select_into_no_row", "instr_null"}  # rules that read only the texts, not the differing values
+# the rules that read the evidence of an entry compared by its effects, outputs or rows, or of a trigger entry (the
+# calls' arguments, labels and errors); the others read the evidence of views and of functions compared by value
+EVERY_KIND = {"byte_char_length", "scale_rounding", "number_edges", "decimal_digits", "key_row_by_row"}
 RULES: dict[str, Callable[[dict, dict], str]] = {
     name[2:]: fn for name, fn in globals().items() if name.startswith("r_") and callable(fn)}
 
@@ -267,9 +524,12 @@ RULES: dict[str, Callable[[dict, dict], str]] = {
 def name_causes(rec: dict, ctx: dict, pair: str, table: list[dict]) -> list[dict]:
     """The causes whose rule holds for this object. pair: 'oracle>postgres'."""
     out = []
+    by_effects = bool(rec.get("compared_by")) or rec["kind"] == "trigger"
     for c in table:
         rule = c.get("rule")
         if not rule or rule not in RULES:
+            continue
+        if by_effects and rule not in EVERY_KIND:
             continue
         if pair not in c["pairs"] and "any" not in c["pairs"]:
             continue

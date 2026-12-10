@@ -1,0 +1,199 @@
+"""Reading routine texts for the comparison by effects (phase 3): which tables a text writes, what in it must never
+be called inside a rolled-back transaction, and which columns it feeds from a clock, a random value or a sequence.
+
+All rules read a text with its comments removed and its string literals emptied (`sources.clean`), on each engine
+separately. They decide before any call; a rule read from a text can be wrong, which is why every call is also
+guarded while it runs (`capture`).
+
+Never called (`forbidden`): a text that holds COMMIT; ROLLBACK (ROLLBACK TO a savepoint stays inside the
+transaction and is allowed); an autonomous transaction; DDL (CREATE, ALTER, DROP, TRUNCATE, GRANT, REVOKE, RENAME,
+COMMENT ON, ANALYZE: on Oracle each commits); ALTER SESSION (a setting the rollback does not undo); dynamic SQL (what
+it runs cannot be read); on PostgreSQL the routines that act outside the transaction (`sources.OUTSIDE`: dblink, the
+server's files, session-level advisory locks, other sessions) and COPY to or from a file or a program. On Oracle the
+calls outside the application are read by `builtins` (default deny), with EFFECTS_ALLOWED added: routines of
+Oracle-supplied packages that change data only through the transaction (the writing routines of DBMS_LOB), allowed
+here because every call is rolled back.
+
+Written tables (`written`): INSERT INTO t (and every INTO t of a multi-table INSERT), UPDATE t ... SET, DELETE [FROM]
+t, MERGE INTO t. A name the catalog cannot place (a view, a table of a schema not read, a name over a database link)
+is returned as written; the caller decides (a routine that writes where the tool cannot read is left out).
+
+Columns fed by nature (`fed_by_nature`): in INSERT INTO t (c1, ...) VALUES (e1, ...) and UPDATE t SET c = e, each
+column whose expression names a clock or a random value (`clock.CLOCK`) or takes a sequence's next value (for the
+statements run on the tables of triggers, also the session's login, `SESSION`: the two sides are reached by two
+different logins); in a trigger
+`:NEW.c := e` (Oracle) or `NEW.c := e` (PostgreSQL), and SELECT e INTO :NEW.c; and an assignment `p := e` to an OUT
+parameter p. A column default or an identity column is read from the catalog by the caller (`default_by_nature`).
+"""
+from __future__ import annotations
+
+import re
+
+from .clock import CLOCK
+from .sources import DYNAMIC, OUTSIDE, _closing, clean, split_args, strip_comments
+
+_NAME = r'[a-z_"][\w$#".@]*'
+_KEYWORDS = {"on", "of", "or", "where", "set", "from", "returning", "when", "into", "for", "table", "only", "each",
+             "row", "statement", "values", "select", "using", "as", "and", "the", "with", "default", "all", "first",
+             "current", "then", "else", "end", "is", "not", "null", "in", "by", "nowait", "skip"}
+
+FORBIDDEN = [
+    ("COMMIT", r"\bcommit\b"),
+    ("ROLLBACK (it ends the transaction)", r"\brollback\b(?!\s+(?:work\s+)?to\b)"),
+    ("an autonomous transaction", r"\bautonomous_transaction\b"),
+    ("TRUNCATE (DDL)", r"\btruncate\s+(?:table\s+)?[\w\"]"),
+    ("DDL", r"\b(?:create\s+(?:or\s+replace\s+)?(?:global\s+|local\s+|unique\s+|bitmap\s+|materialized\s+|"
+            r"temporary\s+|temp\s+)*(?:table|index|sequence|view|function|procedure|trigger|package|type|synonym|"
+            r"user|role|schema|extension|database|tablespace)\b|alter\s+(?:table|index|sequence|trigger|view|"
+            r"package|procedure|function|type|user|role|database|system|materialized|tablespace|schema|"
+            r"extension)\b|drop\s+(?:table|index|sequence|view|function|procedure|trigger|package|type|synonym|"
+            r"user|role|schema|extension|materialized|tablespace|database)\b|grant\s+[\w,\s]+\bto\b|"
+            r"revoke\s+[\w,\s]+\bfrom\b|rename\s+[\w$#\"]+\s+to\b|comment\s+on\b|analyze\s+(?:table|index)\b|"
+            r"flashback\s+table\b|purge\s+(?:table|recyclebin|dba_recyclebin)\b)"),
+    ("ALTER SESSION (a setting the rollback does not undo)", r"\balter\s+session\b"),
+]
+PG_EXTRA = [("COPY to or from a file or a program of the server", r"\bcopy\s+[\w\".]+(?:\s*\([^)]*\))?\s+(?:from|to)\b")]
+# Oracle-supplied routines that change data only through the transaction: allowed in a routine compared by its
+# effects (every call is rolled back), never in a function of phase 1 (which must change no data at all)
+EFFECTS_ALLOWED = {"dbms_lob": {"write", "writeappend", "append", "copy", "erase", "trim", "converttoclob",
+                                "converttoblob", "open", "close"}}
+
+
+def forbidden(text: str, engine: str) -> list[str]:
+    """What in a text makes a routine never called (see the module text), each once, in the order of FORBIDDEN."""
+    c = re.sub(r"^\s*create\s+(or\s+(replace|alter)\s+)?(editionable\s+)?(function|procedure|trigger)\b", " ",
+               clean(text), count=1)
+    out = [label for label, pat in FORBIDDEN if re.search(pat, c)]
+    if engine == "postgres":
+        out += ["%s, which acts outside the transaction" % label for label, pat in OUTSIDE["postgres"] + PG_EXTRA
+                if re.search(pat, c)]
+    if re.search(DYNAMIC.get(engine, DYNAMIC["oracle"]), c):
+        out.append(dynamic_reason(text, engine))
+    return out
+
+
+# a dynamic statement whose text is one literal: EXECUTE IMMEDIATE '...' (Oracle), EXECUTE '...' (PL/pgSQL)
+_FIXED_DYNAMIC = {"oracle": r"(?is)\bexecute\s+immediate\s+('(?:[^']|'')*')\s*(?=;|\busing\b|\binto\b|\breturning\b|"
+                            r"\bbulk\b)",
+                  "postgres": r"(?is)\bexecute\s+('(?:[^']|'')*')\s*(?=;|\busing\b|\binto\b)"}
+
+
+def dynamic_reason(text: str, engine: str) -> str:
+    """Why dynamic SQL makes a routine never called, exactly: when every dynamic statement of the text is a fixed
+    literal, that text (shortened) and why it is still left out; when one is built at run time (a variable, a
+    concatenation, DBMS_SQL), that what it runs cannot be read."""
+    c = clean(text)
+    n_dyn = len(re.findall(DYNAMIC.get(engine, DYNAMIC["oracle"]), c))
+    fixed = [m.group(1) for m in re.finditer(_FIXED_DYNAMIC.get(engine, "(?!)"), strip_comments(text or ""))]
+    if fixed and len(fixed) >= n_dyn and "dbms_sql" not in c:
+        lit = " ".join(fixed[0][1:-1].replace("''", "'").split())
+        shown = lit if len(lit) <= 60 else lit[:57] + "..."
+        return "dynamic SQL of a fixed text ('%s'%s): the text is a literal of the source, yet the tool does not " \
+               "read a statement given as text (what it changes, whether it ends the transaction), so it is left " \
+               "out all the same" % (shown, "" if len(fixed) == 1 else ", and %d more" % (len(fixed) - 1))
+    return "dynamic SQL (what it runs is built at run time and cannot be read)"
+
+
+def _name(raw: str) -> str:
+    return raw.replace('"', "").strip().lower()
+
+
+def written(text: str) -> list[str]:
+    """The names a text writes (INSERT, UPDATE, DELETE, MERGE), lower case, as written (schema.table, table,
+    table@link), each once in the order found."""
+    c = clean(text)
+    out: list[str] = []
+
+    def add(raw: str) -> None:
+        n = _name(raw)
+        if n and n.split(".")[-1].split("@")[0] not in _KEYWORDS and n not in out:
+            out.append(n)
+    for m in re.finditer(r"\binsert\s+into\s+(%s)" % _NAME, c):
+        add(m.group(1))
+    for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
+        end = re.search(r"\bselect\b", c[m.end():])
+        part = c[m.end(): m.end() + (end.start() if end else len(c))]
+        for m2 in re.finditer(r"\binto\s+(%s)" % _NAME, part):
+            add(m2.group(1))
+    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
+        add(m.group(1))
+    for m in re.finditer(r"(?<![\w.$#])delete\s+(?:from\s+)?(?:only\s+)?(%s)" % _NAME, c):
+        add(m.group(1))
+    for m in re.finditer(r"\bmerge\s+into\s+(%s)" % _NAME, c):
+        add(m.group(1))
+    return out
+
+
+# the session's identity: the two sides are reached by two different logins, so a value of these differs by the
+# connection, not by the code (a trigger that stamps the user who changed a row)
+SESSION = frozenset(("user", "uid", "sys_context", "ora_login_user", "current_user", "session_user", "current_role",
+                     "current_schema", "inet_client_addr", "pg_backend_pid", "suser_sname", "system_user"))
+
+
+def _clocky(expr: str, session: bool = False) -> bool:
+    ws = set(re.findall(r"[a-z_][a-z0-9_$#]*", expr))
+    return bool(ws & CLOCK) or (session and bool(ws & SESSION)) or "nextval" in ws or \
+        bool(re.search(r"\bcurrent\s+(date|time|timestamp)\b", expr))
+
+
+def fed_by_nature(text: str, trigger_table: str = "", out_params: list[str] | None = None,
+                  session: bool = False) -> dict[str, set]:
+    """{written name (as `written` gives it) or '' for the trigger's own table: {columns}, "": {OUT parameters}}
+    fed from a clock, a random value or a sequence's next value by this text (see the module text). Column and
+    parameter names lower case. trigger_table: the table key name of a trigger whose text this is (its NEW columns
+    are reported under that name). session: the session's login (`SESSION`) counts too (the triggers)."""
+    c = clean(text)
+    out: dict[str, set] = {}
+    for m in re.finditer(r"\binsert\s+into\s+(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s*\(" % _NAME, c):
+        close = _closing(c, m.end())
+        cols = [_name(x.split(".")[-1]) for x in split_args(c[m.end():close])]
+        rest = c[close + 1:]
+        mv = re.match(r"\s*values\s*\(", rest)
+        if not mv:
+            continue
+        start = close + 1 + mv.end()
+        vals = split_args(c[start:_closing(c, start)])
+        for col, val in zip(cols, vals):
+            if _clocky(val, session):
+                out.setdefault(_name(m.group(1)), set()).add(col)
+    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\s+" % _NAME, c):
+        depth, j, n = 0, m.end(), len(c)
+        while j < n:
+            ch = c[j]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth < 0:
+                    break
+            elif depth == 0 and (ch == ";" or re.match(r"\b(where|returning|from)\b", c[j:j + 10])):
+                break
+            j += 1
+        for part in split_args(c[m.end():j]):
+            a = re.match(r"\s*([a-z_\"][\w$#\".]*)\s*=(.*)$", part, re.S)
+            if a and _clocky(a.group(2), session):
+                out.setdefault(_name(m.group(1)), set()).add(_name(a.group(1).split(".")[-1]))
+    for m in re.finditer(r"(?<![\w$#.]):?new\s*\.\s*([a-z_\"][\w$#\"]*)\s*:=([^;]*)", c):
+        if _clocky(m.group(2), session):
+            out.setdefault(trigger_table, set()).add(_name(m.group(1)))
+    for m in re.finditer(r"\bselect\s+([^;]*?)\binto\s+:?new\s*\.\s*([a-z_\"][\w$#\"]*)", c):
+        if _clocky(m.group(1), session):
+            out.setdefault(trigger_table, set()).add(_name(m.group(2)))
+    for p in out_params or []:
+        pn = re.escape(p.lower())
+        for m in re.finditer(r"(?<![\w$#.])%s\s*:=([^;]*)" % pn, c):
+            if _clocky(m.group(1), session):
+                out.setdefault("", set()).add(p.lower())
+        for m in re.finditer(r"\bselect\s+([^;]*?)\binto\s+%s\b" % pn, c):
+            if _clocky(m.group(1), session):
+                out.setdefault("", set()).add(p.lower())
+    return out
+
+
+def default_by_nature(expr: str, session: bool = False) -> bool:
+    """A column default (lower-case expression) that gives a clock's value, a random value or a sequence's next
+    value (and with session, the session's login)."""
+    return _clocky(clean(expr or ""), session)
+
+
+__all__ = ["forbidden", "written", "fed_by_nature", "default_by_nature", "EFFECTS_ALLOWED"]

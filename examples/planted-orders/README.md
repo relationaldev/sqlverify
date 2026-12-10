@@ -138,12 +138,15 @@ differs (each difference listed), 2 when the run could not be made.
 
 ## What you should see
 
-The last run, with sqlverify 0.2.0 on 7 December 2026, took 62 seconds on an Apple-silicon Mac with both images
-present: 17 s to start both servers, 3 s to load them, and 14 s for each of the three runs of sqlverify. Each of the
-three runs printed the same summary line:
+`expected.json` holds the verdicts of the release after 0.2.0. They were made without the script's containers: the same
+files were loaded into an Oracle AI Database 26ai Free 23.26.4 and a PostgreSQL 17.12 server already running (the
+Oracle user had another name, written back as `ORDAPP` for the score), and the three runs of sqlverify (14 to 16 s
+each), the score and the comparison are those of `run_example.py`. The script itself, with its containers, was not run
+with this version, so how long it takes end to end was not measured. Each of the three runs printed the same summary
+line:
 
 ```text
-sqlverify: 4 views, 41 functions compared; 18 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 14 left out; exit code 1; reports in .../pg_schema_per_package
+sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in .../pg_schema_per_package
 ```
 
 and the score against the key was the same for the three databases:
@@ -155,19 +158,35 @@ pg_schema_per_package: 0 wrong pairs; 59 of 59 objects with a counterpart paired
   key class B function: differs 2
   key class B package function: differs 14
   key class C package function: NO DIFFERENCE IN n CALLS 4
-  key class D package function: NO DIFFERENCE IN n CALLS 1; left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST)) 1; left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS)) 1; left out: an OUT or IN OUT parameter (p_net) 1; left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT 1; left out: changes data: source: INSERT; target: INSERT 1; left out: changes data: source: a sequence; target: a sequence 1; left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls write_touch (UPDATE) 1; left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL 1; left out: no counterpart on the target 1
-  key class D package procedure: left out: a procedure (procedures are not compared in this version) 2
+  key class D package function: NO DIFFERENCE IN n CALLS 2; left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST)) 1; left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS)) 1; left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT 1; left out: changes data: source: INSERT; target: INSERT 1; left out: changes data: source: a sequence; target: a sequence 1; left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls write_touch (UPDATE) 1; left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL 1; left out: no counterpart on the target 1
+  key class D package procedure: left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy) 2
   key class D private function: left out: private to the package body (not declared in the specification) 2
   key class D private procedure: left out: private to the package body (not declared in the specification) 1
   key class DIFFERENT view: differs 2
-  key class E package function: NO DIFFERENCE IN n CALLS 3
+  key class E package function: NO DIFFERENCE IN n CALLS 2; differs 1
   key class SAME view: SAME ON n 2
 tables and sequences changed by the runs (32 checked): none
-against expected.json: 135 of 135 verdicts as expected
+against expected.json: 138 of 138 verdicts as expected
 ```
 
 (`pg_dollar` and `pg_renamed` name the private procedure the function calls by their own convention:
 `pkg_admin$write_touch`, `pkg_admin__write_touch`.)
+
+Against 0.2.0, three things changed: `PKG_ORD.ORDER_TOTALS`
+(an OUT parameter) is now compared, by its outputs, and agrees; `PKG_ADMIN.SET_CURRENCY` of class E now differs; and
+`PKG_FMT.CODE_LEN` of class B is now also given a cause. The last two rest on a difference the key's author had not
+considered: Oracle counts the size of a `VARCHAR2` or `CHAR` in bytes and PostgreSQL in characters. `SET_CURRENCY('é'
+x 6)` (6 characters, 12 bytes) fails on Oracle with ORA-06502, the package variable being a `VARCHAR2(10)`, and
+returns on PostgreSQL, whose variable is a `varchar(10)`; `CODE_LEN('éééé')` fails on Oracle (a `CHAR(6)` variable)
+and returns 4 on PostgreSQL. Both name the cause `oracle-byte-length-multibyte-text` (the main repository's
+`docs/CAUSES.md`).
+
+Every numeric parameter also takes numbers at the edges of the engines' number types (the largest number Oracle's
+`NUMBER` holds, 1E125, 1E-130, 1E38 to 1E40, 1E-40, and their negatives; the main README's When numbers reach the
+edges of the number types). In `pg_schema_per_package` 420 such calls were made: 340 agree, 20 fail on both sides, and
+60 do not agree (39 differ, 14 fail on PostgreSQL only, 7 on Oracle only), all of them in functions that differ in
+other calls too, so no object differs only at those numbers and the verdicts are as before them. 1E126 and 1E-131,
+which Oracle's `NUMBER` cannot hold, were not passed (156 calls listed as not made, `not_fit`).
 
 What that says, the same under each of the three conventions:
 
@@ -180,14 +199,16 @@ What that says, the same under each of the three conventions:
 - **No false difference**: none of the 14 class A package functions, 3 standalone functions and 2 views is reported
   as differing.
 - **Left out, each with the reason**: the functions that change data (an `INSERT`, a sequence, an autonomous
-  transaction, a call of a private procedure that writes), run dynamic SQL, return a record or a collection, have an
-  OUT parameter, or have no counterpart; the 2 procedures; the 3 private routines. None of them was called: no table
-  and no sequence changed. The tenth function of class D, `PKG_INV.IS_PAID`, returns BOOLEAN, which is a type of SQL
-  from Oracle 23ai on; on this Oracle it is compared, and agrees (on Oracle 19c and earlier it would be left out with
-  the server's version named).
-- **Package state**: the 3 class E functions are compared, the report says which package variables each reads or
-  sets, and they agree; on Oracle the package state is reset before each call, so every call starts from the
-  initialisation block's values, and on PostgreSQL every call runs in a transaction that is rolled back.
+  transaction, a call of a private procedure that writes), run dynamic SQL, return a record or a collection, or have
+  no counterpart; the 2 procedures, which only the two options of the door would compare; the 3 private routines.
+  None of them was called: no table and no sequence changed. Two functions of class D are compared and agree:
+  `PKG_INV.IS_PAID` returns BOOLEAN, which is a type of SQL from Oracle 23ai on (on Oracle 19c and earlier it would be
+  left out with the server's version named), and `PKG_ORD.ORDER_TOTALS`, which has an OUT parameter, is called from a
+  PL/SQL block and compared by its outputs; it changes no data.
+- **Package state**: the 3 class E functions are compared, and the report says which package variables each reads or
+  sets; on Oracle the package state is reset before each call, so every call starts from the initialisation block's
+  values, and on PostgreSQL every call runs in a transaction that is rolled back. Two agree; `PKG_ADMIN.SET_CURRENCY`
+  differs for multi-byte text, as above.
 - **Not found: 0 of the 4 class C differences.** Each needs one value that the ordinary mode never tries, since no
   table holds it and neither text names it as a literal: `PKG_PROD.BULK_DISCOUNT(144)` (a boundary written
   `c_bulk_step * c_bulk_step` with `>=` on Oracle and `12 * 12` with `>` in the port: 10 against 5),
@@ -199,7 +220,7 @@ What that says, the same under each of the three conventions:
   mode, in which a proposer reads both texts and proposes further calls, was not run on this example.
 
 `expected.json` holds, per database, the summary line, every compared object with its target, verdict and cause ids,
-every object left out with its reason, and the score against the key. Its 135 verdicts are the 45 objects compared
+every object left out with its reason, and the score against the key. Its 138 verdicts are the 46 objects compared
 in each of the three databases.
 
 ## Files
@@ -219,7 +240,7 @@ in each of the three databases.
 
 ## Limits of this example
 
-- It is small and was written to plant differences, so the share of functions that differ (18 of 45 compared objects)
+- It is small and was written to plant differences, so the share of functions that differ (19 of 46 compared objects)
   says nothing about a real application.
 - The rows hold no empty string, no value 21 or 144, and no date from 15 to 31 January 2025, so that class C stays
   out of reach of the data on purpose.

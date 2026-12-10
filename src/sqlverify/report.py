@@ -6,9 +6,11 @@ from typing import Any
 
 from .compare import REL_TOL
 from .functions import origin_of
+from .timeouts import FIELD as STOPPED, NOT_MADE, TIMEOUTS_TO_STOP
+from .engines.base import MAX_CALL_ROWS
 from .values import plain_text
-from .verdicts import AGREES, CANNOT, DIFFERENT, DIFFERS, ERROR1, NO_DIFFERENCE, ORDER, SAME, SHAPE, UNDECIDED, \
-    UNDEFINED
+from .verdicts import AGREES, CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, ORDER, SAME, \
+    NO_DIFFERENCE_STATEMENTS, NO_ERROR_ONE_SIDE, ONE_SIDE_ONLY, SHAPE, UNDECIDED, UNDEFINED
 
 MEANING = {
     DIFFERENT: "both ran, same number of rows and columns, and a value differs",
@@ -19,9 +21,23 @@ MEANING = {
                "change are set aside and the other columns agree",
     CANNOT: "nothing to compare: both failed, a time limit was reached, or neither returned a row",
     SAME: "a view: every row agreed; n rows compared",
-    NO_DIFFERENCE: "a function: none of the n calls made differed (each call is listed below). Not a proof: other "
-                   "arguments may differ",
+    NO_DIFFERENCE: "a function, or a routine compared by its effects, outputs or rows (the entry says which): no "
+                   "difference was found in the n calls made (each call is listed below); the function or routine is "
+                   "not shown to be the same: other arguments may differ",
+    DIFFERENT_EFFECTS: "a routine compared by its effects: at least one call did something else on the two sides (an "
+                       "OUT value, returned rows, a changed row, a write to another table)",
 }
+MEANING[NO_ERROR_ONE_SIDE] = "a routine compared by its effects whose n calls showed nothing but whether they " \
+    "raised an error (no row changed, no value or row handed back, on either side): only that was compared, and no " \
+    "call raised one on one side only. What it does otherwise (package variables, for one) was not observed"
+MEANING[NO_DIFFERENCE_STATEMENTS] = "a table and an event compared by their triggers: no difference was found in " \
+    "the n statements run on both sides (each statement is listed below); the triggers are not shown to do the same: " \
+    "other rows or values may differ"
+MEANING[ONE_SIDE_ONLY] = "a table and an event whose triggers exist on one side only (none of the other side fires " \
+    "on the event): a finding by itself; the effects of the statements run are shown with it"
+OLD_ORDER = tuple(v for v in ORDER if v not in (DIFFERENT_EFFECTS, NO_DIFFERENCE_STATEMENTS, ONE_SIDE_ONLY,
+                                                NO_ERROR_ONE_SIDE))  # before phase 3
+P3_ORDER = tuple(v for v in ORDER if v not in (NO_DIFFERENCE_STATEMENTS, ONE_SIDE_ONLY))  # phase 3 without triggers
 
 
 def write_json(res: dict, path: str) -> None:
@@ -102,33 +118,92 @@ def markdown(res: dict) -> str:
         1: ("something differs, is not accepted, and is new or changed since the previous report"
             if st.get("exit_on_new") else "something differs and is not accepted" if signing
             else "something differs")}.get(res["exit_code"], "could not run")), ""]
-    L += ["| verdict | views | functions | meaning |", "|---|---|---|---|"]
-    for v in ORDER:
-        L.append("| %s | %d | %d | %s |" % (v, sm["verdicts"].get("view", {}).get(v, 0),
-                                            sm["verdicts"].get("function", {}).get(v, 0), MEANING[v]))
-    L.append("| left out | %d | %d | see below |" % (sm["left_out"].get("view", 0), sm["left_out"].get("function", 0)))
+    phase3 = bool(res.get("effects")) or any(o["kind"] == "procedure" for o in res["objects"]) or any(
+        o["verdict"] in (DIFFERENT_EFFECTS, NO_ERROR_ONE_SIDE) or o.get("compared_by") == "effects"
+        for o in res["objects"])
+    trig = bool(res.get("triggers")) or any(o["kind"] == "trigger" for o in res["objects"])
+    if not phase3 and not trig:
+        L += ["| verdict | views | functions | meaning |", "|---|---|---|---|"]
+        for v in OLD_ORDER:
+            L.append("| %s | %d | %d | %s |" % (v, sm["verdicts"].get("view", {}).get(v, 0),
+                                                sm["verdicts"].get("function", {}).get(v, 0), MEANING[v]))
+        L.append("| left out | %d | %d | see below |" % (sm["left_out"].get("view", 0),
+                                                        sm["left_out"].get("function", 0)))
+    elif not trig:
+        L += ["| verdict | views | functions | procedures | meaning |", "|---|---|---|---|---|"]
+        for v in P3_ORDER:
+            L.append("| %s | %d | %d | %d | %s |" % (v, sm["verdicts"].get("view", {}).get(v, 0),
+                                                     sm["verdicts"].get("function", {}).get(v, 0),
+                                                     sm["verdicts"].get("procedure", {}).get(v, 0), MEANING[v]))
+        L.append("| left out | %d | %d | %d | see below |" % (sm["left_out"].get("view", 0), sm["left_out"].get(
+            "function", 0), sm["left_out"].get("procedure", 0)))
+    else:
+        L += ["| verdict | views | functions | procedures | triggers (table and event) | meaning |",
+              "|---|---|---|---|---|---|"]
+        for v in ORDER:
+            L.append("| %s | %d | %d | %d | %d | %s |" % (v, sm["verdicts"].get("view", {}).get(v, 0),
+                                                          sm["verdicts"].get("function", {}).get(v, 0),
+                                                          sm["verdicts"].get("procedure", {}).get(v, 0),
+                                                          sm["verdicts"].get("trigger", {}).get(v, 0), MEANING[v]))
+        L.append("| left out | %d | %d | %d | %d | see below |" % (sm["left_out"].get("view", 0), sm["left_out"].get(
+            "function", 0), sm["left_out"].get("procedure", 0), sm["left_out"].get("trigger", 0)))
     acc_txt = (" (%d accepted, %d not accepted)" % (sm["accepted"], sm["differ_not_accepted"])) if "accepted" in sm \
         else ""
-    L += ["", "Objects that differ (%s): **%d**%s, of which %d with a cause named from the cause table. Not decided, "
+    edges_empty = ""  # as in the summary line: the objects that differ only at number edges, only with ''
+    if sm.get("differ_only_at_number_edges"):
+        edges_empty += ", %d only at number edges" % sm["differ_only_at_number_edges"]
+    if sm.get("differ_only_with_empty_string"):
+        edges_empty += ", %d only with an empty string" % sm["differ_only_with_empty_string"]
+    L += ["", "Objects that differ (%s): **%d**%s, of which %d with a cause named from the cause table%s. Not decided, "
           "counted apart: UNDEFINED ON THIS DATA %d, CANNOT TELL %d. No difference found: %d. Objects SAME with a "
-          "change of type only (values equal): %d." % (", ".join(DIFFERS), sm["differ"], acc_txt,
-                                                       sm.get("differ_with_cause", 0),
+          "change of type only (values equal): %d." % (", ".join(v for v in DIFFERS if (phase3 or v != DIFFERENT_EFFECTS) and
+                                                                 (trig or v != ONE_SIDE_ONLY)),
+                                                       sm["differ"], acc_txt,
+                                                       sm.get("differ_with_cause", 0), edges_empty,
                                                        sm.get("undefined", 0), sm.get("cannot_tell", 0),
                                                        sm.get("no_difference", 0), sm["same_with_type_change"]), ""]
     if sm.get("differ_only_with_empty_string") or sm.get("differ_only_with_empty_string_strict"):
         L += ["Functions that differ where, in the calls made, only calls that pass an empty string differ (Oracle "
               "reads '' as NULL, so the function received NULL there and '' on the other side; values never tried "
               "may still differ; each is flagged in its reason and in report.json, "
-              "`differs_only_with_empty_string`): **%d**%s." % (
+              "`differs_only_with_empty_string`; procedures compared by their effects are counted too): **%d**%s." % (
                   sm["differ_only_with_empty_string"],
                   " under the rules in force, %d in the strict reading (the rule empty_string_as_null concerns "
                   "returned values, not what a function received)" % sm["differ_only_with_empty_string_strict"]
                   if "differ_only_with_empty_string_strict" in sm else ""), ""]
+    if sm.get("differ_only_at_number_edges") or sm.get("differ_only_at_number_edges_strict"):
+        L += ["Objects that differ where, in the calls made (or statements run), only those that pass a number at the "
+              "edges of the engines' number types differ (such as 1e126 or 1e-131, beyond what Oracle's NUMBER holds, "
+              "which PostgreSQL's numeric keeps; they show differences of the engines themselves in almost any "
+              "routine that stores a number; values never tried may still differ; each is flagged in its reason and "
+              "in report.json, `differs_only_at_number_edges`; the rule number_edges_set_aside sets such calls "
+              "aside): **%d**%s." % (sm["differ_only_at_number_edges"], " under the rules in force, %d in the strict "
+                                    "reading" % sm["differ_only_at_number_edges_strict"]
+                                    if "differ_only_at_number_edges_strict" in sm else ""), ""]
     if sm.get("calls_set_aside_too_long"):
         L += ["Calls set aside, not compared, because one side's result is longer than its SQL returns (Oracle: "
               "4000 bytes, or 32767 under MAX_STRING_SIZE = EXTENDED): %d%s." % (
                   sm["calls_set_aside_too_long"], "; functions CANNOT TELL for that reason alone: %d" %
                   sm["cannot_tell_too_long"] if sm.get("cannot_tell_too_long") else ""), ""]
+    if sm.get("routines_stopped_time_limit"):
+        L += ["Routines stopped early because their calls ran out of time (after %d calls, on either side, reached the "
+              "time limit `--call-timeout`, no further call was made to the routine; for triggers, to the table and "
+              "event): %d, with %d calls not made (outcome `%s`). Each is judged on the calls that were made." % (
+                  TIMEOUTS_TO_STOP, sm["routines_stopped_time_limit"], sm.get("calls_not_made_time_limit", 0),
+                  NOT_MADE), ""]
+    if sm.get("no_error_one_side"):
+        L += ["Routines `NO ERROR ON ONE SIDE IN n CALLS`: %d. Their calls changed no row and handed back no value "
+              "on either side, so only whether a call raised an error was compared; what they do otherwise (package "
+              "variables, for one) was not observed." % sm["no_error_one_side"], ""]
+    if sm.get("reads_state_set_elsewhere"):
+        L += ["Routines that read package variables only another routine sets (`package_state_read`): %d. Each was "
+              "called in a fresh session state, so its behaviour after a set-up call was not compared." %
+              sm["reads_state_set_elsewhere"], ""]
+    if sm.get("calls_not_compared_too_many_rows"):
+        L += ["Calls of routines that return rows not compared because both sides returned more than %d rows (the "
+              "most the tool reads of one call; `MAX_CALL_ROWS`): %d (outcome `too_many_rows`). A call where only one "
+              "side did is a difference in the number of rows." % (MAX_CALL_ROWS,
+                                                                    sm["calls_not_compared_too_many_rows"]), ""]
     nar = res.get("narrowed_parameters") or []
     if nar:
         L += ["## Arguments that do not fit a parameter (%d functions)" % len({x["function"] for x in nar}), "",
@@ -210,7 +285,12 @@ def markdown(res: dict) -> str:
         L += ["", "## What could not be done", ""] + ["- %s" % x for x in res["could_not"]]
     if res.get("model_mode"):
         L += _model_mode(res)
-    fns = sorted((o for o in res["objects"] if o["kind"] == "function"), key=lambda o: o["name"])
+    if res.get("effects") or any(o.get("compared_by") and o["kind"] != "trigger" for o in res["objects"]):
+        L += _effects(res)
+    if res.get("triggers") or any(o["kind"] == "trigger" for o in res["objects"]):
+        L += _triggers(res)
+    fns = sorted((o for o in res["objects"] if o["kind"] == "function" and not o.get("compared_by")),
+                 key=lambda o: o["name"])
     if fns:
         L += ["", "## Function calls made (%d functions)" % len(fns), "",
               "Every call of every function, whatever its verdict: the arguments in parameter order, both results "
@@ -292,10 +372,19 @@ def _plan_summary(res: dict) -> list[str]:
     if fc:
         L.append("| functions | %d | %d | %d | - |" % (fc.get("on_both", 0), max(
             0, fc.get("source_functions", 0) - fc.get("on_both", 0)), fc.get("target_only", 0)))
+    pc = pr.get("procedures")
+    if pc:
+        L.append("| procedures | %d | %d | %d | - |" % (pc.get("on_both", 0), pc.get("source_only", 0),
+                                                      pc.get("target_only", 0)))
     L.append("")
     if fc:
         L.append("Functions: %d would be compared, %d are left out with a reason (see Left out in a run)." % (
             fc.get("eligible", 0), fc.get("left_out", 0)))
+    if pc:
+        L.append("Standalone procedures: %d paired on both sides; %s." % (
+            pc.get("on_both", 0), "they would be compared by their effects (--compare-effects and "
+            "--source-is-a-copy are given)" if pc.get("door") else "they are compared only with --compare-effects "
+            "and --source-is-a-copy, which are not given: not compared"))
     pk = pr.get("package_routines")
     if pk:
         L.append("Package routines: %d public, %d of them paired with a function of the target; %d private to a "
@@ -346,11 +435,21 @@ def _mapping(res: dict) -> list[str]:
     return L
 
 
+def _stopped_text(o: dict, noun: str = "calls") -> str:
+    """', 37 not made (3 calls ran out of time (--call-timeout 30 s), so no further call was made: outcome
+    not_made_time_limit)' for a routine stopped early, else ''."""
+    f = o.get(STOPPED)
+    if not f:
+        return ""
+    return ", %d not made (%s: outcome %s)" % (f["calls"], f["why"], NOT_MADE)
+
+
 def _calls(o: dict) -> list[str]:
     nf = sum(c.get("outcome") == "not_fit" for c in o.get("calls", []))
-    L = ["", "### %s: %s, %d calls%s" % (o["name"], o["verdict_text"], len(o.get("calls", [])) - nf,
-                                         " made and %d not made (an argument does not fit its parameter: outcome "
-                                         "not_fit)" % nf if nf else ""), "",
+    nm = sum(c.get("outcome") == NOT_MADE for c in o.get("calls", []))
+    L = ["", "### %s: %s, %d calls%s%s" % (o["name"], o["verdict_text"], len(o.get("calls", [])) - nf - nm,
+                                           " made and %d not made (an argument does not fit its parameter: outcome "
+                                           "not_fit)" % nf if nf else "", _stopped_text(o)), "",
          "Parameters: %s." % (", ".join(p[0] for p in o.get("params", [])) or "none"), "",
          "| call | built as | arguments | source | target | outcome | arguments from |",
          "|---|---|---|---|---|---|---|"]
@@ -385,6 +484,9 @@ def _model_mode(res: dict) -> list[str]:
     if m.get("not_sent_no_parameters"):
         L += ["Not sent, having no parameters (their one call is already made): %s." % ", ".join(
             m["not_sent_no_parameters"]), ""]
+    if m.get("not_sent_stopped_time_limit"):
+        L += ["Not sent (again), their calls having run out of time %d times (no further call is made to them): %s." % (
+            TIMEOUTS_TO_STOP, ", ".join(m["not_sent_stopped_time_limit"])), ""]
     for r in m["rounds"]:
         L.append("- Round %d: %d functions; proposer %s, %s s; %d proposed calls made, %d rejected%s." % (
             r["round"], r["functions"], _cell(r["how"], 200), r["seconds"], r["proposed_made"], r["rejected"],
@@ -450,7 +552,9 @@ def _object(o: dict) -> list[str]:
     if o["verdict"] in AGREES and (o.get("strict") or {}).get("evidence"):
         ev = o["strict"]["evidence"]  # agrees only under the rules: the strict evidence shows what the rules covered
         L.append("Strict evidence:")
-    if o["kind"] == "view":
+    if o.get("compared_by"):
+        L += _routine_evidence(o, ev)
+    elif o["kind"] == "view":
         if o.get("errors"):
             L += ["- source: %s" % _cell(o["errors"].get("source") or "ran"),
                   "- target: %s" % _cell(o["errors"].get("target") or "ran"), ""]
@@ -514,6 +618,224 @@ def float_note(ft: dict) -> str:
 NAMED = 30  # differences not accepted named in the sign-off summary of report.md (report.json lists them all)
 
 
+COMPARED_BY = {"effects": "its effects (OUT values, results, returned rows, changed rows), each call in a "
+                          "rolled-back transaction",
+               "outputs": "its OUT values and result, called from PL/SQL (it changes no data)",
+               "rows": "the rows it returns, like a view with arguments"}
+
+
+def _trigger_lines(o: dict) -> list[str]:
+    """A table and an event: the triggers of each side that take part, how they pair, what is one-sided."""
+    tr = o.get("triggers") or {}
+
+    def names(side: str) -> str:
+        return ", ".join("%s (%s %s%s%s)" % (t["name"], t.get("timing"), t.get("level"), (" OF " + ", ".join(
+            t["update_of"])) if t.get("update_of") else "", " WHEN ..." if t.get("when") else "")
+            for t in tr.get(side, [])) or "none"
+    L = ["Compared by the statements run on the table %s (source `%s`, target `%s`), each in a rolled-back "
+         "transaction, twice on each side. Triggers that fire on %s: source %s; target %s." % (
+             o.get("table"), o["source"], o["target"], (o.get("event") or "").upper(), names("source"),
+             names("target"))]
+    if tr.get("pairs"):
+        L.append("Paired (by timing, level and columns, never by name): %s." % "; ".join(
+            "%s with %s (%s)" % (p["source"], p["target"], p["note"]) for p in tr["pairs"]))
+    if tr.get("source_only") or tr.get("target_only"):
+        L.append("Without a counterpart of the same timing and level: source %s; target %s." % (
+            ", ".join(tr.get("source_only") or []) or "none", ", ".join(tr.get("target_only") or []) or "none"))
+    if tr.get("disabled"):
+        L.append("Disabled, not firing: %s." % ", ".join("%s (%s)" % (t["name"], t["side"]) for t in tr["disabled"]))
+    if o.get("one_sided"):
+        L.append("One-sided: %s." % o["one_sided"])
+    if o.get("more_on_one_side"):
+        L.append("Note: %s." % o["more_on_one_side"])
+    if o.get("statements_run") is not None:
+        L.append("Statements run: %d on each side (each twice)%s%s." % (o["statements_run"], (
+            "; of them %d with values chosen for the columns the triggers read or set" % o["statements_varied"])
+            if o.get("statements_varied") else "", (
+            "; %d more not run: %s (outcome %s)" % (o[STOPPED]["calls"], o[STOPPED]["why"], NOT_MADE))
+            if o.get(STOPPED) else ""))
+    return L
+
+
+def _routine_evidence(o: dict, ev: dict) -> list[str]:
+    """A routine of phase 3: how it was compared, what was set aside, and up to three calls with what differs."""
+    if o["kind"] == "trigger":
+        return _trigger_evidence(o, ev)
+    L = ["Compared by %s. Parameters: %s; target: %s; outputs compared: %s." % (
+        COMPARED_BY.get(o["compared_by"], o["compared_by"]),
+        ", ".join("%s %s %s" % tuple(p) for p in o.get("params", [])) or "none",
+        ", ".join("%s %s %s" % tuple(p) for p in o.get("target_params", [])) or "none",
+        ", ".join("%s (source %s, target %s)" % tuple(x) for x in o.get("outputs_compared", [])) or "none")]
+    if o.get("pairing_note"):
+        L.append("Paired: %s." % o["pairing_note"])
+    if o.get("tables_written"):
+        tw = o["tables_written"]
+        L.append("Tables read before and after each call: source %s; target %s." % (
+            ", ".join(tw["source"]) or "none", ", ".join(tw["target"]) or "none"))
+    sa = o.get("by_nature") or {}
+    named = sa.get("outputs", []) + sa.get("returned_columns", []) + sa.get("columns", [])
+    if named:
+        L.append("Set aside as values that differ by nature (not compared): %s." % "; ".join(
+            "%s (%s)" % (n, (sa.get("why") or {}).get(n, "")) for n in named[:12]))
+    if o.get("sequences_moved"):
+        L.append("Sequences moved by its calls (a rollback does not undo them): %s." % ", ".join(o["sequences_moved"]))
+    calls = (ev or {}).get("differing_calls") or (ev or {}).get("one_sided_errors") or []
+    for c in calls[:3]:
+        L += ["", "Call `%s`" % _cell(c.get("source_sql", ""), 400), "", "Target: `%s`" % _cell(c.get("target_sql", ""),
+                                                                                             400), ""]
+        if c.get("outcome") in ("error_source", "error_target"):
+            side = "source" if c["outcome"] == "error_source" else "target"
+            L.append("- error on the %s only: %s" % (side, _cell((c.get(side) or {}).get("error", ""), 300)))
+        for d in c.get("differences", [])[:5]:
+            L.append("- " + _difference(d))
+    L.append("")
+    return L
+
+
+def _trigger_evidence(o: dict, ev: dict) -> list[str]:
+    L = _trigger_lines(o)
+    tw = o.get("tables_written") or {}
+    L.append("Tables read before and after each statement: source %s; target %s." % (
+        ", ".join(tw.get("source", [])) or "none", ", ".join(tw.get("target", [])) or "none"))
+    sa = (o.get("by_nature") or {}).get("columns", [])
+    if sa:
+        L.append("Values by nature, compared only as set (or NULL) in an inserted row and as changed (or not) in an "
+                 "updated row: %s." % "; ".join("%s (%s)" % (n, (o["by_nature"].get("why") or {}).get(n, ""))
+                                                for n in sa[:12]))
+    if o.get("sequences_moved"):
+        L.append("Sequences moved by its statements (a rollback does not undo them): %s." % ", ".join(
+            o["sequences_moved"]))
+    for n in o.get("notes") or []:
+        L.append("Note: %s." % n)
+    calls = (ev or {}).get("differing_calls") or (ev or {}).get("one_sided_errors") or []
+    for c in calls[:3]:
+        L += ["", "Statement %s: %s" % (c.get("tid"), (c.get("values") or [""])[0]), "",
+              "Source: `%s`" % _cell(c.get("source_sql", ""), 400), "", "Target: `%s`" % _cell(c.get("target_sql", ""),
+                                                                                             400), ""]
+        if c.get("outcome") in ("error_source", "error_target"):
+            side = "source" if c["outcome"] == "error_source" else "target"
+            L.append("- error on the %s only: %s" % (side, _cell((c.get(side) or {}).get("error", ""), 300)))
+        for d in c.get("differences", [])[:5]:
+            L.append("- " + _difference(d))
+    L.append("")
+    return L
+
+
+def _triggers(res: dict) -> list[str]:
+    """The section Triggers: every table and event compared, with the triggers of each side that take part and every
+    statement; the triggers left out; the tables with a trigger on one side only."""
+    t = res.get("triggers") or {}
+    objs = sorted((o for o in res["objects"] if o["kind"] == "trigger"), key=lambda o: o["name"])
+    lo = [x for x in res.get("left_out", []) if x["kind"] == "trigger"]
+    L = ["", "## Triggers (%d tables and events compared, %d left out)" % (len(objs), len(lo)), "",
+         "Each entry is one table and one event (`table:event`), compared by the effects of the same statements run on "
+         "both sides, each inside a transaction that was rolled back and checked to be still in force after the "
+         "statement (sample of %s rows per table, by primary key order). Triggers are paired by table, timing, event "
+         "and level, never by name." % t.get("sample_rows", "?"), ""]
+    if t.get("one_sided"):
+        L += ["Tables with a trigger on one side only (compared all the same): %s." % ", ".join(
+            "%s (%s)" % (x["table"], x["side"]) for x in t["one_sided"]), ""]
+    if t.get("limits"):
+        L += ["What is not compared: " + "; ".join(t["limits"]) + ".", ""]
+    if lo:
+        L += ["| left out | trigger | reason |", "|---|---|---|"]
+        for x in lo:
+            L.append("| %s | %s | %s |" % (x["name"], x.get("trigger", "-"), _cell(x["reason"], 300)))
+        L.append("")
+    for o in objs:
+        L += ["### %s (trigger): %s" % (o["name"], o["verdict_text"]), ""] + _trigger_lines(o) + [
+            "", "| statement | what | source | target | outcome |", "|---|---|---|---|---|"]
+        for c in o.get("calls", []):
+            L.append("| %s | %s | %s | %s | %s |" % (
+                c["tid"], _cell((c.get("values") or [""])[0], 200),
+                _cell(json.dumps(c.get("source"), default=str, ensure_ascii=False), 200),
+                _cell(json.dumps(c.get("target"), default=str, ensure_ascii=False), 200),
+                c.get("outcome", "") + (" (agrees under %s)" % c["agrees_under"] if c.get("agrees_under") else "")))
+        L.append("")
+    return L
+
+
+def _difference(d: dict) -> str:
+    w = d.get("what", "")
+    if w == "the number of returned rows":  # one side returned more rows than are read of a call (MAX_CALL_ROWS)
+        return "%s (%s): source %s, target %s" % (w, d.get("name", ""), d.get("source"), d.get("target"))
+    if "table" in d and w.startswith("a table written"):
+        return "%s: %s, rows %s; e.g. %s" % (w, d["table"], d.get("rows"), _cell(json.dumps(
+            d.get("example"), default=str, ensure_ascii=False), 200))
+    if "table" in d or w == "returned rows":
+        where = d.get("table") or d.get("name")
+        head = "%s in %s: rows source %d, target %d; columns that differ: %s" % (
+            w, where, d["rows"][0], d["rows"][1], ", ".join(d.get("differing_columns", [])) or "-")
+        if d.get("shape"):
+            head += "; " + d["shape"]
+        parts = []
+        cols = d.get("columns", [])
+        for p in d.get("pairs", [])[:2]:
+            parts.append("; ".join("%s: source %s, target %s" % (c, _v(p["source"][cols.index(c)], 40),
+                                                                 _v(p["target"][cols.index(c)], 40))
+                                   for c in p.get("columns", []) if c in cols))
+        if not parts:
+            for side in ("only_source", "only_target"):
+                for r in d.get(side, [])[:2]:
+                    parts.append("%s: %s" % (side.replace("_", " "), _cell(", ".join(
+                        "%s=%s" % (c, _v(v, 30)) for c, v in zip(cols, r)), 300)))
+        return head + ("; " + " | ".join(parts) if parts else "")
+    return "%s %s: source %s, target %s" % (w, d.get("name", ""), _v(d.get("source")), _v(d.get("target")))
+
+
+def _effects(res: dict) -> list[str]:
+    """Phase 3: the routines compared by their effects, through PL/SQL or by their rows, every call; the sequences
+    that moved."""
+    e = res.get("effects") or {}
+    objs = sorted((o for o in res["objects"] if o.get("compared_by") and o["kind"] != "trigger"),
+                  key=lambda o: (o["kind"], o["name"]))
+    L = ["", "## Procedures and functions compared by their effects, outputs or rows (%d)" % len(objs), ""]
+    if e.get("door"):
+        L.append("Compared with --compare-effects and --source-is-a-copy: every call ran on both sides inside a "
+                 "transaction that was rolled back, and the transaction was checked to be the same one, uncommitted, "
+                 "after every call. Tables of more than %d rows were not read." % e.get("max_rows", 0))
+    else:
+        L.append("Without --compare-effects and --source-is-a-copy: no procedure and no function that changes data "
+                 "was called; the routines below change no data (functions that only PL/SQL can call, and functions "
+                 "that return rows).")
+    L.append("")
+    if e.get("door"):
+        mv = e.get("sequences_moved") or []
+        L += ["### Sequences that moved (%d)" % len(mv), "",
+              "A rollback does not move a sequence back: these sequences moved during the calls and stay moved. "
+              "On Oracle a sequence counts as moved when this session took a value from it (CURRVAL defined) or its "
+              "high-water mark (LAST_NUMBER) moved; on PostgreSQL when its last value changed.", ""]
+        if mv:
+            L += ["| side | sequence | before | after | by |", "|---|---|---|---|---|"]
+            for m in mv:
+                L.append("| %s | %s | %s | %s | %s |" % (m["side"], m["sequence"], _cell(json.dumps(
+                    m.get("before"), default=str), 80), _cell(json.dumps(m.get("after"), default=str), 80),
+                    _cell(", ".join(m.get("by", [])), 200)))
+            L.append("")
+    for o in objs:
+        nf = sum(c.get("outcome") == "not_fit" for c in o.get("calls", []))
+        nm = sum(c.get("outcome") == NOT_MADE for c in o.get("calls", []))
+        tm = o.get("calls_too_many_rows") or {}
+        L += ["### %s (%s): %s, %d calls%s%s%s" % (o["name"], o["kind"], o["verdict_text"],
+                                                   len(o.get("calls", [])) - nf - nm,
+                                                   (", %d not made (an argument does not fit)" % nf) if nf else "",
+                                                   _stopped_text(o),
+                                                   (", %d not compared (%s: outcome too_many_rows)" % (
+                                                       tm["calls"], tm["why"].split(":")[0])) if tm else ""), "",
+              "Compared by %s." % COMPARED_BY.get(o["compared_by"], o["compared_by"]), "",
+              "| call | arguments | source | target | outcome |", "|---|---|---|---|---|"]
+        for c in o.get("calls", []):
+            L.append("| %s | %s | %s | %s | %s |" % (c["tid"], _cell(", ".join(_v(v, 40) for v in c["values"]) or "-",
+                                                                     300), _cell(json.dumps(c.get("source"),
+                                                                                            default=str,
+                                                                                            ensure_ascii=False), 200),
+                                                    _cell(json.dumps(c.get("target"), default=str, ensure_ascii=False),
+                                                          200),
+                                                    c.get("outcome", "") + (" (agrees under %s)" % c["agrees_under"]
+                                                                            if c.get("agrees_under") else "")))
+    return L
+
+
 def _signoff(res: dict) -> list[str]:
     """The sign-off summary: the first section of report.md."""
     so = res.get("signoff")
@@ -525,13 +847,19 @@ def _signoff(res: dict) -> list[str]:
                         (" " + "; ".join(so["why_not_clean"]) + ".") if so["why_not_clean"] else ""), "",
          "| | |", "|---|---|",
          "| differences not accepted | %d%s |" % (so["differences_not_accepted"], (": " + _cell(", ".join(
-             "%s (%s, %s%s)" % (x["name"], x["kind"], x["verdict"], ", in the calls made only calls passing '' differ" if x.get(
-                 "differs_only_with_empty_string") else "") for x in so["not_accepted"][:NAMED]), 100000) + (
+             "%s (%s, %s%s%s)" % (x["name"], x["kind"], x["verdict"],
+                                  ", in the calls made only calls passing '' differ" if x.get(
+                                      "differs_only_with_empty_string") else "",
+                                  ", in the calls made only calls passing a number at the edges of the number types "
+                                  "differ" if x.get("differs_only_at_number_edges") else "")
+             for x in so["not_accepted"][:NAMED]), 100000) + (
              "; and %d more, not named here: report.json lists them all (signoff.not_accepted)" % (
                  len(so["not_accepted"]) - NAMED) if len(so["not_accepted"]) > NAMED else "")) if so["not_accepted"]
                                                   else ""),
          "| of them, functions where, in the calls made, only calls that pass an empty string differ | %d |" % so.get(
              "differ_only_with_empty_string", 0),
+         "| of them, objects where, in the calls made or statements run, only those that pass a number at the edges "
+         "of the engines' number types differ | %d |" % so.get("differ_only_at_number_edges", 0),
          "| calls that found those differences, arguments from | %s |" % (_cell(", ".join(
              "%s %d" % kv for kv in so.get("differing_calls_by_origin", {}).items()), 400) or "-"),
          "| differences accepted | %d |" % so["accepted"],
@@ -554,8 +882,11 @@ def _signoff(res: dict) -> list[str]:
          "| objects where floating values agreed only at the built-in tolerance | %d (of %d objects with floating "
          "values compared; relative tolerance %s) |" % (so.get("objects_agreeing_only_at_float_tolerance", 0),
                                                         so.get("objects_with_float_values_compared", 0), REL_TOL),
-         "| function calls not compared | %d set aside as too long, %d not made (an argument does not fit) |" % (
-             so.get("calls_set_aside_too_long", 0), so.get("calls_not_made_argument_does_not_fit", 0)),
+         "| function calls not compared | %d set aside as too long, %d not made (an argument does not fit)%s |" % (
+             so.get("calls_set_aside_too_long", 0), so.get("calls_not_made_argument_does_not_fit", 0),
+             (", %d not made (calls of %d routines ran out of time %d times: no further call was made to them)" % (
+                 so["calls_not_made_time_limit"], so.get("routines_stopped_time_limit", 0), TIMEOUTS_TO_STOP))
+             if so.get("calls_not_made_time_limit") else ""),
          "| left out, not run | %d left out (see Left out), %d not run%s |" % (so["left_out"], so["not_run"], _not_run_since(so)),
          "| acceptance entries that no longer fit | %d |" % so["entries_no_longer_fit"],
          "| exit code | %d%s |" % (so["exit_code"], (": " + _cell(so["exit_code_meaning"], 400))
@@ -637,6 +968,8 @@ def _since_detail(r: dict) -> str:
     d = r.get("detail", "")
     if r.get("differs_only_with_empty_string"):
         d += "; in the calls made, only calls that pass an empty string differ"
+    if r.get("differs_only_at_number_edges"):
+        d += "; in the calls made, only calls that pass a number at the edges of the engines' number types differ"
     if r.get("differing_calls_by_origin"):
         d += "; calls that find the difference, arguments from: " + ", ".join(
             "%s %d" % kv for kv in r["differing_calls_by_origin"].items())

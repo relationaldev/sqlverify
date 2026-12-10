@@ -40,6 +40,7 @@ from typing import Any
 from .engines.base import Engine, Param, log
 from .functions import MAX_NUMBER_DIGITS, NUMBER_TOO_LONG, FnPair, judge, run_calls, significant_digits
 from .kinds import kind
+from .timeouts import NOT_MADE
 from .values import dec_text, plain_text
 from .verdicts import CANNOT, NO_DIFFERENCE
 
@@ -465,6 +466,12 @@ def _run_proposer(ms: ModelSettings, rdir: str, rnd: int, task_files: list[str])
     return info
 
 
+def _stopped(fp: FnPair) -> bool:
+    """No further call is made to the function: its calls kept running out of time (`timeouts`); it is not sent to
+    the proposer (again)."""
+    return fp.stopper is not None and fp.stopper.stopped
+
+
 def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict], kept: dict[str, dict],
         ms: ModelSettings, timeout_s: int, rename: Any) -> dict:
     """The model mode over the functions compared. fps and recs by name; kept[name] = {"calls", "unstable"} as the
@@ -474,7 +481,11 @@ def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict],
     os.makedirs(ms.exchange_dir, exist_ok=True)
     # a function without parameters is not sent: no proposal can name a call of it that was not made
     no_params = sorted(n for n, r in recs.items() if r["verdict"] in CANDIDATES and not fps[n].src.params)
-    names = sorted(n for n, r in recs.items() if r["verdict"] in CANDIDATES and fps[n].src.params)
+    # a function whose calls kept running out of time (`timeouts`) is not sent: no further call of it is made
+    stopped0 = sorted(n for n, r in recs.items() if r["verdict"] in CANDIDATES and fps[n].src.params and
+                      _stopped(fps[n]))
+    names = sorted(n for n, r in recs.items() if r["verdict"] in CANDIDATES and fps[n].src.params and
+                   n not in stopped0)
     ids = {n: task_id_for(i + 1, n) for i, n in enumerate(names)}
     label = ms.proposer_label()
     state = {n: {"verdict_before": recs[n]["verdict_text"], "task_id": ids[n], "rounds": [], "proposed_made": 0,
@@ -487,7 +498,7 @@ def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict],
                                "among them)%s" % ("" if ms.omit_outcome_values else " and both results")}
     for rnd in range(1, ms.rounds + 1):
         todo = [n for n in names if recs[n]["verdict"] in CANDIDATES
-                and state[n]["proposed_made"] < ms.max_proposed]
+                and state[n]["proposed_made"] < ms.max_proposed and not _stopped(fps[n])]
         if not todo:
             break
         rdir = os.path.join(ms.exchange_dir, "round-%d" % rnd)
@@ -552,7 +563,7 @@ def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict],
                             for c in calls)
                 rinfo["found_difference"] = found
                 st["found_difference"] += found
-                st["proposed_made"] += sum(c["outcome"] != "not_fit" for c in calls)  # not_fit: not made
+                st["proposed_made"] += sum(c["outcome"] not in ("not_fit", NOT_MADE) for c in calls)  # not made
                 if rec["verdict"] != before:
                     rename(rec, fp)
             st["rounds"].append(rinfo)
@@ -575,6 +586,7 @@ def run(src: Engine, tgt: Engine, fps: dict[str, FnPair], recs: dict[str, dict],
     for rec in recs.values():  # every call of every function compared, in this mode, says where it came from
         for c in rec.get("calls", []):
             c.setdefault("from", _from(c))
+    summary["not_sent_stopped_time_limit"] = sorted(set(stopped0) | {n for n in names if _stopped(fps[n])})
     summary["proposed_made"] = sum(state[n]["proposed_made"] for n in names)
     summary["rejected"] = sum(state[n]["rejected"] for n in names)
     by: collections.Counter = collections.Counter()

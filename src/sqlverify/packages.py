@@ -2,7 +2,7 @@
 
 Every routine a package specification declares (Oracle's catalog: ALL_PROCEDURES, ALL_ARGUMENTS) is accounted for:
 either it is compared, or it is listed as left out with one reason, in this order:
-  1. a procedure (procedures are not compared in this version);
+  1. a procedure (compared by its effects, `effects`, only with --compare-effects and --source-is-a-copy);
   2. a pipelined table function (it returns rows, not one value);
   3. an OUT or IN OUT parameter;
   4. a PL/SQL-only type as a parameter or the result (a record, a collection declared in a package, a cursor; BOOLEAN
@@ -58,7 +58,8 @@ PLSQL_ONLY = {"BOOLEAN": "BOOLEAN", "PL/SQL BOOLEAN": "BOOLEAN", "PL/SQL RECORD"
               "PL/SQL INDEX TABLE": "a collection", "REF CURSOR": "a cursor"}
 SQL_COLLECTION = {"TABLE": "collection", "VARRAY": "collection"}  # of a schema-level SQL type (CREATE TYPE)
 re_type = re.compile(r"^\s*([A-Z/ ]+?)\s*\((.+)\)\s*$")  # 'TABLE (PKG.NUM_TAB)': the data type and the type named
-REASON_PROCEDURE = "a procedure (procedures are not compared in this version)"
+REASON_PROCEDURE = "a procedure (procedures are compared by their effects only with --compare-effects and " \
+    "--source-is-a-copy)"
 REASON_PRIVATE = "private to the package body (not declared in the specification)"
 REASON_NO_COUNTERPART = "no counterpart on the target"
 REASON_DOUBT = "an overload that cannot be paired without doubt"
@@ -571,6 +572,10 @@ class Selection:
     claimed: set = field(default_factory=set)  # target identities paired
     unmatched: list = field(default_factory=list)  # [(name, [forms])] public routines without a counterpart
     entries_seen: bool = False
+    # phase 3: every public routine paired with a target, with the reason it is left out here ('' when compared
+    # here), for `effects.select`; and the reading of the package texts (`Reach`)
+    paired: list = field(default_factory=list)
+    reach: Any = None
 
 
 def _ident(f: Function) -> tuple:
@@ -602,8 +607,11 @@ def _call_doubt(f: Function, same: list, sig: Any) -> bool:
 
 def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_schemas: list, pkg_schemas: list,
            claimed_groups: set, naming: str, mapping: Mapping | None, other_schemas: set,
-           schema_map: dict | None = None, boolean_note: str | None = BOOLEAN_NOT_CHECKED) -> Selection:
-    """Every public routine of every package of the source: compared (an FnPair) or left out with one reason."""
+           schema_map: dict | None = None, boolean_note: str | None = BOOLEAN_NOT_CHECKED,
+           effects: bool = False) -> Selection:
+    """Every public routine of every package of the source: compared (an FnPair) or left out with one reason.
+    effects (phase 3, with the door open): a procedure may pair with a target procedure or with a function that has
+    OUT parameters (or returns one value), counting every parameter of both."""
     sel = Selection()
     if src_engine != "oracle" or not scat.packages:
         return sel
@@ -611,6 +619,7 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
     cr = clock_reach(scat, other_schemas)  # the models and the reach, shared with the reading of the clock
     models, reach = cr.models, cr.reach
     own_constants, qualified_constants = package_constants(scat.packages)  # read as literals (functions.literal_text)
+    sel.reach = reach
     by_schema = len(scat.schemas) > 1 and len(main_schemas) > 1
     main = [s.lower() for s in main_schemas]
     pkg_set = {s.lower() for s in pkg_schemas}
@@ -703,7 +712,7 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
                 for fn in S:
                     pairs.append((key, fn, None, "", "%s: the counterpart %s" % (REASON_DOUBT, T)))
                 continue
-            for fn, t, why in _pair_overloads(S, T, tgt_engine):
+            for fn, t, why in _pair_overloads(S, T, tgt_engine, effects):
                 pairs.append((key, fn, t, how if t is not None else "", why))
     # a target function claimed twice is given to neither
     claims = collections.Counter(_ident(t) for _, _, t, _, _ in pairs if t is not None)
@@ -735,6 +744,9 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
             row["target_parameters"] = [p.type for p in t.params]
         reason = property_reason(fn, sid in pk.pipelined, boolean_note, getattr(scat, "sql_types", frozenset())) \
             or _validity(pk)
+        if effects and reason == REASON_PROCEDURE:
+            # the door is open: a procedure is compared unless its package is invalid or it has no counterpart
+            reason = _validity(pk) or ((why or REASON_NO_COUNTERPART) if t is None else why) or REASON_PROCEDURE
         if t is None and (not why or why.startswith("no counterpart")):
             sel.unmatched.append((d, [".".join(x for x in convention_name(c, pk.name, fn.name) if x)
                                       for c in CONVENTIONS]))
@@ -769,6 +781,16 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
                              "alike: " + "; ".join(parts)
         state = (["reads " + x for x in judged.get("reads", []) if x not in judged.get("sets", [])] +
                  ["sets " + x for x in judged.get("sets", [])])
+        if t is not None and reason:
+            fn.unit_text = pk.body  # type: ignore[attr-defined]
+            fn.constants_own = own_constants.get(key, {})  # type: ignore[attr-defined]
+            fn.constants_qualified = qualified_constants  # type: ignore[attr-defined]
+            sel.paired.append({"name": d, "fn": fn, "target": t, "package": pk.name, "how": how, "key": key,
+                               "body": body_text or pk.body, "pipelined": sid in pk.pipelined, "state": state,
+                               "reason": reason,
+                               # the routine-by-routine reading of the clock (`ClockReach`), for phase 3's routines
+                               "clock_note": clock_note(*cr.walk(("own", key, fn.name.lower(), without_defaults(
+                                   body_text) if body_text else pk.body), whole_start=not body_text))})
         if state:
             row["package_state"] = state
         if reason:
@@ -847,6 +869,42 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
     return sel
 
 
+def _pair_procedure(s: Function, S: list[Function], T: list[Function], tgt_engine: str) -> tuple:
+    """A package procedure and its counterpart (phase 3): the one target routine with as many parameters, all modes
+    counted (or, for a target function returning one value, one parameter fewer: the result stands for the
+    procedure's one OUT parameter); among several, the one whose parameter kinds agree; never a guess."""
+    from .effects import all_params, port_shapes
+    n = len(s.params)
+    sig = [kind(_base(p.type), "oracle") for p in s.params]
+    procs = [x for x in S if x.kind == "procedure" and len(x.params) == n]
+    cands = [t for t in T if len(_tsig_all(t, tgt_engine)) == n]
+    if not cands:
+        cands = [t for t in T if t.kind == "function" and t.returns not in ("void", "record") and
+                 len(_tsig_all(t, tgt_engine)) == n - 1 and sum(p.mode == "OUT" for p in s.params) == 1]
+        # a REF CURSOR as the rows a set-returning function returns, OUT parameters as the columns of its row
+        # (`effects.port_shapes`); a target that fits two ways, or two targets that fit, are a doubt
+        sp = all_params(s, "oracle")
+        shaped = [t for t in T if port_shapes(sp, "", t, tgt_engine)]
+        if any(len(port_shapes(sp, "", t, tgt_engine)) > 1 for t in shaped):
+            return s, None, "%s: the target can be read two ways (a cursor's rows, or OUT parameters as columns)" % (
+                REASON_DOUBT)
+        cands = [t for t in cands if t not in shaped] + shaped
+        if len(cands) > 1:
+            return s, None, "%s: %d target routines of this name fit its %d parameters in different ways" % (
+                REASON_DOUBT, len(cands), n)
+    if len(cands) > 1 or len(procs) > 1:
+        exact = [t for t in cands if _tsig_all(t, tgt_engine) == sig]
+        twins = [x for x in procs if [kind(_base(p.type), "oracle") for p in x.params] == sig]
+        if len(exact) == 1 and len(twins) == 1:
+            return s, exact[0], ""
+        return s, None, "%s: %d source and %d target routines of this name with %d parameters" % (
+            REASON_DOUBT, len(procs), len(cands), n)
+    if not cands:
+        return s, None, "no counterpart on the target with %d parameters (nor one that returns its cursor's rows or " \
+                        "its OUT parameters as a row)" % n
+    return s, cands[0], ""
+
+
 def _display(pk: Package, fn: Function, by_schema: bool) -> str:
     base = "%s.%s" % (pk.name.lower(), fn.name.lower())
     if by_schema:
@@ -863,13 +921,23 @@ def _compose(pk: Package, spec_line: str, body_text: str) -> str:
         pk.schema, pk.name, spec_line.strip(), pk.schema, pk.name, body_text.strip())
 
 
-def _pair_overloads(S: list[Function], T: list[Function], tgt_engine: str) -> list[tuple]:
+def _tsig_all(fn: Function, engine: str) -> list[str]:
+    """The kinds of every parameter of a target routine, OUT ones too (phase 3)."""
+    ps = [p for p in getattr(fn, "all_params", None) or fn.params if p.mode != "TABLE"]
+    return [kind(p.type, engine) for p in ps]
+
+
+def _pair_overloads(S: list[Function], T: list[Function], tgt_engine: str, effects: bool = False) -> list[tuple]:
     """[(source routine, target function or None, why not paired or '')]: by the number of parameters, then by
-    their kinds; only a certain pairing is made."""
+    their kinds; only a certain pairing is made. effects: a source procedure is paired over every parameter with a
+    target procedure or function (see `select`)."""
     out = []
     if not T:
         return [(s, None, "") for s in S]
     for s in S:
+        if effects and s.kind == "procedure":
+            out.append(_pair_procedure(s, S, T, tgt_engine))
+            continue
         Tk = [t for t in T if (t.kind == "procedure" or t.returns == "void") == (s.kind == "procedure")]
         n = len(_ssig(s))
         Sn = [x for x in S if len(_ssig(x)) == n and x.kind == s.kind]

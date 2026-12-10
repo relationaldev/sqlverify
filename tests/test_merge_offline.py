@@ -297,7 +297,7 @@ def test_u1_the_empty_string_flag_looks_at_every_call_not_in_agreement() -> None
     rec = _judge([_call("a", "", None, "", "differs"), _call("b", "x", "x", "x", "error_target"),
                   _call("c", "y", "y", "y", "same")])
     assert rec["verdict"] == DIFFERENT and "differs_only_with_empty_string" not in rec
-    assert "1 more fail on one side only" in rec["reason"] and "empty string" not in rec["reason"]
+    assert "1 more fails on one side only" in rec["reason"] and "empty string" not in rec["reason"]
     # every call not in agreement passes '': flagged, worded as a statement about the calls made
     rec = _judge([_call("a", "", None, "", "differs"), _call("b", "", "x", "x", "error_target"),
                   _call("c", "y", "y", "y", "same")])

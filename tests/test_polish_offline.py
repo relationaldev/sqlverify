@@ -99,7 +99,7 @@ def test_q1_a_date_one_engine_reads_as_another_instant_is_not_passed_and_not_a_d
     assert nf["side"] == "source" and "1582-10-10 00:00:00 is read as 1582-10-15 00:00:00" in nf["why"]
     assert not [x for x in src.log + tgt.log if "1582-10-10" in x]  # never sent
     rec = judge({"notes": []}, fp, calls, unstable, 0.0)
-    assert rec["verdict"] == "NO DIFFERENCE IN n CALLS" and "1 more were not made" in rec["reason"]
+    assert rec["verdict"] == "NO DIFFERENCE IN n CALLS" and "1 more was not made" in rec["reason"]
     assert "narrowed" not in rec  # the port narrowed nothing: the source's calendar has no such day
 
 

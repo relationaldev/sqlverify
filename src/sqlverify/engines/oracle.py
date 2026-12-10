@@ -10,12 +10,15 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import re
+import sys
+import time
 from collections.abc import Iterator
 from typing import Any
 
 from ..kinds import kind
 from ..values import canon, dec_text, f32, plain_text
-from .base import Catalog, Column, Engine, Function, Package, Param, Result, Table, View, log
+from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Package, Param, Result, Table, TableFacts, Trigger,
+                   View, fetch_bounded, log)
 
 LOST = ("DPY-4011", "DPY-1001", "DPY-4005", "ORA-03113", "ORA-03114", "ORA-03135", "ORA-01012", "ORA-00028",
         "DPI-1080", "DPY-6005")
@@ -86,7 +89,8 @@ def ora_canon(v: Any, typ: str) -> Any:
 class OracleEngine(Engine):
     engine = "oracle"
     dialect = "oracle"
-    call_timeout_s = 120
+    call_timeout_s = 120  # the session's time limit between calls (each round trip to the server)
+    statement_timeout_s = 120  # --statement-timeout: a read by `run` (a view's rows), all its fetches together
     empty_string_is_null = True  # Oracle reads '' as NULL
     sql_text_limit = 4000  # bytes of a character value SQL returns (MAX_STRING_SIZE; read on connecting)
 
@@ -100,6 +104,7 @@ class OracleEngine(Engine):
                                         dsn="%s:%d/%s" % (ep.host, ep.port, ep.database or "FREEPDB1"))
         except Exception as e:
             raise ConnectionError("Oracle %s: %s" % (ep.describe(), _err(e))) from e
+        self._commit_disabled = False  # a new session: COMMIT in PL/SQL is allowed again until effects_begin
         text_types = (oracledb.DB_TYPE_VARCHAR, oracledb.DB_TYPE_CHAR, oracledb.DB_TYPE_NVARCHAR,
                       oracledb.DB_TYPE_NCHAR, oracledb.DB_TYPE_LONG)
 
@@ -143,6 +148,10 @@ class OracleEngine(Engine):
         r2 = self.run("SELECT parameter, value FROM nls_database_parameters WHERE parameter IN "
                       "('NLS_CHARACTERSET', 'NLS_DATE_FORMAT', 'NLS_LENGTH_SEMANTICS') ORDER BY 1")
         self.version = "%s; %s" % (banner, ", ".join("%s %s" % (a, b) for a, b in r2.rows) if r2.ok else "")
+        params = dict(r2.rows) if r2.ok else {}
+        # how undeclared lengths are counted, and whether a character can take more than one byte (`lengths`)
+        self.length_semantics = str(params.get("NLS_LENGTH_SEMANTICS") or "BYTE").upper()
+        self.multibyte = str(params.get("NLS_CHARACTERSET") or "").upper() in ("AL32UTF8", "UTF8")
 
     def make_read_only(self) -> str:
         # SET TRANSACTION READ ONLY is not used: it refuses to read a table whose definition changed after the
@@ -152,11 +161,18 @@ class OracleEngine(Engine):
     def close(self) -> None:
         con = getattr(self, "con", None)
         if con is not None:
-            con.close()
             self.con = None
+            try:
+                con.close()
+            except Exception as e:  # a connection the server already closed: nothing left to close
+                log.debug("close: %s", e)
 
     # ---- running
-    def _execute(self, sql: str) -> Result:
+    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None,
+                 timeout_s: int = 0, what: str = "call") -> Result:
+        """One statement. With max_rows (`run_rows_rolled_back`): its rows fetched in batches, at most max_rows held
+        (`fetch_bounded`). With deadline: the fetches held to it by the wall clock (over it: the time limit
+        timeout_s, of the call or of the read)."""
         sql = sql.strip()
         if not re.match(r"(?is)^(begin|declare)\b", sql):
             sql = sql.rstrip(";").rstrip()
@@ -168,8 +184,16 @@ class OracleEngine(Engine):
             if cur.description is None:
                 return Result()
             cols = [(d.name, type_name(d)) for d in cur.description]
-            rows = [[ora_canon(v, cols[j][1]) for j, v in enumerate(r)] for r in cur.fetchall()]
-            return Result(cols, rows)
+            if max_rows is None and deadline is None:
+                rows = [[ora_canon(v, cols[j][1]) for j, v in enumerate(r)] for r in cur.fetchall()]
+                return Result(cols, rows)
+            rows, many, late = fetch_bounded(
+                cur.fetchmany, lambda b: [[ora_canon(v, cols[j][1]) for j, v in enumerate(r)] for r in b],
+                max_rows if max_rows is not None else sys.maxsize, deadline)
+            if late:
+                return Result(cols, error="the rows were still coming after %d s" % timeout_s,
+                              limit="time limit (%d s, all the fetches of the %s)" % (timeout_s, what))
+            return Result(cols, rows, too_many=many)
         except Exception as e:  # an engine error is a result of the statement
             msg = _err(e)
             limit = ""
@@ -186,12 +210,23 @@ class OracleEngine(Engine):
                     log.debug("cursor close: %s", e)
 
     def run(self, sql: str) -> Result:
-        r = self._execute(sql)
-        if r.limit.startswith("connection lost") or r.limit == "time limit":
+        """One statement outside any call (a view's rows, a catalog read), held to --statement-timeout: each round
+        trip to the server, and all the fetches together by the wall clock. A time limit keeps the session (python-
+        oracledb's thin mode interrupts the call); a lost connection is opened again and the statement run again."""
+        self.con.call_timeout = self.statement_timeout_s * 1000
+        try:
+            r = self._execute(sql, deadline=time.time() + self.statement_timeout_s,
+                              timeout_s=self.statement_timeout_s, what="read")
+        finally:
+            if self.con is not None:
+                try:
+                    self.con.call_timeout = self.call_timeout_s * 1000
+                except Exception as e:  # a broken connection: reopened below
+                    log.debug("call_timeout: %s", e)
+        if r.limit.startswith("connection lost"):
             self.close()
             self.open()
-            if r.limit.startswith("connection lost"):
-                r = self._execute(sql)
+            r = self._execute(sql)
         return r
 
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
@@ -202,7 +237,25 @@ class OracleEngine(Engine):
             self.con.rollback()
             self.con.autocommit = True
             self.con.call_timeout = self.call_timeout_s * 1000
-        except Exception as e:  # the connection broke (a call timeout ends it): reopened
+        except Exception as e:  # the connection broke (a call that reached its time limit does not end the session
+            # in thin mode: python-oracledb interrupts the call and keeps the session; a lost connection does): reopened
+            log.warning("rollback failed, reconnecting: %s", e)
+            self.close()
+            self.open()
+        return r
+
+    def run_rows_rolled_back(self, sql: str, timeout_s: int, max_rows: int = MAX_CALL_ROWS) -> Result:
+        """`run_rolled_back` for the rows a routine returns: fetched in batches, at most max_rows held, the fetches
+        held to timeout_s by the wall clock (each round trip to the server is held to it too, `call_timeout`). The
+        cursor is closed when the read stops, which ends a pipelined function's work."""
+        self.con.autocommit = False
+        self.con.call_timeout = timeout_s * 1000
+        r = self._execute(sql, max_rows, time.time() + timeout_s, timeout_s)
+        try:
+            self.con.rollback()
+            self.con.autocommit = True
+            self.con.call_timeout = self.call_timeout_s * 1000
+        except Exception as e:  # the connection broke: reopened for the next call
             log.warning("rollback failed, reconnecting: %s", e)
             self.close()
             self.open()
@@ -255,14 +308,17 @@ class OracleEngine(Engine):
         cat = Catalog(schemas=schemas)
         sin = self._in(schemas)
         r = self.run("SELECT c.owner, c.table_name, c.column_name, c.data_type, c.data_length, c.data_precision, "
-                     "c.data_scale, c.char_used, c.virtual_column FROM all_tab_cols c JOIN all_tables t ON "
+                     "c.data_scale, c.char_used, c.virtual_column, c.char_length FROM all_tab_cols c JOIN all_tables t ON "
                      "t.owner = c.owner AND t.table_name = c.table_name WHERE c.owner IN %s AND c.hidden_column = 'NO' "
                      "AND t.dropped = 'NO' ORDER BY c.owner, c.table_name, c.column_id" % sin)
         _need(r)
-        for own, tab, col, dtp, ln, pr, sc, cu, virt in r.rows:
-            ln, pr, sc = (_i(x) for x in (ln, pr, sc))
+        for own, tab, col, dtp, ln, pr, sc, cu, virt, cl in r.rows:
+            ln, pr, sc, cl = (_i(x) for x in (ln, pr, sc, cl))
             if dtp in ("VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "RAW"):
-                typ = "%s(%d%s)" % (dtp, ln or 0, " CHAR" if cu == "C" and dtp in ("VARCHAR2", "CHAR") else "")
+                # a size counted in characters (CHAR_USED 'C', and the national types) is its CHAR_LENGTH; in bytes,
+                # its DATA_LENGTH
+                n = cl if (cu == "C" or dtp in ("NVARCHAR2", "NCHAR")) and cl else ln
+                typ = "%s(%d%s)" % (dtp, n or 0, " CHAR" if cu == "C" and dtp in ("VARCHAR2", "CHAR") else "")
             elif dtp == "NUMBER" and pr is not None:
                 typ = "NUMBER(%d,%d)" % (pr, sc or 0)
             elif dtp == "NUMBER" and sc == 0:
@@ -314,15 +370,25 @@ class OracleEngine(Engine):
         sigs: dict[tuple[str, str, str], list] = {}
         for own, name, ov, pos, an, dtp, io in r.rows:
             sigs.setdefault((own, name, ov), []).append((_i(pos), an, dtp, io))
+        # standalone pipelined table functions (phase 3: compared by their rows)
+        rp = self.run("SELECT owner, object_name FROM all_procedures WHERE owner IN %s AND object_type = 'FUNCTION' "
+                      "AND pipelined = 'YES'" % sin)
+        piped = {(o, n) for o, n in rp.rows} if rp.ok else set()
         for (own, name, typ), st in status.items():
-            if typ != "FUNCTION":
+            if typ not in ("FUNCTION", "PROCEDURE"):
                 continue
             overloads = [(k, v) for k, v in sigs.items() if k[0] == own and k[1] == name] or [((own, name, "0"), [])]
             for (o, n, ov), args in overloads:
                 ret = [a for a in args if a[0] == 0]
-                params = [Param((a[1] or "").lower(), a[2] or "", a[3] or "IN") for a in args if a[0] and a[0] > 0]
-                cat.functions.append(Function(own, name, params, ret[0][2] if ret else "", "".join(
-                    src.get((own, name, "FUNCTION"), [])), "plsql", st == "VALID", False, ov))
+                # a procedure without parameters has one row without a name or a type
+                params = [Param((a[1] or "").lower(), a[2] or "", a[3] or "IN") for a in args if a[0] and a[0] > 0
+                          and (typ == "FUNCTION" or a[1] is not None or a[2] is not None)]
+                fn = Function(own, name, params, ret[0][2] if ret and typ == "FUNCTION" else "", "".join(
+                    src.get((own, name, typ), [])), "plsql", st == "VALID", False, ov,
+                    "function" if typ == "FUNCTION" else "procedure")
+                if (own, name) in piped:
+                    fn.pipelined = True  # type: ignore[attr-defined]
+                cat.functions.append(fn)
         self._packages(cat, sin, src)
         self._outside(cat, sin)
         return cat
@@ -471,7 +537,7 @@ class OracleEngine(Engine):
         k = kind(param.type, "oracle")
         s = plain_text(value)
         if k == "number" and re.fullmatch(r"-?\d+(\.\d+)?|-?\.\d+", s):
-            return s
+            return exponent_literal(s) or s
         if k == "date" and param.type.upper() == "DATE":
             if re.fullmatch(r"\d{4}-\d\d-\d\d", s):
                 s += " 00:00:00"
@@ -482,7 +548,32 @@ class OracleEngine(Engine):
                 s if " " in s else s + " 00:00:00")
         if k == "boolean" and s in ("true", "false"):
             return s.upper()
-        return self.string_literal(s)
+        return self._text_literal(s, param)
+
+    TEXT_PIECE = 1000  # characters of one piece of a long text literal (at most 4000 bytes: Oracle's literal limit)
+
+    def _text_literal(self, s: str, param: Param) -> str:
+        """A text as a literal: a long one in pieces joined by || (a literal holds at most 4000 bytes), each piece
+        TO_CLOB for a CLOB parameter (so that SQL carries it whole)."""
+        if len(s) <= self.TEXT_PIECE:
+            return self.string_literal(s)
+        lob = param.type.upper().split("(")[0].strip() in ("CLOB", "NCLOB")
+        pieces = [self.string_literal(s[i:i + self.TEXT_PIECE]) for i in range(0, len(s), self.TEXT_PIECE)]
+        return "(%s)" % " || ".join(("TO_CLOB(%s)" % p) if lob else p for p in pieces)
+
+    def carries(self, value: Any, param: Param, path: str) -> str:
+        """'' when the call path carries the value to the parameter, else why not: a text of more bytes than Oracle's
+        SQL returns and takes (`sql_text_limit`: 4000, or 32767 under MAX_STRING_SIZE = EXTENDED) on a call from SQL,
+        or than PL/SQL holds (32767) on a call from a PL/SQL block. A CLOB parameter takes any length."""
+        if not isinstance(value, str) or kind(param.type, "oracle") != "text" or \
+                param.type.upper().split("(")[0].strip() in ("CLOB", "NCLOB"):
+            return ""
+        n = len(value.encode("utf-8"))
+        limit = self.sql_text_limit if path == "sql" else 32767
+        if n <= limit:
+            return ""
+        return "a text of %d bytes, more than %s carries (%d bytes)" % (
+            n, "Oracle's SQL" if path == "sql" else "a PL/SQL block", limit)
 
     def fits(self, value: Any, param: Param) -> str:
         """Whether a value reaches the parameter unchanged: Oracle rounds a fraction given to an integer subtype
@@ -493,6 +584,15 @@ class OracleEngine(Engine):
         u = param.type.upper().split("(")[0].strip()
         if u in ("BOOLEAN", "PL/SQL BOOLEAN"):
             return "" if isinstance(value, bool) else "not a BOOLEAN"
+        why = number_range(value, param.type) if u not in ORA_INT_RANGE else ""  # an integer subtype: its range below
+        if why:
+            return why
+        if u in ("BINARY_DOUBLE", "BINARY_FLOAT"):  # FLOAT, REAL and DOUBLE PRECISION are NUMBER types on Oracle
+            d = _plain_number(value)
+            if d is not None and d != 0 and not decimal.Decimal("1e-130") <= d.copy_abs() < decimal.Decimal("1e126"):
+                # the verifier writes a number as a NUMBER literal: beyond NUMBER's range it never reaches the type
+                return "a number beyond what a NUMBER literal holds (%s)" % u
+            return ""
         if u not in ORA_INT_RANGE:
             return ""
         lo, hi = ORA_INT_RANGE[u]
@@ -579,6 +679,429 @@ class OracleEngine(Engine):
         r = self.run("BEGIN DBMS_SESSION.RESET_PACKAGE; END;")
         if not r.ok:
             log.warning("DBMS_SESSION.RESET_PACKAGE failed: %s", r.error)
+
+    # ---- phase 3: calls through PL/SQL, and calls compared by their effects
+    supports_effects = True
+    # True only in the tests that force a routine to commit despite the rules (to show the guard stops the run)
+    allow_commit_in_procedure = False
+
+    def effects_catalog(self, cat: Catalog) -> None:
+        """Triggers (ALL_TRIGGERS, their texts from ALL_SOURCE), primary keys and the foreign keys that point at a
+        table with an action (ALL_CONSTRAINTS), column defaults and identity columns (ALL_TAB_COLUMNS), sequences
+        (ALL_SEQUENCES) of the schemas read."""
+        sin = self._in(cat.schemas)
+        r = self.run("SELECT owner, name, text FROM all_source WHERE owner IN %s AND type = 'TRIGGER' "
+                     "ORDER BY owner, name, line" % sin)
+        _need(r)
+        texts: dict[tuple, list[str]] = {}
+        for own, name, text in r.rows:
+            texts.setdefault((own, name), []).append(text or "")
+        # the columns of UPDATE OF (ALL_TRIGGER_COLS, COLUMN_LIST = 'YES')
+        r = self.run("SELECT trigger_owner, trigger_name, column_name FROM all_trigger_cols WHERE table_owner IN %s "
+                     "AND column_list = 'YES' ORDER BY trigger_owner, trigger_name, column_name" % sin)
+        _need(r)
+        upd_of: dict[tuple, list] = {}
+        for own, name, col in r.rows:
+            upd_of.setdefault((own, name), []).append(col)
+        r = self.run("SELECT owner, trigger_name, table_owner, table_name, trigger_type, triggering_event, status, "
+                     "when_clause FROM all_triggers WHERE table_owner IN %s AND base_object_type IN ('TABLE', 'VIEW') "
+                     "ORDER BY owner, trigger_name" % sin)
+        _need(r)
+        for own, name, town, tname, ttype, event, status, when in r.rows:
+            ttype = (ttype or "").upper()
+            timing = "INSTEAD OF" if ttype.startswith("INSTEAD") else ttype.split(" ")[0]
+            level = "ROW" if "EACH ROW" in ttype or timing == "INSTEAD OF" else "STATEMENT"
+            cat.triggers.append(Trigger(own, name, ((town or "").lower(), (tname or "").lower()), timing,
+                                        " OR ".join(x.strip() for x in (event or "").split(" OR ")), level,
+                                        status == "ENABLED", "".join(texts.get((own, name), [])),
+                                        columns=upd_of.get((own, name), []), when=(when or "").strip()))
+        # DDL and system triggers (on a schema or the database): listed, never compared
+        r = self.run("SELECT owner, trigger_name, base_object_type, triggering_event FROM all_triggers WHERE owner IN "
+                     "%s AND base_object_type NOT IN ('TABLE', 'VIEW') ORDER BY owner, trigger_name" % sin)
+        if r.ok:
+            for own, name, base, event in r.rows:
+                cat.other_triggers.append({"name": "%s.%s" % (own, name), "what": "a trigger on the %s, on %s" % (
+                    (base or "?").strip().lower(), " OR ".join(x.strip() for x in (event or "").split(" OR ")))})
+        r = self.run("SELECT c.owner, c.table_name, cc.column_name FROM all_constraints c JOIN all_cons_columns cc ON "
+                     "cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE c.constraint_type = 'P' AND "
+                     "c.owner IN %s ORDER BY c.owner, c.table_name, cc.position" % sin)
+        _need(r)
+        for own, tab, col in r.rows:
+            cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).primary_key.append(col)
+        r = self.run("SELECT c.owner, c.table_name, c.constraint_name, cc.column_name FROM all_constraints c JOIN "
+                     "all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE "
+                     "c.constraint_type = 'U' AND c.owner IN %s ORDER BY c.owner, c.table_name, c.constraint_name, "
+                     "cc.position" % sin)
+        if r.ok:  # unique keys (the statements over several rows of a trigger's table, `triggers.statements`)
+            uk: dict = {}
+            for own, tab, con, col in r.rows:
+                uk.setdefault((own.lower(), tab.lower(), con), []).append(col)
+            for (own, tab, _), cols in uk.items():
+                cat.facts.setdefault((own, tab), TableFacts()).unique_keys.append(cols)
+        r = self.run("SELECT c.owner, c.table_name, p.owner, p.table_name, c.delete_rule FROM all_constraints c JOIN "
+                     "all_constraints p ON p.owner = c.r_owner AND p.constraint_name = c.r_constraint_name WHERE "
+                     "c.constraint_type = 'R' AND c.owner IN %s" % sin)
+        _need(r)
+        for own, tab, pown, ptab, rule in r.rows:
+            cat.facts.setdefault((pown.lower(), ptab.lower()), TableFacts()).referred_by.append(
+                ((own.lower(), tab.lower()), rule or "NO ACTION", "NO ACTION"))
+        r = self.run("SELECT owner, table_name, column_name, data_default, identity_column FROM all_tab_columns "
+                     "WHERE owner IN %s AND (default_length > 0 OR identity_column = 'YES')" % sin)
+        _need(r)
+        for own, tab, col, dflt, ident in r.rows:
+            f = cat.facts.setdefault((own.lower(), tab.lower()), TableFacts())
+            if dflt:
+                f.defaults[col.lower()] = str(dflt).strip().lower()
+            if ident == "YES":
+                f.identity.add(col.lower())
+        r = self.run("SELECT owner, table_name, column_name FROM all_tab_columns WHERE owner IN %s AND nullable = 'N'"
+                     % sin)
+        if r.ok:
+            for own, tab, col in r.rows:
+                cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).not_null.add(col.lower())
+        r = self.run("SELECT owner, table_name, column_name FROM all_tab_cols WHERE owner IN %s AND virtual_column = "
+                     "'YES' AND hidden_column = 'NO'" % sin)
+        if r.ok:
+            for own, tab, col in r.rows:
+                cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).generated.add(col.lower())
+        r = self.run("SELECT sequence_owner, sequence_name FROM all_sequences WHERE sequence_owner IN %s "
+                     "ORDER BY 1, 2" % sin)
+        _need(r)
+        cat.sequences = [(o, n) for o, n in r.rows]
+        cat.effects_read = True
+
+    def _plsql(self, block: str, binds: dict) -> None:
+        cur = self.con.cursor()
+        try:
+            cur.execute(block, binds)
+        finally:
+            cur.close()
+
+    def _txid(self, create: bool) -> str | None:
+        import oracledb
+        cur = self.con.cursor()
+        try:
+            v = cur.var(oracledb.DB_TYPE_VARCHAR, 200)
+            cur.execute("BEGIN :t := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(%s); END;" % ("TRUE" if create else
+                                                                                        "FALSE"), t=v)
+            return v.getvalue()
+        finally:
+            cur.close()
+
+    def effects_begin(self, timeout_s: int, write: bool = True) -> str:
+        """COMMIT and ROLLBACK in PL/SQL are refused for the whole session (ALTER SESSION DISABLE COMMIT IN
+        PROCEDURE: a routine that tries raises ORA-00034), then a transaction is made to exist and its local id read
+        (DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(TRUE))."""
+        if self.con is None:
+            self.open()
+        if not getattr(self, "_commit_disabled", False) and not self.allow_commit_in_procedure:
+            cur = self.con.cursor()
+            try:
+                cur.execute("ALTER SESSION DISABLE COMMIT IN PROCEDURE")
+            finally:
+                cur.close()
+            self._commit_disabled = True
+        self.con.autocommit = False
+        self.con.call_timeout = timeout_s * 1000
+        return self._txid(True) or ""
+
+    def effects_txid(self) -> str | None:
+        return self._txid(False)
+
+    def effects_exec(self, sql: str, max_rows: int | None = None) -> Result:
+        return self._execute(sql, max_rows)
+
+    def effects_rollback(self) -> None:
+        try:
+            self.con.rollback()
+            self.con.autocommit = True
+            self.con.call_timeout = self.call_timeout_s * 1000
+        except Exception as e:  # the connection broke (the server rolled back; a call that reached its time limit
+            # does not end the session in thin mode, a lost connection does): reopened
+            log.warning("rollback failed, reconnecting: %s", e)
+            self.close()
+            self.open()
+
+    def sequence_values(self, cat: Catalog) -> dict:
+        """'OWNER.NAME' -> {"last_number": ALL_SEQUENCES.LAST_NUMBER (the high-water mark written to disk, which a
+        cached sequence passes in steps of its cache), "currval": the value this session last took from it, or None
+        when this session never did (ORA-08002), or '?' when it could not be read}. Read by a PL/SQL block of the
+        tool's own (SELECT ... CURRVAL for each sequence, which takes no value; nothing else)."""
+        import oracledb
+        if not cat.schemas:
+            return {}
+        block = ("DECLARE r CLOB; v NUMBER; BEGIN DBMS_LOB.CREATETEMPORARY(r, TRUE); "
+                 "FOR s IN (SELECT sequence_owner o, sequence_name n, last_number l FROM all_sequences "
+                 "WHERE sequence_owner IN %s ORDER BY 1, 2) LOOP BEGIN "
+                 "EXECUTE IMMEDIATE 'SELECT \"' || s.o || '\".\"' || s.n || '\".CURRVAL FROM dual' INTO v; "
+                 "DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || TO_CHAR(v) || CHR(10)); "
+                 "EXCEPTION WHEN OTHERS THEN IF SQLCODE = -8002 THEN "
+                 "DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || CHR(10)); "
+                 "ELSE DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|?' || CHR(10)); END IF; END; "
+                 "END LOOP; :r := r; END;" % self._in(cat.schemas))
+        cur = self.con.cursor()
+        try:
+            out = cur.var(oracledb.DB_TYPE_CLOB)
+            cur.execute(block, r=out)
+            v = out.getvalue()
+            text = v.read() if hasattr(v, "read") else (v or "")
+        except Exception as e:  # reported by the caller as "could not be read"
+            log.warning("the sequences could not be read: %s", _err(e))
+            return {}
+        finally:
+            cur.close()
+        res = {}
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            name, last, cur_v = (line.split("|") + ["", ""])[:3]
+            res[name] = {"last_number": last, "currval": cur_v or None}
+        return res
+
+    def call_block(self, fn: Function, params: list, values: list, returns: str) -> tuple[str, dict]:
+        """Call a routine from a PL/SQL block of the tool's own, inside the transaction in force (or an autocommit
+        statement when none is): (the block as text, the outcome). The outcome is {"kind": "value", "outputs":
+        {name: {"value", "type"} or {"columns", "rows"}}} (the function's result under the name "return"), or
+        {"kind": "error" or "limit", ...}. IN values are written as literals; OUT and IN OUT values come back
+        through bind variables; a BOOLEAN through a number; a REF CURSOR is fetched at once."""
+        block, outs = plsql_block(self, fn, params, values, returns)
+        cur = self.con.cursor()
+        binds = {}
+        # a cursor handed back is read as a table function's rows are: at most MAX_CALL_ROWS, the call's fetches held
+        # to its time limit (the one in force on the session) by the wall clock
+        limit_s = int((self.con.call_timeout or 0) / 1000)
+        deadline = time.time() + limit_s if limit_s else None
+        try:
+            for b, _, t in outs:
+                binds[b] = cur.var(_BIND_TYPES[t][0], _BIND_TYPES[t][1]) if _BIND_TYPES[t][1] else \
+                    cur.var(_BIND_TYPES[t][0])
+            cur.execute(block, binds)
+            got: dict = {}
+            for b, name, t in outs:
+                v = binds[b].getvalue()
+                if t == "cursor":
+                    if v is None:
+                        got[name] = {"columns": [], "rows": [], "note": "the cursor was not opened"}
+                        continue
+                    cols = [(d.name, type_name(d)) for d in v.description]
+                    try:
+                        rows, many, late = fetch_bounded(
+                            v.fetchmany, lambda b: [[ora_canon(x, cols[j][1]) for j, x in enumerate(r_)] for r_ in b],
+                            MAX_CALL_ROWS, deadline)
+                    finally:
+                        v.close()  # stops the work behind the cursor (a pipelined function) when the read stops
+                    if late:
+                        return block, {"kind": "limit", "limit": "time limit (%d s, all the fetches of the call)" %
+                                       limit_s}
+                    got[name] = {"columns": cols, "rows": rows}
+                    if many:
+                        got[name]["too_many"] = many
+                    continue
+                if hasattr(v, "read"):
+                    v = v.read()
+                if t == "boolean":
+                    v = None if v is None else bool(int(v))
+                got[name] = {"value": ora_canon(v, _BIND_TYPES[t][2]) if t != "boolean" else v,
+                             "type": _BIND_TYPES[t][2]}
+            return block, {"kind": "value", "outputs": got}
+        except Exception as e:  # an engine error is a result of the call
+            msg = _err(e)
+            if any(k in msg for k in TIMEOUT):
+                return block, {"kind": "limit", "limit": "time limit"}
+            if any(k in msg for k in LOST):
+                return block, {"kind": "limit", "limit": "connection lost: " + msg[:200]}
+            return block, {"kind": "error", "error": msg}
+        finally:
+            try:
+                cur.close()
+            except Exception as e:  # a cursor of a broken connection
+                log.debug("cursor close: %s", e)
+
+    def call_block_rolled_back(self, fn: Function, params: list, values: list, returns: str,
+                               timeout_s: int) -> tuple[str, dict]:
+        """`call_block` inside a transaction that is rolled back right after (a function that changes no data,
+        called from PL/SQL because SQL cannot hand back its result)."""
+        if self.con is None:
+            self.open()
+        self.con.autocommit = False
+        self.con.call_timeout = timeout_s * 1000
+        try:
+            return self.call_block(fn, params, values, returns)
+        finally:
+            try:
+                self.con.rollback()
+                self.con.autocommit = True
+                self.con.call_timeout = self.call_timeout_s * 1000
+            except Exception as e:  # the connection broke (a call that reached its time limit does not end the session
+            # in thin mode: python-oracledb interrupts the call and keeps the session; a lost connection does): reopened
+                log.warning("rollback failed, reconnecting: %s", e)
+                self.close()
+                self.open()
+
+    def rows_call_sql(self, fn: Function, args: list, limit: int | None = None) -> str:
+        """A table function read as rows: SELECT * FROM TABLE(...); with limit, FETCH FIRST limit ROWS ONLY, which
+        stops a pipelined function once that many rows are made (it raises NO_DATA_NEEDED inside it)."""
+        inner = self.call_sql(fn, args)
+        m = re.match(r"(?s)^SELECT (.*) FROM dual$", inner)
+        sql = "SELECT * FROM TABLE(%s)" % (m.group(1) if m else inner)
+        return sql + (" FETCH FIRST %d ROWS ONLY" % limit if limit else "")
+
+
+def _bind_kinds() -> dict:
+    """Bind variable kind -> (python-oracledb type, size or 0, the type name its value is reported under)."""
+    try:
+        import oracledb
+    except ImportError:  # the offline tests build blocks without the driver
+        return {k: (None, 0, t) for k, t in (("number", "number"), ("double", "binary_double"),
+                                             ("float", "binary_float"), ("text", "varchar2"), ("clob", "clob"),
+                                             ("date", "timestamp(0)"), ("timestamp", "timestamp(6)"),
+                                             ("timestamp_tz", "timestamp with time zone"),
+                                             ("timestamp_ltz", "timestamp with time zone"), ("raw", "blob"),
+                                             ("blob", "blob"), ("boolean", "boolean"), ("cursor", "cursor"))}
+    return {"number": (decimal.Decimal, 0, "number"), "double": (oracledb.DB_TYPE_BINARY_DOUBLE, 0,
+                                                                         "binary_double"),
+            "float": (oracledb.DB_TYPE_BINARY_FLOAT, 0, "binary_float"),
+            "text": (oracledb.DB_TYPE_VARCHAR, 32767, "varchar2"), "clob": (oracledb.DB_TYPE_CLOB, 0, "clob"),
+            "date": (oracledb.DB_TYPE_DATE, 0, "timestamp(0)"), "timestamp": (oracledb.DB_TYPE_TIMESTAMP, 0,
+                                                                               "timestamp(6)"),
+            "timestamp_tz": (oracledb.DB_TYPE_TIMESTAMP_TZ, 0, "timestamp with time zone"),
+            "timestamp_ltz": (oracledb.DB_TYPE_TIMESTAMP_LTZ, 0, "timestamp with time zone"),
+            "raw": (oracledb.DB_TYPE_RAW, 32767, "blob"), "blob": (oracledb.DB_TYPE_BLOB, 0, "blob"),
+            "boolean": (oracledb.DB_TYPE_NUMBER, 0, "boolean"), "cursor": (oracledb.DB_TYPE_CURSOR, 0, "cursor")}
+
+
+_BIND_TYPES = _bind_kinds()
+# a parameter's or result's type (as Oracle's catalog names it) -> (the local variable's declared type, bind kind)
+PLSQL_LOCAL = {"NUMBER": ("NUMBER", "number"), "INTEGER": ("NUMBER", "number"), "FLOAT": ("NUMBER", "number"),
+               "DECIMAL": ("NUMBER", "number"), "NUMERIC": ("NUMBER", "number"), "SMALLINT": ("NUMBER", "number"),
+               "BINARY_INTEGER": ("NUMBER", "number"), "PLS_INTEGER": ("NUMBER", "number"),
+               "NATURAL": ("NUMBER", "number"), "POSITIVE": ("NUMBER", "number"),
+               "SIMPLE_INTEGER": ("NUMBER", "number"), "BINARY_DOUBLE": ("BINARY_DOUBLE", "double"),
+               "BINARY_FLOAT": ("BINARY_FLOAT", "float"), "VARCHAR2": ("VARCHAR2(32767)", "text"),
+               "VARCHAR": ("VARCHAR2(32767)", "text"), "STRING": ("VARCHAR2(32767)", "text"),
+               "CHAR": ("VARCHAR2(32767)", "text"), "LONG": ("VARCHAR2(32767)", "text"),
+               "NVARCHAR2": ("NVARCHAR2(16383)", "text"), "NCHAR": ("NVARCHAR2(16383)", "text"),
+               "CLOB": ("CLOB", "clob"), "NCLOB": ("NCLOB", "clob"), "DATE": ("DATE", "date"),
+               "TIMESTAMP": ("TIMESTAMP(9)", "timestamp"),
+               "TIMESTAMP WITH TIME ZONE": ("TIMESTAMP(9) WITH TIME ZONE", "timestamp_tz"),
+               "TIMESTAMP WITH LOCAL TIME ZONE": ("TIMESTAMP(9) WITH LOCAL TIME ZONE", "timestamp_ltz"),
+               "RAW": ("RAW(32767)", "raw"), "BLOB": ("BLOB", "blob"), "BOOLEAN": ("BOOLEAN", "boolean"),
+               "PL/SQL BOOLEAN": ("BOOLEAN", "boolean"), "REF CURSOR": ("SYS_REFCURSOR", "cursor")}
+
+
+def plsql_type(type_name: str) -> tuple[str, str] | None:
+    """(the declared type of a local variable, the bind kind) for a parameter or result type, or None for a type a
+    PL/SQL block of the tool cannot hold and hand back (a record, a collection, an object)."""
+    u = (type_name or "").upper().strip()
+    if u.startswith("REF CURSOR"):
+        return PLSQL_LOCAL["REF CURSOR"]
+    return PLSQL_LOCAL.get(u.split("(")[0].strip())
+
+
+NUMBER_MAX = decimal.Decimal("1e126")  # Oracle's NUMBER holds magnitudes below this
+NUMBER_MIN = decimal.Decimal("1e-130")  # and none below this but zero
+
+
+def number_range(value: Any, type_: str) -> str:
+    """'' unless the value is a number that an Oracle number type (NUMBER, FLOAT, INTEGER, DECIMAL and the like; not
+    BINARY_DOUBLE or BINARY_FLOAT) cannot hold: a magnitude of 1E126 or more, or one below 1E-130 other than zero. Such a
+    value is no value of the parameter's or the column's domain: Oracle refuses it (ORA-01426, PLS-00569) or reads 0."""
+    u = (type_ or "").upper().split("(")[0].strip()
+    if u in ("BINARY_DOUBLE", "BINARY_FLOAT") or kind(type_ or "", "oracle") != "number":
+        return ""
+    d = _plain_number(value)
+    if d is None and isinstance(value, int) and not isinstance(value, bool):
+        d = decimal.Decimal(value)
+    if d is None or d == 0:
+        return ""
+    if d.copy_abs() >= NUMBER_MAX:  # copy_abs: abs() would round to the context's 28 digits
+        return "more than this side's number type holds (%s holds magnitudes below 1E126)" % u
+    if d.copy_abs() < NUMBER_MIN:
+        return "less than this side's number type holds (%s holds no magnitude below 1E-130 but zero)" % u
+    return ""
+
+
+def _plain_number(v: Any) -> decimal.Decimal | None:
+    if not (isinstance(v, dict) and "dec" in v):
+        return None
+    try:
+        d = decimal.Decimal(v["dec"])
+    except decimal.InvalidOperation:
+        return None
+    return d if d.is_finite() else None
+
+
+def exponent_literal(s: str) -> str:
+    """A number of at most 38 significant digits whose power of ten is beyond 38 either way, written as Oracle reads it
+    as the number it is: mantissa E exponent ('1E126', '-1E-131'); '' for any other number, written as its digits.
+    Oracle misreads a literal of more than 130 decimals written in digits (0.000...1 with 131 decimals is read as
+    -9E-129), and reads '1E-131' as 0 (below what its NUMBER holds) and '1E126' as an overflow (ORA-01426), as it reads
+    such a number given by an application."""
+    try:
+        d = decimal.Decimal(s)
+    except decimal.InvalidOperation:
+        return ""
+    if not d.is_finite() or d == 0 or not (d.adjusted() > 38 or d.adjusted() < -38):
+        return ""
+    t = d.normalize(decimal.Context(prec=1000)).as_tuple()
+    if len(t.digits) > 38:
+        return ""
+    mant = "".join(str(x) for x in t.digits)
+    mant = mant[0] + ("." + mant[1:] if len(mant) > 1 else "")
+    return "%s%sE%d" % ("-" if t.sign else "", mant, d.adjusted())
+
+
+def plsql_block(eng: Any, fn: Function, params: list, values: list, returns: str) -> tuple[str, list]:
+    """The PL/SQL block that calls a routine (`OracleEngine.call_block`): (text, [(bind name, output name, bind
+    kind)]). params: every parameter of the routine in order, each with its mode (IN, OUT, IN/OUT); values: one per
+    parameter (that of an OUT parameter is not used). Arguments are given by name. An IN OUT or OUT parameter
+    receives a local variable (an IN OUT one starts with the literal of its value), handed back after the call
+    through a bind variable; a function's result goes to a local variable too ("return"). Raises ValueError for a
+    type that cannot be held (`plsql_type`)."""
+    name = eng.qname(fn.schema, fn.name)
+    if fn.package:
+        name = "%s.%s" % (eng.quote(fn.schema), eng.qname(fn.package, fn.name))
+    decl, after, args, outs = [], [], [], []
+    for i, (p, v) in enumerate(zip(params, values)):
+        mode = (p.mode or "IN").upper()
+        arg_name = p.name.upper() if re.fullmatch(r"[a-z][a-z0-9_$#]*", p.name or "") else eng.quote(p.name or "")
+        if mode == "IN":
+            if v is None:
+                lit = "NULL"  # by name, a NULL names one overload; PL/SQL takes no CAST(NULL AS VARCHAR2(n))
+            else:
+                lit = eng.literal(v, p)
+            args.append("%s => %s" % (arg_name, lit))
+            continue
+        pt = plsql_type(p.type)
+        if pt is None:
+            raise ValueError("parameter %s: %s cannot be held in a PL/SQL block of the tool" % (p.name, p.type))
+        local = "v%d" % (i + 1)
+        init = ""
+        if mode in ("IN/OUT", "IN OUT", "INOUT") and pt[1] != "cursor":
+            init = " := %s" % ("NULL" if v is None else eng.literal(v, p))
+        decl.append("%s %s%s;" % (local, pt[0], init))
+        args.append("%s => %s" % (arg_name, local))
+        b = "o%d" % (i + 1)
+        outs.append((b, (p.name or "$%d" % (i + 1)).lower(), pt[1]))
+        after.append(_bind_back(b, local, pt[1]))
+    call = "%s(%s)" % (name, ", ".join(args)) if args else name
+    if returns:
+        rt = plsql_type(returns)
+        if rt is None:
+            raise ValueError("the result: %s cannot be held in a PL/SQL block of the tool" % returns)
+        decl.append("vr %s;" % rt[0])
+        call = "vr := " + call
+        outs.append(("r", "return", rt[1]))
+        after.append(_bind_back("r", "vr", rt[1]))
+    text = "DECLARE\n  %s\nBEGIN\n  %s;\n  %s\nEND;" % ("\n  ".join(decl) or "x NUMBER;", call,
+                                                     "\n  ".join(after) or "NULL;")
+    return text, outs
+
+
+def _bind_back(bind: str, local: str, kind_: str) -> str:
+    if kind_ == "boolean":
+        return ":%s := CASE WHEN %s THEN 1 WHEN NOT %s THEN 0 END;" % (bind, local, local)
+    return ":%s := %s;" % (bind, local)
 
 
 _PLS = 2 ** 31

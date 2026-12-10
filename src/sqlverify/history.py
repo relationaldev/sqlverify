@@ -15,7 +15,8 @@ Categories of an object compared in both runs (previous state -> state now):
     UNCHANGED  the same state, and for D the same verdict and (a DIFFERENT view) the same differing columns
 An object UNDEFINED in either run is never NEW or FIXED. A function is never NEW or FIXED by calls that one of the
 two runs did not compare (outcome too_long: set aside, one side's result longer than its SQL returns; outcome
-not_fit: not made, an argument does not fit its parameter), matched between the runs by their arguments: a move from
+not_fit: not made, an argument does not fit its parameter; outcome not_made_time_limit: not made, earlier calls of
+the routine ran out of time, `timeouts`), matched between the runs by their arguments: a move from
 D in which a call that found something before (differs, error on one side, not comparable) was set aside or not made
 now (it cannot be called fixed), or a move to D in which every call that finds something now was set aside or not
 made before, is CHANGED, with why in the detail. A function CANNOT TELL because every call it could judge was set
@@ -49,7 +50,7 @@ from .verdicts import AGREES, CANNOT, DIFFERENT, DIFFERS, ORDER, UNDEFINED
 NEW, FIXED, CHANGED, UNCHANGED = "NEW", "FIXED", "CHANGED", "UNCHANGED"
 APPEARED, DISAPPEARED, NOT_RUN_NOW, NOT_RUN_BEFORE = "APPEARED", "DISAPPEARED", "NOT RUN NOW", "NOT RUN BEFORE"
 CATEGORIES = (NEW, CHANGED, FIXED, APPEARED, DISAPPEARED, UNCHANGED, NOT_RUN_NOW, NOT_RUN_BEFORE)
-KINDS = ("view", "function")
+KINDS = ("view", "function", "procedure", "trigger")
 
 
 class HistoryError(ValueError):
@@ -110,8 +111,8 @@ def load(path: str) -> Previous:
     for i, o in enumerate(objs):
         if not isinstance(o, dict) or not isinstance(o.get("name"), str) or o.get("kind") not in KINDS or \
                 o.get("verdict") not in ORDER:
-            raise HistoryError("the previous report %s: object %d has no name, kind (view or function) or verdict "
-                               "that this version knows" % (path, i + 1))
+            raise HistoryError("the previous report %s: object %d has no name, kind (view, function, procedure or "
+                               "trigger) or verdict that this version knows" % (path, i + 1))
         p.objects[(o["kind"], norm_name(o["name"]))] = o
     for x in doc.get("not_selected") or []:
         if isinstance(x, dict) and x.get("kind") in KINDS and isinstance(x.get("name"), str):
@@ -142,7 +143,9 @@ def _verdict(o: dict) -> str:
 
 
 FOUND = ("differs", "error_source", "error_target", "not_comparable")  # the outcomes of a call that found something
-UNCOMPARED = {"too_long": "set aside as too long", "not_fit": "not made (an argument does not fit)"}
+UNCOMPARED = {"too_long": "set aside as too long", "not_fit": "not made (an argument does not fit)",
+              "not_made_time_limit": "not made (earlier calls ran out of time)",
+              "too_many_rows": "not compared (both sides returned more rows than are read)"}
 
 
 def _key(c: dict) -> str:
@@ -182,7 +185,7 @@ def _uncompared_text(per: dict[str, int]) -> str:
 def _not_by_uncompared(before: dict, now: dict, a: str, b: str) -> str:
     """For a function whose move would be NEW or FIXED: why it is CHANGED instead (calls one run did not compare
     explain the move), or '' when it stays NEW or FIXED."""
-    if now.get("kind") != "function":
+    if now.get("kind") not in ("function", "procedure", "trigger"):
         return ""
     if a == "D":  # would be FIXED
         u = _uncompared(before, now)
@@ -219,7 +222,8 @@ def _category_variable(before: dict, now: dict) -> tuple[str, str]:
     vb, vn = _verdict(before), _verdict(now)
     sb, sn = fingerprint.stable_items(before), fingerprint.stable_items(now)
     moved = vn if vb == vn else "%s, now %s" % (vb, vn)
-    what = "calls failing or returning NULL on one side on both reads" if now.get("kind") == "function" else \
+    what = "calls failing or returning NULL on one side on both reads" if now.get("kind") in ("function", "procedure",
+                                                                                             "trigger") else \
         "an error on one side"
     if sb == sn:
         return UNCHANGED, "%s; %s: %s" % (moved, "variable by nature (its values depend on the clock or on chance)",
@@ -285,7 +289,7 @@ def _shown(c: dict) -> tuple:
 def other_evidence(before: dict, now: dict) -> str:
     """Why two fingerprints of one object differ, in words: for a function, its calls matched by their arguments;
     for a view, its differing rows by their short hashes (when both reports keep them)."""
-    if now.get("kind") == "function":
+    if now.get("kind") in ("function", "procedure", "trigger"):
         fb = {_key(c): c for c in fingerprint.found_calls(before)}
         fn = {_key(c): c for c in fingerprint.found_calls(now)}
         allb = {_key(c): c for c in before.get("calls") or []}
@@ -320,7 +324,8 @@ def other_evidence(before: dict, now: dict) -> str:
 def _too_long_note(before: dict, now: dict) -> str:
     """For a move to or from a function CANNOT TELL because its result is too long: said in the detail."""
     for o, when in ((now, "now"), (before, "before")):
-        if o.get("kind") == "function" and o.get("verdict") == CANNOT and o.get("calls_set_aside"):
+        if o.get("kind") in ("function", "procedure", "trigger") and o.get("verdict") == CANNOT and \
+                o.get("calls_set_aside"):
             return "; CANNOT TELL %s because every call it could judge was set aside as too long (not compared): " \
                    "neither a fix nor a new difference" % when
     return ""
@@ -388,12 +393,14 @@ def compare(prev: Previous, res: dict) -> dict:
         if n is not None:
             row["differs_now"] = n["verdict"] in DIFFERS
             row["accepted"] = bool(n.get("accepted"))
-            if row["differs_now"] and kind == "function":
+            if row["differs_now"] and kind in ("function", "procedure", "trigger"):
                 by = found_by_origin(n)
                 if by:  # where the arguments of the calls that find the difference come from
                     row["differing_calls_by_origin"] = by
                 if n.get("differs_only_with_empty_string"):
                     row["differs_only_with_empty_string"] = True
+                if n.get("differs_only_at_number_edges"):
+                    row["differs_only_at_number_edges"] = True
         rows.append(row)
     counts = {c: sum(r["category"] == c for r in rows) for c in CATEGORIES}
     notes = []
