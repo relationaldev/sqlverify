@@ -91,7 +91,7 @@ expression, were left out. The libraries' tables were loaded with the same 1,062
 This is a converter's default output on library code with no hand repair: the point where a migration starts, not
 what a finished one delivers.
 
-| | version 0.2.0 | this version |
+| | version 0.2.0 | version 0.3.0 |
 |---|---|---|
 | public package functions in Oracle's catalog | 368 (and 29 more declared in 3 package specifications that do not compile on this Oracle) | the same |
 | of them, with a counterpart on PostgreSQL after the conversion (same name, same number of parameters) | 176 | the same |
@@ -100,16 +100,16 @@ what a finished one delivers.
 | of the compared, show no difference in the calls made | 19 | 19 |
 | of the compared, cannot be told | 2 | 0 |
 
-The first column holds the counts of version 0.2.0, the second those of this version, run by its final build without
+The first column holds the counts of version 0.2.0, the second those of version 0.3.0, run by its final build without
 the options of the door (137 seconds, at most 154 MB of resident memory). An earlier build of 0.2.0 reported 94 differing, 6 undefined and 3 that could not be told; the
 checks described below found that "undefined" hid functions that fail on one side on every call, and 0.2.0 reports
-those as failing. This version calls each function with more values (text at the sizes its source declares, numbers
+those as failing. Version 0.3.0 calls each function with more values (text at the sizes its source declares, numbers
 at its declared scales). Of its 122 functions called from SQL, 103 differ (30 `DIFFERENT`, 73 `ERROR ON ONE SIDE`), 19
 show no difference and none cannot be told, against 101, 19 and 2 in 0.2.0; these are counts, and which function
 moved was not traced. The 3 table functions fail on PostgreSQL at the converted code's `RETURN NEXT` ("malformed
 array literal").
 
-This version also gives every numeric parameter numbers at the edges of the engines' number types (the largest number
+Version 0.3.0 also gives every numeric parameter numbers at the edges of the engines' number types (the largest number
 Oracle's `NUMBER` holds, 1E125, 1E-130, ...) and numbers of 20 and 30 decimals. On this estate none of those calls was
 made: Ora2Pg made every `NUMBER` parameter a `bigint`, which takes neither a fraction nor a number beyond its range, so
 each such call is listed as not made (`not_fit`), 1,332 of them for the numbers at the edges alone; no function is
@@ -145,7 +145,7 @@ calls show):
   for 7, an integer parameter that refuses a decimal for 3, the digits of a division for 1 (a function can have
   more than one). The other 77 have no named cause: the error text or the two values are the evidence.
 
-In this version the 106 divide the same way, read from the PostgreSQL error class of each call: of the 76 that fail
+In version 0.3.0 the 106 divide the same way, read from the PostgreSQL error class of each call: of the 76 that fail
 on one side only, 37 call a function or an operator that does not exist with those argument types, 9 name a
 schema the target does not have (in 8 an Oracle-supplied package: `dbms_random`, `utl_encode`, `utl_i18n`,
 `utl_url`), 8 use a type the conversion did not create and 6 name a
@@ -163,7 +163,7 @@ packages' schemas are found from the target; no mapping file is needed).
 
 ## Procedures and triggers by their effects, on the same libraries
 
-The same four libraries, the same conversion and the same rows, run by this version with both options of the door
+The same four libraries, the same conversion and the same rows, run by version 0.3.0 with both options of the door
 (`--compare-effects --source-is-a-copy`): procedures, functions that change data and triggers are called, or have
 their statements run, on both sides, each call in a transaction that is rolled back. Again this is a converter's
 default output on library code with no hand repair. And it exercises the comparison by effects thinly: none of the
@@ -183,7 +183,7 @@ side, could be compared, and no procedure could be `NO DIFFERENCE IN n CALLS` (c
 | calls made, over the 26 procedures | 1,166: 475 completed on both sides, 550 failed on both, 114 failed on PostgreSQL only and 27 on Oracle only; 858 more were not made, an argument not fitting a parameter (612 of them numbers at the edges of the number types and 134 numbers inside ranges, at a scale or with long decimals, which the `bigint` parameters the conversion made do not take) |
 | tables changed, sequences moved | none: the tool's own check, and a hash of every table and sequence of both sides before and after the runs |
 
-These are the counts of this version, from its final build: each source of values makes calls of its own, so a
+These are the counts of version 0.3.0, from its final build: each source of values makes calls of its own, so a
 procedure gets up to 100 calls where it got 40. The run, the functions included, took 192 seconds (at most 164 MB of
 resident memory) and printed:
 
@@ -247,7 +247,7 @@ tool called `SAME` and the independent checkers re-ran was found to differ.
 ## What the tool's own claims came to
 
 Across the independent checks of 0.1.0 and 0.2.0, 98 of the tool's claims that an object differs were examined in
-each engine's own client and none was overturned. The checks of this version confirmed all 15 differences of
+each engine's own client and none was overturned. The checks of version 0.3.0 confirmed all 15 differences of
 procedures that its build of the first check reported on the libraries estate, and 5 of 5 newly reported differences
 (25 of 25 across its three checks); its claims of agreement for
 procedures and triggers failed all three checks (6 of 10, then 8 of 21, then 10 of 16, found to differ by calls of the

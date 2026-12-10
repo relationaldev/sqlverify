@@ -138,7 +138,7 @@ differs (each difference listed), 2 when the run could not be made.
 
 ## What you should see
 
-`expected.json` holds the verdicts of the release after 0.2.0. They were made without the script's containers: the same
+`expected.json` holds the verdicts of 0.3.0. They were made without the script's containers: the same
 files were loaded into an Oracle AI Database 26ai Free 23.26.4 and a PostgreSQL 17.12 server already running (the
 Oracle user had another name, written back as `ORDAPP` for the score), and the three runs of sqlverify (14 to 16 s
 each), the score and the comparison are those of `run_example.py`. The script itself, with its containers, was not run

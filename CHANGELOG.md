@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-10): procedures, data-changing functions and triggers by their effects
 
 Procedures, functions that change data and triggers are compared by what they do, behind one door: both
 `--compare-effects` and `--source-is-a-copy`. Without them nothing that changes data is called, on either side, and a

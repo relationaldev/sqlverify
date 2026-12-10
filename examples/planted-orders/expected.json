@@ -1,6 +1,6 @@
 {
  "about": "The verdicts of examples/planted-orders/run_example.py, per PostgreSQL database: object names, their targets, verdicts, cause ids and the reasons of objects left out.",
- "sqlverify": "0.2.0",
+ "sqlverify": "0.3.0",
  "source": "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free Version 23.26.4.0.0; NLS_CHARACTERSET AL32UTF8, NLS_DATE_FORMAT DD-MON-RR, NLS_LENGTH_SEMANTICS BYTE",
  "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation en_US.utf8",
  "databases": {

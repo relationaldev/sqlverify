@@ -110,7 +110,7 @@ functions lose one cause label each: `addweeks` and `firstof` lose `oracle-julia
 that cause only when every differing call passes a date before 1582-10-05; these two functions also differ on later
 dates), and `charat` loses `pg-integer-parameter-refuses-decimal` (0.2.0 no
 longer passes a fraction to an integer parameter: such a call is listed as not made). The `expected.json` in this
-folder is that of 0.2.0. The release after 0.2.0 has not been run on this example: it calls each function with more
+folder is that of 0.2.0. Version 0.3.0 has not been run on this example: it calls each function with more
 values (text at the lengths its source declares, numbers at its declared scales), so a function with no difference
 in 0.2.0 can differ in it, and the comparison with `expected.json` would list it.
 

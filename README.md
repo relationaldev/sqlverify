@@ -920,7 +920,7 @@ sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql:/
 
 ## Procedures and functions that change data
 
-Until this version sqlverify called only code that changes no data. Comparing what a procedure does means running it,
+Until version 0.3.0 sqlverify called only code that changes no data. Comparing what a procedure does means running it,
 and running it writes. So this part runs only behind one door, and every call is rolled back and guarded.
 
 ### The door: two options, both required

@@ -6,7 +6,7 @@ the records of the builds and of their checks, on one laptop, against local cont
 2026 (the ADempiere example on 5 December), version 0.2.0 (Oracle packages, name mapping and the sign-off
 workflow) from 5 to 7 December 2026, and the release after it (procedures, functions that change data and triggers,
 compared by their effects) from 7 to 10 December 2026. The sections up to The ADempiere example are about 0.1.0; the
-two sections after it are about 0.2.0; the last section before the summary is about the release after 0.2.0.
+two sections after it are about 0.2.0; the last section before the summary is about 0.3.0.
 
 Four roles appear below. The builds, the independent checks and the fresh readers' runs were all done by AI agents:
 the builder, an AI agent, wrote the verifier; a checker was a separate AI agent, not involved in the build, that
@@ -561,7 +561,7 @@ With S1 to S7 and N2 met in the third check and S8's one sentence corrected, the
 its marks. The route was three acceptance checks and four fix rounds, with S8 failing twice and the owner deciding to
 go on.
 
-## The release after 0.2.0: procedures, functions that change data and triggers
+## 0.3.0: procedures, functions that change data and triggers
 
 The same roles as for 0.2.0: builders, the reviewer, and independent checkers, each checker an AI agent barred from
 the tool's source, which re-ran what it examined in each engine's own client. The procedure was that of 0.2.0: a failed condition gets one fix round and a fresh check;
@@ -774,7 +774,7 @@ as not confirmed, but 6 (first check) and 12 (second check) were left in doubt: 
 2 by a date in the gap of Oracle's calendar and 2 by results longer than SQL returns, all fixed afterwards; 8 were
 the empty-string calls of the owner's ruling.
 
-The release after 0.2.0 did not meet its marks. Running the build found three faults before any check (calls that
+Version 0.3.0 did not meet its marks. Running the build found three faults before any check (calls that
 waited out the time limit, rows read without end, a lost connection not counted), each fixed. The first independent
 check met four conditions (accounting, reported differences 15 of 15, reasons, safety) and failed reported agreement
 (6 of 10 procedures reported `SAME EFFECTS` differed); after a fix round the second check failed it again (8 of 21
