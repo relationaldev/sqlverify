@@ -200,7 +200,7 @@ What that says, the same under each of the three conventions:
   as differing.
 - **Left out, each with the reason**: the functions that change data (an `INSERT`, a sequence, an autonomous
   transaction, a call of a private procedure that writes), run dynamic SQL, return a record or a collection, or have
-  no counterpart; the 2 procedures, which only the two options of the door would compare; the 3 private routines.
+  no counterpart; the 2 procedures, which only the two options would compare; the 3 private routines.
   None of them was called: no table and no sequence changed. Two functions of class D are compared and agree:
   `PKG_INV.IS_PAID` returns BOOLEAN, which is a type of SQL from Oracle 23ai on (on Oracle 19c and earlier it would be
   left out with the server's version named), and `PKG_ORD.ORDER_TOTALS`, which has an OUT parameter, is called from a

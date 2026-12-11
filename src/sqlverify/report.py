@@ -80,10 +80,23 @@ def _cell(s: str, width: int = 300) -> str:
     return s if len(s) <= width else s[:width - 3] + "..."
 
 
+def upgrade_text(res: dict) -> str:
+    """The head's sentence of an upgrade comparison (both sides PostgreSQL), '' otherwise."""
+    up = res.get("upgrade")
+    if not up:
+        return ""
+    return ("Upgrade comparison: PostgreSQL %s (source) against PostgreSQL %s (target); source and target are the "
+            "same engine, one major version against another, the same code and rows" % (
+                up.get("source_major") or "?", up.get("target_major") or "?"))
+
+
 def markdown(res: dict) -> str:
     L = ["# sqlverify report", ""]
+    up = upgrade_text(res)
+    if up:
+        L += ["**%s**" % up, ""]
     L += _signoff(res)
-    L += ["| | |", "|---|---|",
+    L += ["| | |", "|---|---|"] + (["| comparison | %s |" % _cell(up, 400)] if up else []) + [
           "| source | `%s` |" % res["source"]["endpoint"], "| source engine | %s |" % _cell(res["source"]["version"]),
           "| target | `%s` |" % res["target"]["endpoint"], "| target engine | %s |" % _cell(res["target"]["version"]),
           "| run | %s to %s (%s s) |" % (res["started"], res.get("finished", "?"), res.get("seconds", "?")),
@@ -538,6 +551,10 @@ def _object(o: dict) -> list[str]:
         for c in o["causes"]:
             L.append("Cause (from the cause table, `%s`): %s. Matched because %s." % (c["id"], c["name"],
                                                                                    c["matched_because"]))
+            rn = c.get("release_note")
+            if rn:  # an upgrade cause: the item of the release notes, as written there
+                L.append("Release note (PostgreSQL %s, %s, %s): \"%s\"" % (rn.get("changed_in"), rn.get("section"),
+                                                                        rn.get("url"), rn.get("item")))
     elif o["verdict"] in (DIFFERENT, SHAPE, ERROR1, UNDEFINED):
         L.append("No cause named.")
     if o.get("set_aside"):

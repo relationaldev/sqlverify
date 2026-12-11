@@ -46,6 +46,31 @@ databases. Each file names its objects and its PostgreSQL database apart, and re
 | `tests/test_lost_live.py` | `lc_...` | `sqlverify_lost` (and its schema `lc_x`) |
 | `tests/test_values_j_live.py` | `jv_...` | `sqlverify_values` |
 
+`tests/test_upgrade_live.py` compares PostgreSQL against PostgreSQL (upgrade mode) and needs two PostgreSQL servers
+of different major versions, the older as the source; it is skipped unless both are named, as users that may create
+databases and extensions (pgcrypto, dblink and postgres_fdw, which the official images ship). It creates the database
+`sqlverify_upgrade` on each (after `SQLVERIFY_TEST_PG_DB_PREFIX`), loads `tests/fixtures/pg_upgrade.sql`, and drops it
+at the end; it takes about three minutes (a call and a view read run out of time on purpose). One test reads both
+servers' logs (it turns `log_statement = 'all'` on for its run with `ALTER SYSTEM` and resets it after): start the
+servers with `-c logging_collector=on`, as below, or that test is skipped:
+
+```sh
+docker run -d --name sqlverify-test-pg16 -e POSTGRES_PASSWORD=sqlverify-test -p 127.0.0.1:25516:5432 postgres:16.16 \
+    -c logging_collector=on
+docker run -d --name sqlverify-test-pg18 -e POSTGRES_PASSWORD=sqlverify-test -p 127.0.0.1:25518:5432 postgres:18.7 \
+    -c logging_collector=on
+export SQLVERIFY_TEST_PG_OLD=postgresql://postgres@127.0.0.1:25516/postgres
+export SQLVERIFY_TEST_PG_OLD_PASSWORD=sqlverify-test
+export SQLVERIFY_TEST_PG_NEW=postgresql://postgres@127.0.0.1:25518/postgres
+export SQLVERIFY_TEST_PG_NEW_PASSWORD=sqlverify-test
+pytest tests/test_upgrade_live.py
+docker rm -f -v sqlverify-test-pg16 sqlverify-test-pg18
+```
+
+The causes it names come from `src/sqlverify/data/upgrade_causes.json`; after changing that file, run
+`python3 scripts/gen_causes_doc.py`, which writes `docs/CAUSES.md` and `docs/UPGRADE_CAUSES.md` (with `--check` it
+writes nothing and exits 1 when either is out of date).
+
 `tests/test_effects_live.py` and `tests/test_triggers_live.py` compare procedures and triggers by their effects;
 their Oracle user needs CREATE JOB and CREATE TRIGGER as well. `tests/test_timeouts_live.py` runs with
 `--call-timeout 2` and takes about half a minute; `tests/test_rows_bound_live.py` patches the bound on the rows of a

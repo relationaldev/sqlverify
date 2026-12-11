@@ -328,7 +328,7 @@ def test_every_command_block_is_safe_to_type_into_zsh_and_bash() -> None:
     """Every ```sh block, in the README's order (a variable must be set by an earlier command of the README)."""
     known: set[str] = set()
     blocks = _blocks("sh")
-    assert len(blocks) == 22, len(blocks)
+    assert len(blocks) == 24, len(blocks)
     for b in blocks:
         assert _shell_faults(b, known) == [], b
 
@@ -372,7 +372,7 @@ def test_every_option_the_readme_names_is_accepted_and_every_option_is_named() -
     named = set(re.findall(r"`(--[a-z][a-z0-9-]*)", README))
     assert named - accepted == OTHER_TOOLS_OPTIONS, sorted(named - accepted)
     cmds = _sqlverify_commands()
-    assert len(cmds) == 11, cmds
+    assert len(cmds) == 13, cmds
     for words in cmds:
         assert {w for w in words if w.startswith("-")} <= accepted, words
         if words != ["--version"]:

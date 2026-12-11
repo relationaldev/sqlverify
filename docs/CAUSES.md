@@ -8,6 +8,8 @@ For a routine compared by its effects, outputs or rows, and for a trigger's tabl
 
 A cause whose rule is `none` is in the table for the record but is not named by the report automatically: these are mostly places where two hand-written scripts simply say different things.
 
+Upgrades (PostgreSQL to PostgreSQL) have a list of their own, made the same way: [UPGRADE_CAUSES.md](UPGRADE_CAUSES.md), the documented changes of behaviour between PostgreSQL major versions that the report can name. In an upgrade run the causes below whose engines are "any pair of engines" apply as well.
+
 | id | engines | rule |
 |---|---|---|
 | [`oracle-concat-null-as-empty`](#oracle-concat-null-as-empty) | Oracle to PostgreSQL | `concat_null` |

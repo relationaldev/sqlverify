@@ -22,6 +22,9 @@ TEXT_TYPES = ("date", "timestamp", "timestamptz", "time", "timetz", "interval", 
               "xml", "inet", "cidr", "macaddr", "int4range", "int8range", "numrange", "daterange", "tsrange",
               "tstzrange")
 SYSTEM_SCHEMAS = ("pg_catalog", "information_schema", "pg_toast")
+# the tool's own session settings (plan variants): run as they are, never inside a rolled-back transaction
+_SESSION_STATEMENT = re.compile(r"(?is)^\s*(?:SET|RESET)\s")
+READ_ONLY_REFUSED = "ReadOnlySqlTransaction"  # psycopg's name of SQLSTATE 25006 (read_only_sql_transaction)
 
 
 def pg_canon(v: Any, typ: str) -> Any:
@@ -77,6 +80,7 @@ class PostgresEngine(Engine):
                 time.sleep(2)
         else:
             raise ConnectionError("PostgreSQL %s: %s" % (ep.describe(), last))
+        self._type_names: dict = {}  # result column types not known to psycopg, by object identifier (`_type_of`)
         zone = getattr(ep, "time_zone", "UTC") or "UTC"
         # an offset is given as an interval: PostgreSQL reads a text '-05:00' as a POSIX zone, east and west exchanged
         tz = ("SET TIME ZONE INTERVAL %s HOUR TO MINUTE" % self.string_literal(zone) if zone[:1] in "+-" else
@@ -94,18 +98,40 @@ class PostgresEngine(Engine):
             self.conn.execute("SET default_transaction_read_only = on")
         if ep.schemas:
             self.conn.execute("SET search_path = %s" % ", ".join(self.quote(s) for s in ep.schemas + ["public"]))
-        rz = self.run("SELECT current_setting('TimeZone'), (SELECT reset_val FROM pg_settings WHERE name = 'TimeZone')")
+        # the two reads at connecting: on a source of upgrade mode (ep.read_only_source, set before connecting, or a
+        # session made read only), and on its target without the door (ep.read_only_target), inside a transaction
+        # declared READ ONLY and rolled back, as every other statement
+        read = self._read_only if getattr(self, "read_only", False) or getattr(ep, "read_only_source", False) or \
+            getattr(ep, "read_only_target", False) else self.run
+        rz = read("SELECT current_setting('TimeZone'), (SELECT reset_val FROM pg_settings WHERE name = 'TimeZone')")
         if rz.ok and rz.rows:
             self.session = {"session_time_zone": rz.rows[0][0], "server_default_time_zone": rz.rows[0][1],
                             "note": "TimeZone was set for the session; now(), current_timestamp and the reading of "
                                     "timestamp with time zone follow it"}
-        r = self.run("SELECT version(), datcollate FROM pg_database WHERE datname = current_database()")
+        r = read("SELECT version(), datcollate, current_setting('server_version_num') FROM pg_database "
+                     "WHERE datname = current_database()")
         self.version = "%s; database collation %s" % (r.rows[0][0].split(" on ")[0], r.rows[0][1]) if r.ok else ""
+        self.version_num = int(r.rows[0][2]) if r.ok and r.rows and str(r.rows[0][2]).isdigit() else 0
+        self.major = self.version_num // 10000
 
-    def make_read_only(self) -> str:
+    def make_read_only(self, side: str = "source") -> str:
+        """The source's session (upgrade mode, a PostgreSQL source), and the target's in upgrade mode without the door
+        (side "target", the same code path): default_transaction_read_only on, and every statement the tool sends
+        outside the door (a call, a view read, a catalog read, a table's rows) runs in a transaction declared READ
+        ONLY (SET TRANSACTION READ ONLY) and rolled back: the server refuses a write (SQLSTATE 25006, recorded in
+        `refusals`). The tool's own session settings (SET, RESET) run as they are. Only a source reads the routines
+        outside the application (`_outside`, `pg_builtins`)."""
         self.read_only = True
+        self.read_only_target = side == "target"
+        self.refusals: list[str] = []
         self.conn.execute("SET default_transaction_read_only = on")
-        return "default_transaction_read_only = on"
+        return "default_transaction_read_only = on; every call and read in a transaction declared READ ONLY and " \
+               "rolled back"
+
+    def apply_statement_timeout(self) -> None:
+        """The session's statement time limit set to statement_timeout_s (--statement-timeout, given after
+        connecting, on a source or a target of any run; a session opened again sets it at connecting)."""
+        self.run("SET statement_timeout = '%ds'" % self.statement_timeout_s)
 
     def close(self) -> None:
         conn = getattr(self, "conn", None)
@@ -124,7 +150,7 @@ class PostgresEngine(Engine):
             cur = self.conn.execute(sql)
             if cur.description is None:
                 return Result()
-            cols = [(d.name, d.type_display) for d in cur.description]
+            cols = [(d.name, self._type_of(d)) for d in cur.description]
             rows = [[pg_canon(v, t) for v, (_, t) in zip(r, cols)] for r in cur.fetchall()]
             return Result(cols, rows)
         except Exception as e:  # an engine error is a result of the statement
@@ -135,6 +161,8 @@ class PostgresEngine(Engine):
                 else ""
             if self.conn.closed or self.conn.broken:
                 limit = "connection lost: " + msg[:200]
+            if state == "25006" and getattr(self, "read_only", False):
+                self.refusals.append(msg)  # the server refused a write in a read-only transaction
             return Result(error=msg, limit=limit)
 
     def _execute_bounded(self, sql: str, max_rows: int, deadline: float | None) -> Result:
@@ -143,7 +171,7 @@ class PostgresEngine(Engine):
             cur.execute(sql)
             if cur.description is None:
                 return Result()
-            cols = [(d.name, d.type_display) for d in cur.description]
+            cols = [(d.name, self._type_of(d)) for d in cur.description]
             rows, many, late = fetch_bounded(cur.fetchmany, lambda b: [[pg_canon(v, t) for v, (_, t) in zip(r, cols)]
                                                                       for r in b], max_rows, deadline)
         finally:
@@ -157,11 +185,77 @@ class PostgresEngine(Engine):
                           limit="time limit (%d s, all the fetches of the call)" % n)
         return Result(cols, rows, too_many=many)
 
+    def _type_of(self, d: Any) -> str:
+        """A result column's type as this tool names it: psycopg's name for a type it knows (PostgreSQL's own types);
+        any other type (one of the database itself: an enum, a composite, a range, an array of these; or one of an
+        extension) by its schema-qualified name, read from pg_type once per type, never by its object identifier,
+        which differs between two servers; an enum with its labels in order (`compare.enum_parts`). A domain's
+        column is reported by the server as its base type."""
+        if self.conn.adapters.types.get(d.type_code) is not None:
+            return d.type_display
+        names = self.__dict__.setdefault("_type_names", {})
+        if d.type_code not in names:
+            names[d.type_code] = self._type_name(int(d.type_code))
+        return names[d.type_code]
+
+    def _type_name(self, oid: int) -> str:
+        sql = """SELECT CASE WHEN n.nspname = 'pg_catalog' THEN format_type(b.oid, NULL)
+                    ELSE quote_ident(n.nspname) || '.' || quote_ident(b.typname) END
+                    || CASE WHEN b.oid <> t.oid THEN '[]' ELSE '' END, b.typtype,
+                ARRAY(SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid = b.oid ORDER BY e.enumsortorder)
+            FROM pg_type t JOIN pg_type b ON b.oid = CASE WHEN t.typcategory = 'A' AND t.typelem <> 0
+                                                          THEN t.typelem ELSE t.oid END
+            JOIN pg_namespace n ON n.oid = b.typnamespace WHERE t.oid = %d""" % oid
+        try:
+            with self.conn.transaction():  # a savepoint inside the call's transaction: a failure here leaves it open
+                row = self.conn.execute(sql).fetchone()
+        except Exception as e:  # the read failed: named as a type not read, never by its identifier
+            log.debug("type %d: %s", oid, e)
+            return "a type whose name could not be read"
+        if row is None:
+            return "a type whose name could not be read"
+        name, typtype, labels = row
+        if typtype == "e":
+            return "%s (enum: %s)" % (name, ", ".join(self.string_literal(x) for x in labels or []))
+        return name
+
     def run(self, sql: str) -> Result:
+        if getattr(self, "read_only", False) and not _SESSION_STATEMENT.match(sql) and not self._in_transaction():
+            r = self._read_only(sql)
+            if r.limit.startswith("connection lost"):
+                if self.conn.closed or self.conn.broken:
+                    self.open()
+                r = self._read_only(sql)
+            return r
         r = self._execute(sql)
         if r.limit.startswith("connection lost"):
             self.open()
             r = self._execute(sql)
+        return r
+
+    def _in_transaction(self) -> bool:
+        """Whether a transaction of the tool is open on the connection (a run of the door: `effects_begin`), in
+        which a statement runs as part of it."""
+        from psycopg import pq
+        conn = getattr(self, "conn", None)
+        return conn is not None and not conn.closed and conn.info.transaction_status != pq.TransactionStatus.IDLE
+
+    def _read_only(self, sql: str) -> Result:
+        """One statement in a transaction declared READ ONLY, rolled back whatever happened."""
+        if self.conn.closed or self.conn.broken:
+            self.open()
+        self.conn.autocommit = False
+        try:
+            r = self._execute("SET TRANSACTION READ ONLY")
+            if r.ok:
+                r = self._execute(sql)
+        finally:
+            try:
+                self.conn.rollback()
+                self.conn.autocommit = True
+            except Exception as e:  # the connection broke: reopened for the next statement
+                log.warning("rollback failed, reconnecting: %s", e)
+                self.open()
         return r
 
     def run_rolled_back(self, sql: str, timeout_s: int, max_rows: int | None = None) -> Result:
@@ -170,6 +264,8 @@ class PostgresEngine(Engine):
         self.conn.autocommit = False
         self.limit_in_force_s = timeout_s
         try:
+            if getattr(self, "read_only", False):
+                self.conn.execute("SET TRANSACTION READ ONLY")  # declared on the transaction itself
             self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
             r = self._execute(sql, max_rows, time.time() + timeout_s if max_rows is not None else None)
         finally:
@@ -188,23 +284,37 @@ class PostgresEngine(Engine):
         return self.run_rolled_back(sql, timeout_s, max_rows)
 
     def stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
+        """Rows through a cursor of the server. On a read-only session (a PostgreSQL source) the transaction is
+        declared READ ONLY and rolled back at the end; otherwise it is committed, as before."""
+        import psycopg
+        ro = getattr(self, "read_only", False)
         with self.conn.transaction():
+            if ro:
+                self.conn.execute("SET TRANSACTION READ ONLY")
             with self.conn.cursor(name="sqlverify_stream") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 types = None
                 for row in cur:
                     if types is None:
-                        types = [d.type_display for d in cur.description]
+                        types = [self._type_of(d) for d in cur.description]
                     yield [pg_canon(v, t) for v, t in zip(row, types)]
+            if ro:
+                raise psycopg.Rollback()
 
     def raw_stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
+        import psycopg
+        ro = getattr(self, "read_only", False)
         with self.conn.transaction():
+            if ro:
+                self.conn.execute("SET TRANSACTION READ ONLY")
             with self.conn.cursor(name="sqlverify_raw") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 for row in cur:
                     yield list(row)
+            if ro:
+                raise psycopg.Rollback()
 
     # ---- names
     def default_schemas(self) -> list[str]:
@@ -267,24 +377,36 @@ class PostgresEngine(Engine):
                       JOIN pg_namespace tn ON tn.oid = tt.typnamespace ORDER BY u.i),
                 p.prosrc, l.lanname, p.pronargdefaults,
                 ARRAY(SELECT format_type(u.t, NULL) FROM unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]))
-                      WITH ORDINALITY u(t, i) ORDER BY u.i)
+                      WITH ORDINALITY u(t, i) ORDER BY u.i),
+                COALESCE(p.proconfig, '{}'),
+                (SELECT format_type(d.refobjid, NULL) || CASE t.typtype WHEN 'm' THEN ' m' ELSE ' r' END
+                 FROM pg_depend d JOIN pg_type t ON t.oid = d.refobjid
+                 WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_type'::regclass
+                   AND d.deptype = 'i' ORDER BY 1 LIMIT 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
             WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
-        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes in r.rows:
+        for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes, conf, made in \
+                r.rows:
             modes = list(modes or [])
             names = list(names or [])
             # proargtypes holds the IN, INOUT and VARIADIC parameters; proargnames and proargmodes hold all
             in_names = [n for n, m in zip(names, modes) if m in ("i", "b", "v")] if modes else names
             params = []
             first_default = len(types) - int(ndef or 0)  # the last pronargdefaults input parameters have defaults
+            in_modes = [m for m in modes if m in ("i", "b", "v")] if modes else []
             for i, (t, c) in enumerate(zip(types, casts)):
                 params.append(Param(in_names[i] if i < len(in_names) and in_names[i] else "$%d" % (i + 1), t,
                                     "IN", c, i >= first_default))
+                if i < len(in_modes) and in_modes[i] == "v":
+                    params[-1].variadic = True  # type: ignore[attr-defined]  # passed as VARIADIC array (`_arg`)
             fn = Function(sch, name, params, ret, src or "", lang, True, bool(retset), str(oid),
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
+            fn.config = [str(x) for x in (conf or [])]
+            if made:  # a routine the server made for a type (the constructors of CREATE TYPE ... AS RANGE)
+                fn.made_for_type = (made[:-2], "multirange" if made.endswith(" m") else "range")  # type: ignore
             # every parameter with its mode, OUT and TABLE columns too (phase 3: calls with OUT parameters)
             mode_name = {"i": "IN", "o": "OUT", "b": "IN/OUT", "v": "IN", "t": "TABLE"}
             fn.all_params = [Param(names[i] if i < len(names) and names[i] else "$%d" % (i + 1), t,  # type: ignore
@@ -293,7 +415,51 @@ class PostgresEngine(Engine):
             cat.functions.append(fn)
             cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n" + (src or "")
             cat.sources.append((name.lower(), "FUNCTION", src or ""))
+        # the tables that hold their rows in another table of the schemas read too (a partition, a table that INHERITS):
+        # a read of the parent holds the child's rows (the count of the rows held identically counts them once)
+        r = self.run("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
+            JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
+            JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace
+            WHERE cn.nspname IN %s AND pn.nspname IN %s""" % (sin, sin))
+        if r.ok:
+            cat.parents = {(a.lower(), b.lower()): (c.lower(), d.lower()) for a, b, c, d in r.rows}  # type: ignore
+        # the trigger functions that a trigger on a table of the schemas read fires, and those of the event triggers
+        # (a trigger function no trigger uses is compared nowhere: `functions.trigger_function_reason`)
+        r = self.run("""SELECT DISTINCT 't', pn.nspname, p.proname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace cn ON cn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+            JOIN pg_namespace pn ON pn.oid = p.pronamespace WHERE NOT t.tgisinternal AND cn.nspname IN %s
+            UNION SELECT DISTINCT 'e', pn.nspname, p.proname FROM pg_event_trigger e JOIN pg_proc p ON p.oid = e.evtfoid
+            JOIN pg_namespace pn ON pn.oid = p.pronamespace""" % sin)
+        if r.ok:
+            cat.trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "t"}  # type: ignore
+            cat.event_trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "e"}  # type: ignore
+        if getattr(self, "read_only", False) and not getattr(self, "read_only_target", False):
+            self._outside(cat, sin)
         return cat
+
+    def _outside(self, cat: Catalog, sin: str) -> None:
+        """A PostgreSQL source (upgrade mode, `pg_builtins`): the routines outside the application (pg_catalog,
+        extensions, schemas not read) by name, and the foreign tables of the database."""
+        r = self.run("""SELECT DISTINCT p.proname, n.nspname, COALESCE(e.extname, '')
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+            LEFT JOIN pg_extension e ON e.oid = d.refobjid
+            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL ORDER BY 1, 2""" % sin)
+        _need(r)
+        outside: dict[str, list[tuple[str, str]]] = {}
+        for name, sch, ext in r.rows:
+            outside.setdefault(name.lower(), []).append((sch.lower(), ext or ""))
+        cat.outside_routines = outside  # type: ignore[attr-defined]
+        r = self.run("""SELECT n.nspname, c.relname, s.srvname FROM pg_foreign_table ft JOIN pg_class c
+            ON c.oid = ft.ftrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_foreign_server s ON s.oid = ft.ftserver ORDER BY 1, 2""")
+        _need(r)
+        foreign: dict[str, str] = {}
+        for sch, name, srv in r.rows:
+            shown = "%s.%s (server %s)" % (sch, name, srv)
+            foreign["%s.%s" % (sch.lower(), name.lower())] = shown
+            foreign.setdefault(name.lower(), shown)
+        cat.foreign_tables = foreign  # type: ignore[attr-defined]
 
     # ---- reading
     def plan_variants(self) -> list[tuple[str, list[str], str, list[str]]]:
@@ -379,9 +545,14 @@ class PostgresEngine(Engine):
             cache[key] = ("value", r.rows[0][0]) if r.ok and r.rows else ("error", (r.error or r.limit)[:200])
         return cache[key]
 
+    def _arg(self, value: Any, param: Param) -> str:
+        """An argument of a call: the literal (`literal`), after VARIADIC for a VARIADIC parameter (its value is the
+        array of the arguments it stands for: one element, several, none, or NULL)."""
+        return ("VARIADIC " if getattr(param, "variadic", False) else "") + self.literal(value, param)
+
     def call_sql(self, fn: Function, args: list) -> str:
         return "SELECT %s(%s)" % (self.qname(fn.schema, fn.name),
-                                  ", ".join(self.literal(v, p) for v, p in zip(args, fn.params)))
+                                  ", ".join(self._arg(v, p) for v, p in zip(args, fn.params)))
 
     # ---- phase 3: calls compared by their effects
     supports_effects = True
@@ -466,6 +637,18 @@ class PostgresEngine(Engine):
         r = self.run("SELECT schemaname, sequencename FROM pg_sequences WHERE schemaname IN %s ORDER BY 1, 2" % sin)
         _need(r)
         cat.sequences = [(a, b) for a, b in r.rows]
+        # automatically updatable views (pg_relation_is_updatable without triggers, no rule but the view's own): a
+        # write through one lands in the one relation it reads (`effects.Reacher`); a view that reads more than one
+        # relation (a subquery, a join) is not resolved
+        r = self.run("""SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relkind = 'v' AND n.nspname IN %s AND pg_relation_is_updatable(c.oid::regclass, false) & 28 <> 0
+              AND NOT EXISTS (SELECT 1 FROM pg_rewrite w WHERE w.ev_class = c.oid AND w.ev_type <> '1')""" % sin)
+        if r.ok:
+            for sch, name in r.rows:
+                k = (sch.lower(), name.lower())
+                rels = [d for d in cat.view_deps.get(k, set()) if d[0] != "function"]
+                if len(rels) == 1:
+                    cat.updatable_views[k] = rels[0]
         cat.effects_read = True
 
     def effects_begin(self, timeout_s: int, write: bool = True) -> str:
@@ -478,6 +661,8 @@ class PostgresEngine(Engine):
         self.conn.autocommit = False
         if write:
             self.conn.execute("SET TRANSACTION READ WRITE")
+        elif getattr(self, "read_only", False):
+            self.conn.execute("SET TRANSACTION READ ONLY")
         self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
         self.limit_in_force_s = timeout_s
         self._guard_by_xid = write
@@ -525,7 +710,8 @@ class PostgresEngine(Engine):
         "return"). A refcursor among the results is fetched at once (FETCH ALL), within the transaction. Returns
         (the statement, the outcome as `OracleEngine.call_block` gives it)."""
         sql = self.effects_sql(fn, params, values)
-        r = self.effects_exec(sql)
+        # the rows of a set-returning function: at most MAX_CALL_ROWS held (`_execute`), never read without bound
+        r = self.effects_exec(sql, MAX_CALL_ROWS if fn.returns_set and fn.kind != "procedure" else None)
         if r.limit:
             return sql, {"kind": "limit", "limit": r.limit}
         if r.error:
@@ -536,9 +722,9 @@ class PostgresEngine(Engine):
         if fn.kind == "procedure":
             args = []
             for p, v in zip(params, values):
-                args.append("CAST(NULL AS %s)" % (p.cast_type or p.type) if p.mode == "OUT" else self.literal(v, p))
+                args.append("CAST(NULL AS %s)" % (p.cast_type or p.type) if p.mode == "OUT" else self._arg(v, p))
             return "CALL %s(%s)" % (self.qname(fn.schema, fn.name), ", ".join(args))
-        args = [self.literal(v, p) for p, v in zip(params, values) if p.mode in ("IN", "IN/OUT")]
+        args = [self._arg(v, p) for p, v in zip(params, values) if p.mode in ("IN", "IN/OUT")]
         outs = [p for p in getattr(fn, "all_params", []) if p.mode in ("OUT", "IN/OUT", "TABLE")]
         if outs or fn.returns_set or fn.returns.lower() == "record":
             return "SELECT * FROM %s(%s)" % (self.qname(fn.schema, fn.name), ", ".join(args))
@@ -550,8 +736,11 @@ class PostgresEngine(Engine):
         out: dict = {}
         many = fn.returns_set and fn.kind != "procedure"
         if many or len(r.rows) != 1:
-            if many:
-                return {"rows": {"columns": r.columns, "rows": r.rows}}
+            if many:  # under "return" too: what a function of rows returns (`effects.plan_outputs`)
+                got = {"columns": r.columns, "rows": r.rows}
+                if r.too_many:
+                    got["too_many"] = r.too_many
+                return {"rows": got, "return": dict(got)}
             return {"return": {"value": None, "type": "void"}} if not r.rows else \
                 {"rows": {"columns": r.columns, "rows": r.rows}}
         for (name, typ), v in zip(r.columns, r.rows[0]):
@@ -577,7 +766,7 @@ class PostgresEngine(Engine):
         """A set-returning function read as rows; with limit, LIMIT limit (a PL/pgSQL function still makes all its
         rows on the server before the first comes back: the statement time limit stops it)."""
         return "SELECT * FROM %s(%s)%s" % (self.qname(fn.schema, fn.name),
-                                           ", ".join(self.literal(v, p) for v, p in zip(args, fn.params)),
+                                           ", ".join(self._arg(v, p) for v, p in zip(args, fn.params)),
                                            " LIMIT %d" % limit if limit else "")
 
 

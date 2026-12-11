@@ -11,8 +11,10 @@ One run, on one side (`Capturer.run`):
   2. the candidate tables are read whole, inside that transaction (the first time only: every run is rolled back,
      so a table holds the same rows before every run; the rows read are kept, `before`);
   3. the action runs (a call, a statement): its own failure undoes only its own work and is a result, not a fault;
-  4. THE GUARD: the identifier of the transaction in force is read again (`Engine.effects_txid`); when it is not the
-     one opened in step 1 (a COMMIT or a ROLLBACK ended it, or a new one began), TransactionEscaped is raised at once,
+  4. THE GUARD: on a PostgreSQL source (upgrade mode) a call the server refused with SQLSTATE 2D000 (a COMMIT or a
+     ROLLBACK inside a procedure, which PostgreSQL refuses in a transaction block the client opened) raises
+     TransactionEscaped at once, as an escape would; then, on every engine, the identifier of the transaction in
+     force is read again (`Engine.effects_txid`); when it is not the one opened in step 1 (a COMMIT or a ROLLBACK ended it, or a new one began), TransactionEscaped is raised at once,
      naming what ran and on which side: the run stops (exit code 2) and the damage is that one run;
   5. the candidate tables are read again, inside the transaction, and compared with step 2 (`diff`);
   6. the transaction is rolled back, whatever happened.
@@ -35,6 +37,9 @@ from typing import Callable
 
 from .compare import row_key
 from .engines.base import Engine, Result, TransactionEscaped
+
+# psycopg's name of SQLSTATE 2D000 (invalid_transaction_termination): a COMMIT or ROLLBACK refused inside a procedure
+TRANSACTION_ENDED = "InvalidTransactionTermination"
 
 DEFAULT_MAX_ROWS = 100_000  # rows of a table that is read before and after each run (`--effects-max-rows`)
 
@@ -150,6 +155,14 @@ class Capturer:
             if outcome.get("kind") == "limit" and str(outcome.get("limit", "")).startswith("connection lost"):
                 # the session ended: the server rolled its transaction back; nothing to read
                 return Captured(statement, outcome, {}, txid, round(time.time() - t0, 3))
+            if getattr(self.eng, "read_only", False) and outcome.get("kind") == "error" and \
+                    TRANSACTION_ENDED in str(outcome.get("error", "")):
+                # a PostgreSQL source (upgrade mode): the routine tried to commit or roll back inside the transaction
+                # the tool opened, and the server refused it (SQLSTATE 2D000): the run stops as for an escape
+                raise TransactionEscaped(
+                    "%s on the %s tried to end the transaction the tool opened (a COMMIT or a ROLLBACK, which "
+                    "PostgreSQL refuses inside a transaction block: %s): its text was read as not doing so; the run "
+                    "stops here" % (label, self.side, str(outcome.get("error", ""))[:160]))
             now = self.eng.effects_txid()
             if now != txid:
                 raise TransactionEscaped(

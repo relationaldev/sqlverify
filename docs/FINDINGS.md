@@ -101,7 +101,7 @@ what a finished one delivers.
 | of the compared, cannot be told | 2 | 0 |
 
 The first column holds the counts of version 0.2.0, the second those of version 0.3.0, run by its final build without
-the options of the door (137 seconds, at most 154 MB of resident memory). An earlier build of 0.2.0 reported 94 differing, 6 undefined and 3 that could not be told; the
+the two options (137 seconds, at most 154 MB of resident memory). An earlier build of 0.2.0 reported 94 differing, 6 undefined and 3 that could not be told; the
 checks described below found that "undefined" hid functions that fail on one side on every call, and 0.2.0 reports
 those as failing. Version 0.3.0 calls each function with more values (text at the sizes its source declares, numbers
 at its declared scales). Of its 122 functions called from SQL, 103 differ (30 `DIFFERENT`, 73 `ERROR ON ONE SIDE`), 19
@@ -163,7 +163,7 @@ packages' schemas are found from the target; no mapping file is needed).
 
 ## Procedures and triggers by their effects, on the same libraries
 
-The same four libraries, the same conversion and the same rows, run by version 0.3.0 with both options of the door
+The same four libraries, the same conversion and the same rows, run by version 0.3.0 with both options
 (`--compare-effects --source-is-a-copy`): procedures, functions that change data and triggers are called, or have
 their statements run, on both sides, each call in a transaction that is rolled back. Again this is a converter's
 default output on library code with no hand repair. And it exercises the comparison by effects thinly: none of the
@@ -188,7 +188,7 @@ procedure gets up to 100 calls where it got 40. The run, the functions included,
 resident memory) and printed:
 
 ```text
-sqlverify: 125 functions, 26 procedures, 2 triggers compared; 120 differ (25 with a named cause; 8 only with an empty string); 0 undefined on this data, 8 cannot tell; 692 left out; exit code 1; reports in final4-door
+sqlverify: 125 functions, 26 procedures, 2 triggers compared; 120 differ (25 with a named cause; 8 only with an empty string); 0 undefined on this data, 8 cannot tell; 692 left out; exit code 1; reports in ...
 ```
 
 The functions' verdicts are those of the run without the options; the 120 that differ are the 106 functions, the 12
@@ -224,6 +224,29 @@ commonest error of 6 procedures of the PDF builder is ORA-06502 in `UTL_RAW`, an
 a fresh session state; on PostgreSQL the commonest error of 7 of them is a call of a routine that does not exist with
 those argument types, and of the eighth an ambiguous call. Since errors are compared only by whether one is raised,
 two different failures agree, and the entry cannot be told.
+
+## Upgrades: three open-source PostgreSQL libraries on 16, 17 and 18
+
+Version 0.4.0 was run on Pagila 3.1.0, temporal_tables (nearform) and pgmq's SQL-only install, each installed from
+its own scripts, no routine body edited, into PostgreSQL 16.16, 17.12 and 18.7: 2 schemas, 32 tables and 1
+partitioned parent, 46,602 rows, 7 views, 1 materialized view, 89 functions, 1 aggregate, 17 triggers. On each of
+the three pairs of versions, with and without `--compare-effects --source-is-a-copy`, the tool reported 0
+differences. Two things found along the way are worth a reader's time; neither is in the tool's reports.
+
+- **Pagila's current head does not install on 16 or 17.** It needs PostgreSQL 18 and pgvector: on 16, 323 of its
+  statements fail. The 3.1.0 release installs on all three with 0 failures, and that release was used.
+- **A pgmq trigger function differs between 16 and 17.** `pgmq.notify_queue_listeners` subtracts timestamps; with an
+  infinite timestamp it fails on 16 ("cannot subtract infinite timestamps") and works on 17 and 18. The independent
+  checker found it with calls of its own. The tool cannot reach it: a trigger function is compared only through the
+  triggers that use it, and no trigger uses this one until pgmq creates one at run time, so the function is listed
+  as compared nowhere.
+
+The checker examined an earlier build of 0.4.0, which also reported 0 differences on this estate. It took 31
+entries reported with no difference (7 views, 16 functions, 8 trigger entries) and ran
+about 150 statements of its own, chosen from the code, on 16, 17 and 18: none differed. With or without the options,
+27 of the 89 functions are never called, because they run dynamic SQL (pgmq builds its table names at run time); what they do
+is not compared. How the runs were checked, and the faults found in the builds on the way, are in
+[`HOW_IT_WAS_CHECKED.md`](HOW_IT_WAS_CHECKED.md).
 
 ## Sampling a function's inputs cannot certify that it is the same
 

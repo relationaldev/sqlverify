@@ -50,8 +50,8 @@ _DB2 = re.compile(r"\bcurrent\s+(date|time|timestamp)\b")
 _WORD = re.compile(r"[a-z_][a-z0-9_$#]*")
 
 
-def _words(text: str) -> set[str]:
-    return set(_WORD.findall(clean(text or "")))
+def _words(text: str, engine: str = "") -> set[str]:
+    return set(_WORD.findall(clean(text or "", engine)))
 
 
 def literals(text: str) -> list[str]:
@@ -82,8 +82,8 @@ def literals(text: str) -> list[str]:
     return out
 
 
-def _direct(text: str) -> bool:
-    c = clean(text or "")
+def _direct(text: str, engine: str = "") -> bool:
+    c = clean(text or "", engine)
     if CLOCK & set(_WORD.findall(c)) or _DB2.search(c):
         return True
     return any(x.strip().lower() in SPECIAL for x in literals(text))
@@ -92,9 +92,9 @@ def _direct(text: str) -> bool:
 direct = _direct  # a text names a clock or a random value (itself, not through what it names)
 
 
-def reaching(cat: Catalog) -> tuple[set, set]:
+def reaching(cat: Catalog, engine: str = "") -> tuple[set, set]:
     """(keys of the views, lower-case names of the units) whose texts reach a clock or a random value, directly or
-    through the units and views they name."""
+    through the units and views they name. engine: the engine whose texts they are (`sources.clean`)."""
     texts: dict[str, str] = {}
     for name, src in cat.units.items():
         texts[name] = texts.get(name, "") + "\n" + (src or "")
@@ -102,8 +102,8 @@ def reaching(cat: Catalog) -> tuple[set, set]:
     for k, v in cat.views.items():
         vnames.setdefault(k[1], []).append(k)
         texts["view:" + k[0] + "." + k[1]] = v.text or ""
-    direct = {n for n, t in sorted(texts.items()) if _direct(t)}
-    words = {n: _words(t) for n, t in texts.items()}
+    direct = {n for n, t in sorted(texts.items()) if _direct(t, engine)}
+    words = {n: _words(t, engine) for n, t in texts.items()}
     reached = set(direct)
     changed = True
     while changed:  # a fixed point over the names each text holds
@@ -122,10 +122,10 @@ def reaching(cat: Catalog) -> tuple[set, set]:
     return views, units
 
 
-def function_reaches(text: str, units: set, cat_units: dict, own: str = "") -> bool:
+def function_reaches(text: str, units: set, cat_units: dict, own: str = "", engine: str = "") -> bool:
     """A function's own text names a clock or a random value, or a unit that reaches one. `own`: the function's own
     name, which in its text is its header (or a call of itself), never another unit: an overload of the same name
     that reaches a clock does not make it reach one."""
-    if _direct(text):
+    if _direct(text, engine):
         return True
-    return any(w in units for w in _words(text) if w in cat_units and w != own)
+    return any(w in units for w in _words(text, engine) if w in cat_units and w != own)

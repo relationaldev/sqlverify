@@ -107,6 +107,7 @@ class Function:
     overload: str = ""  # an engine-specific id of the overload (Oracle overload number, PostgreSQL oid)
     kind: str = "function"
     package: str = ""  # Oracle: the package that declares the routine ('' for a standalone function)
+    config: list = field(default_factory=list)  # PostgreSQL: the routine's own settings (SET clause, proconfig)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -187,6 +188,9 @@ class Catalog:
     facts: dict = field(default_factory=dict)  # table key -> TableFacts
     sequences: list = field(default_factory=list)  # [(schema, name)] of the schemas read
     other_triggers: list = field(default_factory=list)  # DDL and system triggers: [{"name", "what"}] (not compared)
+    # PostgreSQL: an automatically updatable view (no INSTEAD OF trigger, no rule) -> the one relation it reads, where
+    # a write through the view lands (a table, or another such view)
+    updatable_views: dict = field(default_factory=dict)
     effects_read: bool = False  # whether effects_catalog has filled the three above
 
 

@@ -11,9 +11,13 @@ Which functions (decided from the catalogs and the sources, before any call):
   3b. it takes and returns no BOOLEAN on a server whose SQL cannot pass one (Oracle before 23ai);
   4. the source version is valid (compiles);
   5. it reads no catalog of its engine (`sources.catalog_closure`: Oracle's dictionary views such as USER_CONSTRAINTS
-     or V$SESSION, PostgreSQL's pg_catalog and information_schema, SQL Server's sys and INFORMATION_SCHEMA, Db2's
-     SYSCAT and SYSIBM): the two engines do not hold their catalogs alike, so such a function is left out as not
-     comparable, with the catalog named.
+     or V$SESSION, PostgreSQL's catalog relations such as pg_class and the views of information_schema, SQL Server's
+     sys and INFORMATION_SCHEMA, Db2's SYSCAT and SYSIBM; a name qualified with pg_catalog, such as
+     OPERATOR(pg_catalog.||), reads no catalog): the two engines do not hold their catalogs alike, so such a function
+     is left out as not comparable, with the catalog named; in upgrade mode as well, with a reason of its own
+     (`catalog_reason`).
+An aggregate or a window function of the source (PostgreSQL) is never called alone: each is listed as left out with
+the reason (`_aggregates`).
 
 Argument tuples (read on the source, each read in a rolled-back transaction):
   a. call sites: every call of the function in the source's views and in the sources of its functions, procedures,
@@ -94,13 +98,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import clock, fingerprint, lengths, scales, tolerance
-from .compare import REL_TOL, comparable, normalize, type_family, values_equal
+from . import clock, fingerprint, lengths, scales, tolerance, unusual
+from .compare import REL_TOL, comparable, enum_labels_differ, normalize, not_comparable_text, type_family, \
+    values_equal
 from .engines.base import Catalog, Engine, Function, Result, log
-from .kinds import kind
+from .kinds import is_integer_type, kind
 from .match import match_key, pair
 from .builtins import unit_reasons
-from .sources import (MAX_LITERALS, call_site_selects, catalog_closure, closure, compared_constants,
+from .pg_builtins import unit_reasons as pg_unit_reasons
+from .sources import (MAX_LITERALS, Units, call_site_selects, clean, catalog_closure, closure, compared_constants,
                       search_literals, stem_names, strip_comments, words, wrappings, xml_parsed)
 from .plsql import package_constants, with_constants
 from .values import dec, plain_text
@@ -147,10 +153,15 @@ ORIGIN_DATA_DAY = "from the data at midnight or another time of day"
 ORIGIN_DATA = "from the data"
 ORIGIN_LENGTH = "text at a declared or boundary length"  # `lengths`: N, N + 1 and two-byte text, 4000, 32767, ...
 ORIGIN_NUMBER = "a number inside a compared range, at a declared scale or with long decimals"  # `scales`
+ORIGIN_UNUSUAL = "an unusual value for what the text does with it"  # `unusual`: negative intervals, formats, Unicode
 ORIGIN_EDGE = "a number at the edges of the engines' number types"  # NUMBER_EDGES
 ORIGIN_PROPOSED = "proposed"
 ORIGIN_NONE = "no arguments"  # a function without parameters
-ORIGINS = (ORIGIN_LENGTH, ORIGIN_NUMBER, ORIGIN_EDGE, ORIGIN_TOOL, ORIGIN_LITERAL, ORIGIN_DATA_DAY, ORIGIN_DATA)
+# PostgreSQL: an array parameter's arrays of one, two and three elements, an enum parameter's labels (`_type_tuples`)
+ORIGIN_ARRAY = "an array of one, two or three elements, of values its element type gets (or keys of the data)"
+ORIGIN_ENUM = "a label of the parameter's enum type"
+ORIGINS = (ORIGIN_LENGTH, ORIGIN_UNUSUAL, ORIGIN_NUMBER, ORIGIN_EDGE, ORIGIN_TOOL, ORIGIN_LITERAL, ORIGIN_DATA_DAY, ORIGIN_DATA,
+           ORIGIN_ARRAY, ORIGIN_ENUM)  # the last two: a call of `_type_tuples` holds no other origin
 # numbers at the edges of the engines' number types (ORIGIN_EDGE), a further source of values for numeric parameters,
 # in this order: 1E126 and 1E-131, beyond what Oracle's NUMBER holds (where a side's type cannot hold them they are
 # listed as not made and take no call), then the largest and smallest magnitudes NUMBER holds (38 nines times 10^88,
@@ -193,6 +204,17 @@ SOURCE_LENGTH = "length"  # text at declared or boundary lengths (`lengths`)
 SOURCE_NUMBER = "number"  # numbers inside ranges, at a declared scale or with long decimals (`scales`)
 SOURCE_EDGE = "number edge"  # numbers at the edges of the engines' number types (NUMBER_EDGES)
 DERIVED_SOURCES = (SOURCE_LITERAL, SOURCE_DAYS, SOURCE_LENGTH, SOURCE_NUMBER, SOURCE_EDGE)
+# unusual values for what the text does with a parameter (`unusual`): a source with a budget of its own
+# (unusual.MAX_UNUSUAL), made after the others and taking no call from them; not one of DERIVED_SOURCES, whose bounds
+# and order are unchanged
+SOURCE_UNUSUAL = "unusual value"
+# PostgreSQL's array and enum parameters (`_type_tuples`): two more sources with budgets of their own, made after the
+# unusual values and taking no call from any other source
+SOURCE_ARRAY = "array value"
+SOURCE_ENUM = "enum label"
+MAX_ARRAY_CALLS = 6  # calls with a non-empty array per routine: one, two and three elements, of keys and of values
+MAX_ENUM_CALLS = 12  # calls with a label of an enum (or NULL) per routine
+JSON_DOCS = ["{}", '{"a": 1}', "[1, 2]"]  # elements of a json or jsonb array (a type that gets no value of its own)
 MAX_PER_SOURCE = 12  # calls each derived source makes at most, per routine compared by its effects
 MAX_DERIVED = MAX_PER_SOURCE * len(DERIVED_SOURCES)  # 60: the derived calls of such a routine at most, all sources
 # a function compared by its values (and a routine compared by its outputs or rows): each derived source keeps the
@@ -262,7 +284,7 @@ class FnPair:
 
 def _single_value(fn: Function, engine: str) -> str:
     """'' when the function returns one value through IN parameters only, else why not."""
-    if any(p.mode not in ("IN", "i") for p in fn.params) or any(m not in ("i",) for m in getattr(fn, "modes", [])):
+    if any(p.mode not in ("IN", "i") for p in fn.params) or any(m not in ("i", "v") for m in getattr(fn, "modes", [])):
         return "has OUT parameters"
     if engine == "oracle" and fn.returns.upper() not in ORA_SCALAR:
         return "returns %s" % (fn.returns or "nothing")
@@ -284,11 +306,70 @@ def boolean_reason(fn: Function, eng: Engine) -> str:
     return ""
 
 
-def change_reason(rs: list[str], rt: list[str]) -> str:
+def is_upgrade(src: Engine, tgt: Engine) -> bool:
+    """Upgrade mode: PostgreSQL on both sides (one major version against another, the same code and rows)."""
+    return src.engine == "postgres" and tgt.engine == "postgres"
+
+
+def refused(*engines: Engine) -> bool:
+    """Whether a read-only PostgreSQL side (the source of upgrade mode; the target too without the door) refused a
+    write since the caller last cleared its refusals (`runner._refused`, before every object): no further call of
+    the object is made on either side."""
+    return any(getattr(e, "refusals", None) for e in engines)
+
+
+_PG_ERROR_CLASS = re.compile(r"^([A-Z][A-Za-z_]*): ")
+# SQLSTATE classes that tell of the run, not of the code: 08 connection, 53 insufficient resources, 57 operator
+# intervention (57014 a statement time limit); an error of these classes on either side is never a difference
+_NOT_BEHAVIOUR = {"08", "53", "57"}
+
+
+def sqlstate_of(error: str) -> str:
+    """The SQLSTATE of an error a PostgreSQL server raised, as the tool records it ("UndefinedFunction: function ...
+    does not exist ...": the class psycopg gives each SQLSTATE, `PostgresEngine._execute`); '' when the text names no
+    class of a SQLSTATE (a limit, a lost connection, a message of the tool)."""
+    m = _PG_ERROR_CLASS.match(str(error or ""))
+    if not m:
+        return ""
+    try:
+        from psycopg import errors as pg_errors
+    except ImportError:
+        return ""
+    cls = getattr(pg_errors, m.group(1), None)
+    state = getattr(cls, "sqlstate", None) if isinstance(cls, type) else None
+    return state if isinstance(state, str) and len(state) == 5 else ""
+
+
+def sqlstates_differ(src: Engine, tgt: Engine, a: str, b: str) -> str:
+    """Upgrade mode only (the same engine on both sides, whose SQLSTATEs are comparable): when a call failed on both
+    sides with different SQLSTATEs, what differs ("SQLSTATE 22023 on the source, 23001 on the target"); '' otherwise,
+    and always '' for other engine pairs. The messages' text is not compared."""
+    if src is None or tgt is None or not is_upgrade(src, tgt):
+        return ""
+    sa, sb = sqlstate_of(a), sqlstate_of(b)
+    if sa[:2] in _NOT_BEHAVIOUR or sb[:2] in _NOT_BEHAVIOUR:  # a time limit, a lost connection, a lack of resources
+        return ""
+    if sa and sb and sa != sb:
+        return "SQLSTATE %s on the source, %s on the target" % (sa, sb)
+    return ""
+
+
+def _arg_types(f: Function) -> list[str]:
+    return [p.type.lower() for p in f.params]
+
+
+DATA_CHANGE = r"INSERT|UPDATE|DELETE|MERGE|TRUNCATE|sequence|COMMIT|ROLLBACK|autonomous|DDL"
+
+
+def change_reason(rs: list[str], rt: list[str], upgrade: bool = False) -> str:
     """The reason a function is left out, from the reasons found on the source (rs) and the target (rt): dynamic SQL
     only; whether it changes data is unknown (every reason is a call whose effect cannot be read); or changes
-    data."""
+    data. upgrade (a PostgreSQL source): reasons none of which is a change of data or dynamic SQL are "not called on
+    a PostgreSQL source (default deny)" (`pg_builtins`)."""
     every = rs + rt
+    if upgrade and not any(re.search(DATA_CHANGE + "|dynamic SQL", x) for x in every):
+        parts = (["source: " + "; ".join(rs)] if rs else []) + (["target: " + "; ".join(rt)] if rt else [])
+        return "not called on a PostgreSQL source (default deny): " + "; ".join(parts)
     dyn_only = all("dynamic SQL" in x or "DBMS_SQL" in x for x in every) and not any(
         re.search(r"INSERT|UPDATE|DELETE|MERGE|TRUNCATE|sequence|COMMIT|ROLLBACK|autonomous|DDL|outside the call|"
                   r"unknown", x) for x in every)
@@ -296,6 +377,119 @@ def change_reason(rs: list[str], rt: list[str]) -> str:
     parts = (["source: " + "; ".join(rs)] if rs else []) + (["target: " + "; ".join(rt)] if rt else [])
     return ("dynamic SQL: " if dyn_only else "whether it changes data is unknown: " if unknown
             else "changes data: ") + "; ".join(parts)
+
+
+UPGRADE_CATALOG = "not comparable: reads PostgreSQL's own catalog, which two servers do not hold alike (the " \
+                  "identifiers of the objects, and from one major version to another the catalog's columns and " \
+                  "PostgreSQL's own objects): "
+
+
+def catalog_reason(parts: str, upgrade: bool = False) -> str:
+    """The reason a routine that reads its engine's own catalog is left out (parts: 'source: ...; target: ...').
+    Upgrade mode keeps it left out too: the two catalogs are PostgreSQL's on both sides, yet they hold other object
+    identifiers, and another major version has other catalog columns and other objects of its own."""
+    if upgrade:
+        return UPGRADE_CATALOG + parts
+    return "not comparable: reads the engine's own catalog, which the two engines do not hold alike: " + parts
+
+
+AGGREGATE_REASON = {
+    "aggregate": "an aggregate (CREATE AGGREGATE): computed over rows, never called with values alone; this version "
+                 "does not compare aggregates",
+    "window": "a window function: computed over the rows of a window, never called with values alone; this version "
+              "does not compare window functions"}
+
+
+def _aggregates(scat: Catalog, tcat: Catalog, left_out: dict, taken: set) -> None:
+    """Every aggregate and window function of the schemas read on the source (PostgreSQL: pg_proc.prokind 'a' and
+    'w'; the catalog's other kinds are functions and procedures) is listed as left out, with the reason, never
+    silently absent: by its name, with its argument types when the name has more than one such routine or is a
+    function's name too; 'not on the target' added when the target has no routine of that name and kind."""
+    on_target = {(f.schema.lower(), f.name.lower(), f.kind) for f in tcat.functions}
+    by_name: dict[tuple, list[Function]] = collections.defaultdict(list)
+    for f in scat.functions:
+        if f.kind in AGGREGATE_REASON:
+            by_name[(f.schema.lower(), f.name.lower())].append(f)
+    many_schemas = len(scat.schemas) > 1
+    for (sch, name), fs in sorted(by_name.items()):
+        base = "%s.%s" % (sch, name) if many_schemas else name
+        for f in fs:
+            m = base
+            if len(fs) > 1 or m in left_out or m in taken:
+                m = "%s(%s)" % (base, ", ".join(_arg_types(f)))
+            why = AGGREGATE_REASON[f.kind]
+            if (sch, name, f.kind) not in on_target:
+                why += "; not on the target"
+            left_out[m] = why
+
+
+def closures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog) -> tuple[dict, dict]:
+    """The reasons of every unit of each side, by its key (`sources.Units`: the lower-case name; `schema.name` on
+    PostgreSQL when two schemas read hold the name), to any depth (`sources.closure`, a call read where the name stands
+    in call position: `sources.Units.calls`): what changes data, runs DDL or dynamic SQL, and (an Oracle source; a
+    PostgreSQL source of upgrade mode) the calls outside the application (default deny). A PostgreSQL unit holds every
+    routine of its name in its schema, its overloads together."""
+    extra = unit_reasons(scat) if src.engine == "oracle" else pg_unit_reasons(scat) if is_upgrade(src, tgt) else None
+    return closure(scat, src.engine, extra), closure(tcat, tgt.engine)
+
+
+NO_DOOR_TAIL = "compared by its effects only with --compare-effects and --source-is-a-copy, which were not given"
+# a transaction-level advisory lock (on the default deny's lists, `pg_builtins`): the routine is called, and says so
+XACT_LOCK = re.compile(r"\bpg_(?:try_)?advisory_xact_lock(?:_shared)?\s*\(")
+XACT_LOCK_NOTE = "takes a transaction-level advisory lock (pg_advisory_xact_lock or the like): called all the same, " \
+                 "since the lock ends with the call's rolled-back transaction; a call that waits for a lock another " \
+                 "session holds runs out of time (--call-timeout)"
+
+
+def takes_xact_lock(texts: list[str]) -> bool:
+    """Whether one of the texts (PostgreSQL texts, upgrade mode: comments removed, literals emptied) takes a
+    transaction-level advisory lock."""
+    return any(XACT_LOCK.search(clean(t or "", "postgres")) for t in texts)
+
+
+def made_for_type_reason(fn: Function) -> str:
+    """Why a routine that the server made for a type of the database (a constructor of a range or multirange type,
+    made by CREATE TYPE ... AS RANGE: pg_depend 'i' on the type) is left out."""
+    typ, what = fn.made_for_type  # type: ignore[attr-defined]
+    return "made by the server for the %s type %s (a constructor that CREATE TYPE ... AS RANGE makes): not code of " \
+           "the application; not compared" % (what, typ)
+
+
+TRIGGER_FUNCTION = "a trigger function: never called alone; compared through its triggers (with the door)"
+
+
+def trigger_function_reason(fn: Function, cat: Catalog) -> str:
+    """Why a PostgreSQL trigger function (RETURNS trigger or event_trigger) is left out: it is never called alone. One
+    that a trigger on a table of the compared schemas fires is compared through its triggers (with the door); one that
+    no such trigger fires is compared nowhere, and the reason says so; an event trigger's is never compared (event
+    triggers are not). The catalog's `trigger_functions` (`PostgresEngine.catalog`) tells which are fired; a catalog
+    without it keeps the first reason."""
+    key = (fn.schema.lower(), fn.name.lower())
+    if (fn.returns or "").lower() == "event_trigger":
+        used = getattr(cat, "event_trigger_functions", None)
+        if used is not None and key not in used:
+            return "an event trigger function that no event trigger of the database uses: never called alone, so " \
+                   "it is not compared"
+        return "an event trigger function: never called alone; event triggers (DDL) are not compared"
+    used = getattr(cat, "trigger_functions", None)
+    if used is not None and key not in used:
+        return "a trigger function that no trigger of the compared schemas uses: never called alone and compared " \
+               "through no trigger, so it is not compared"
+    return TRIGGER_FUNCTION
+
+
+def no_door_reason(rs: list[str], rt: list[str]) -> str:
+    """Upgrade mode without the door: the reason a routine whose texts (its own, its overloads', every unit they name,
+    to any depth: rs on the source, rt on the target) give any reason is never called on either side; '' when they
+    give none. The two options are named only when every reason is a change of rows the door compares (INSERT,
+    UPDATE, DELETE, MERGE), nothing else."""
+    if not rs and not rt:
+        return ""
+    why = change_reason(rs, rt, True)
+    plain = re.sub(r"\b(?:source|target|calls [\w$#]+)\b|INSERT|UPDATE|DELETE|MERGE|[:;,()\s]", "", "; ".join(rs + rt))
+    if why.startswith("changes data") and not plain:
+        return "%s; %s" % (why, NO_DOOR_TAIL)
+    return why
 
 
 def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, schema_map: dict | None = None,
@@ -315,20 +509,39 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, schema_map: d
         out["pairing"] = p
     # Oracle: calls outside the application (Oracle-supplied code not known to change no data, other schemas,
     # database links, wrapped texts) are reasons too (`builtins`)
-    extra = unit_reasons(scat) if src.engine == "oracle" else None
-    scl, tcl = closure(scat.units, src.engine, extra), closure(tcat.units, tgt.engine)
+    # PostgreSQL to PostgreSQL (upgrade mode): PostgreSQL-supplied code not on the lists, extensions, schemas not
+    # read, foreign tables and what a read-only transaction does not stop (`pg_builtins`), on the source only
+    upgrade = is_upgrade(src, tgt)
+    scl, tcl = closures(src, tgt, scat, tcat)
     # the constants of the packages read, which a standalone function may name as PACKAGE.NAME (`literal_text`)
     qualified = package_constants(scat.packages)[1] if src.engine == "oracle" and scat.packages else {}
-    scat_cat, tcat_cat = catalog_closure(scat.units, src.engine), catalog_closure(tcat.units, tgt.engine)
+    scat_cat, tcat_cat = catalog_closure(scat, src.engine), catalog_closure(tcat, tgt.engine)
+    s_units, t_units = Units(scat, src.engine), Units(tcat, tgt.engine)
     eligible, left_out = [], {}
     for m in p.source_only:
         left_out[m] = "not on the target"
     for m in p.ambiguous:
         left_out[m] = "the name occurs in more than one schema"
+    _aggregates(scat, tcat, left_out, set(p.pairs))
+    todo: list[tuple[str, Function, Function, int]] = []
     for m, (sk, tk) in sorted(p.pairs.items()):
         sl, tl = sfun[sk], tfun[tk]
         if not any(f.valid for f in sl):
             left_out[m] = "not valid on the source (does not compile there)"
+            continue
+        if upgrade:  # the same argument types, overload by overload; each pair compared on its own
+            same = [(a, b) for a in sl if a.valid for b in tl if _arg_types(a) == _arg_types(b)]
+            if not same:
+                left_out[m] = "no function of the same argument types on the target (source %s; target %s)" % (
+                    ", ".join("(%s)" % ", ".join(_arg_types(f)) for f in sl),
+                    ", ".join("(%s)" % ", ".join(_arg_types(f)) for f in tl))
+                continue
+            for a, b in same:
+                todo.append((m if len(same) == 1 else "%s(%s)" % (m, ", ".join(_arg_types(a))), a, b, 1))
+            for a in sl:
+                if a.valid and all(a is not x for x, _ in same):
+                    left_out["%s(%s)" % (m, ", ".join(_arg_types(a)))] = \
+                        "no function of the same argument types on the target"
             continue
         cands = []
         for i, a in enumerate(f for f in sl if f.valid):
@@ -343,30 +556,43 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, schema_map: d
             continue
         cands.sort(key=lambda x: x[:3])
         _, _, _, a, b = cands[0]
+        todo.append((m, a, b, len(cands)))
+    for m, a, b, ncands in todo:
+        if getattr(a, "made_for_type", None):
+            left_out[m] = made_for_type_reason(a)
+            continue
         fp = FnPair(m, a, b)
         if qualified:
             a.constants_qualified = qualified  # type: ignore[attr-defined]
-        if len(cands) > 1:
-            fp.notes.append("overloads: %d pairs with this name and number of parameters" % len(cands))
+        if ncands > 1:
+            fp.notes.append("overloads: %d pairs with this name and number of parameters" % ncands)
+        if upgrade and (a.returns or "").lower() in ("trigger", "event_trigger"):
+            left_out[m] = trigger_function_reason(a, scat)
+            continue
         why = [x for x in ("source " + _single_value(a, src.engine) if _single_value(a, src.engine) else "",
                            "target " + _single_value(b, tgt.engine) if _single_value(b, tgt.engine) else "") if x]
         if why:
             left_out[m] = "does not return a single value: " + "; ".join(why)
+            if upgrade:  # the reason phase 3 gives instead with the door, when one of the texts' reasons governs
+                rs, rt = scl.get(s_units.key(a), []), tcl.get(t_units.key(b), [])
+                a.change_reason = change_reason(rs, rt, upgrade) if rs or rt else ""  # type: ignore[attr-defined]
             continue
         why_b = boolean_reason(a, src) or boolean_reason(b, tgt)
         if why_b:
             left_out[m] = why_b
             continue
-        rs, rt = scl.get(a.name.lower(), []), tcl.get(b.name.lower(), [])
+        rs, rt = scl.get(s_units.key(a), []), tcl.get(t_units.key(b), [])
         if rs or rt:
-            left_out[m] = change_reason(rs, rt)
+            left_out[m] = change_reason(rs, rt, upgrade)
             continue
-        cs, ct = scat_cat.get(a.name.lower(), []), tcat_cat.get(b.name.lower(), [])
+        cs, ct = scat_cat.get(s_units.key(a), []), tcat_cat.get(t_units.key(b), [])
         if cs or ct:
             parts = (["source: " + ", ".join(cs)] if cs else []) + (["target: " + ", ".join(ct)] if ct else [])
-            left_out[m] = "not comparable: reads the engine's own catalog, which the two engines do not hold " \
-                          "alike: " + "; ".join(parts)
+            left_out[m] = catalog_reason("; ".join(parts), upgrade)
             continue
+        if upgrade and takes_xact_lock([s_units.texts.get(k, "") for k in s_units.reach(s_units.key(a))] +
+                                       [t_units.texts.get(k, "") for k in t_units.reach(t_units.key(b))]):
+            fp.notes.append(XACT_LOCK_NOTE)
         eligible.append(fp)
     counts = {"source_functions": len(sfun), "target_functions": len(tfun), "on_both": len(p.pairs),
               "eligible": len(eligible), "target_only": len(p.target_only)}
@@ -553,6 +779,11 @@ def both_failed_text(pairs: list[tuple[str, str]], noun: str = "routine") -> str
     s = "every call failed on both sides"
     if not pairs:
         return s
+    if all(str(e or "").startswith("RaiseException") for p in pairs for e in p):
+        # PostgreSQL: every error on both sides was raised by the code itself (RAISE EXCEPTION), as a routine that
+        # checks its arguments raises: say so plainly
+        s += ": no call passed the routine's own validation (every error, on both sides, was raised by its code: " \
+             "RAISE EXCEPTION)"
     same_each = True
     for i, side in enumerate(("source", "target")):
         errs = [" ".join(str(p[i] or "").split())[:160] for p in pairs]
@@ -576,7 +807,7 @@ def is_are(n: int) -> str:
 
 
 TURNS = (ORIGIN_DATA, ORIGIN_DATA_DAY, ORIGIN_LITERAL, ORIGIN_LENGTH, ORIGIN_NUMBER, ORIGIN_EDGE,
-         ORIGIN_TOOL)  # the order of the sources in `in_turns`
+         ORIGIN_TOOL, ORIGIN_UNUSUAL)  # the order of the sources in `in_turns`
 
 
 def in_turns(items: list, key: Callable[[Any], str] = origin_of) -> list:
@@ -702,7 +933,7 @@ def compared_columns(texts: list[str], names: list[str], k_of: list[str], cols: 
     op = r"(?:=|<>|!=|<=|>=|<|>|\blike\b)"
     for text in texts:
         c = strip_comments(text or "").lower()
-        ws = words(c)
+        ws = words(c, engine)
         tabs = [t for t in sorted(cols) if t[1] in ws]
         for i, nm in enumerate(names):
             n = re.escape(nm.lower())
@@ -926,7 +1157,7 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
     d_origins: list[str] = []
     derived = [(vals, note, [o if k < len(base) and vals[k] != base[k] else base_or[k] for k in range(len(vals))])
                for (vals, note), o in zip(_derived(src, rd, scat, cols, fp, k_of, matched, extra_dates, base, cache,
-                                                   d_origins), d_origins)]
+                                                   d_origins, tgt.engine if tgt is not None else ""), d_origins)]
     longs = _length_tuples(src, scat, fp, k_of, base, base_or, size_texts, columns)
     nums = _number_tuples(fp, k_of, consts, base, base_or, size_texts, target_texts, columns)
     edges_ = edge_tuples(fp, k_of, base, base_or)
@@ -948,9 +1179,165 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
                     break
         if not moved:
             break
+    # unusual values (`unusual`): after every other source, with a budget of their own
+    n_unusual = 0
+    for vals, note, ors in _unusual_tuples(src, fp, k_of, base, base_or, size_texts, target_texts):
+        if n_unusual >= unusual.MAX_UNUSUAL:
+            break
+        if add(vals, "unusual", note, ors, 10 ** 9, SOURCE_UNUSUAL):
+            n_unusual += 1
+    # arrays and enum labels (PostgreSQL), each with a budget of its own, after every other source
+    if eng == "postgres":
+        n_src = {SOURCE_ARRAY: 0, SOURCE_ENUM: 0}
+        cap = {SOURCE_ARRAY: MAX_ARRAY_CALLS, SOURCE_ENUM: MAX_ENUM_CALLS}
+        for src_, vals, note, ors in _type_tuples(rd, scat, identical, fp, k_of, base, base_or, cache):
+            # labelled by its own origin alone (the others' arguments are the base tuple's)
+            if n_src[src_] < cap[src_] and add(vals, "type", note, [o for o in ors if o in (ORIGIN_ARRAY, ORIGIN_ENUM)],
+                                               10 ** 9, src_):
+                n_src[src_] += 1
     if too_long[0]:
         notes.append("%d tuples not called: %s" % (too_long[0], NUMBER_TOO_LONG))
     return {"tuples": tuples + made + unfit, "data_from": data_from, "notes": notes}
+
+
+def _pg_array(elements: list) -> str:
+    """A PostgreSQL array's text from canonical values (each quoted; NULL unquoted)."""
+    out = []
+    for v in elements:
+        if v is None:
+            out.append("NULL")
+        else:
+            out.append('"%s"' % plain_text(v).replace("\\", "\\\\").replace('"', '\\"'))
+    return "{%s}" % ",".join(out)
+
+
+def _enum_labels(rd: Reader, type_name: str, cache: dict) -> list[str]:
+    """The labels of a PostgreSQL enum type in their order ([] for any other type), read once per type."""
+    got = cache.setdefault("enum_labels", {})
+    if type_name not in got:
+        lit = "'%s'" % type_name.replace("'", "''")
+        rows, _ = rd.rows("SELECT e.enumlabel FROM pg_catalog.pg_enum e WHERE e.enumtypid = CAST(%s AS "
+                          "pg_catalog.regtype) ORDER BY e.enumsortorder" % lit)
+        got[type_name] = [r[0] for r in rows or []]
+    return got[type_name]
+
+
+def _array_keys(rd: Reader, scat: Catalog, identical: set, param_name: str, cache: dict) -> list:
+    """Up to three keys of the data for an array of integers: the smallest values of the integer column, of a table
+    held identically, that is named as the parameter is (without a prefix and a plural s: p_msg_ids and MSG_ID), or
+    of the one-column integer key of such a table (the first of at most five such columns that holds a value); []
+    when none."""
+    stems = []
+    for st in stem_names(param_name):
+        for x in (st, st[:-1] if st.endswith("s") else st):
+            stems += [x, x + "_id", x + "id"]
+    cols = []
+    for k in sorted(identical):
+        t = scat.tables.get(k)
+        if t is None:
+            continue
+        for c in t.columns:
+            if c.name.lower() in stems and is_integer_type(c.type.split("(")[0].strip().lower()):
+                cols.append((t, c.name))
+    if not cols:
+        for k in sorted(identical):
+            facts = scat.facts.get(k) if getattr(scat, "facts", None) else None
+            t = scat.tables.get(k)
+            if t is not None and facts is not None and len(facts.primary_key) == 1:
+                c = next((c for c in t.columns if c.name == facts.primary_key[0]), None)
+                if c is not None and is_integer_type(c.type.split("(")[0].strip().lower()):
+                    cols.append((t, c.name))
+    for t, c in cols[:5]:  # the first such column that holds a value
+        key = ("array_keys", t.schema, t.name, c)
+        if key not in cache:
+            rows, _ = rd.rows("SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL ORDER BY 1 LIMIT 3" % (
+                rd.eng.quote(c), rd.eng.qname(t.schema, t.name), rd.eng.quote(c)))
+            cache[key] = [dec(r[0]) for r in rows or []]
+        if cache[key]:
+            return cache[key]
+    return []
+
+
+def _type_tuples(rd: Reader, scat: Catalog, identical: set, fp: FnPair, k_of: list[str], base: list,
+                 base_or: list, cache: dict) -> list[tuple[str, list, str, list]]:
+    """[(source, values, note, origins)] of a PostgreSQL routine (`build_tuples`, after every other source, each
+    source with a budget of its own): each array parameter in turn takes arrays of one, two and three elements,
+    first of keys of the data for an array of integers (`_array_keys`), then of values its element type gets (the
+    first of its kind: 1, 0, -1; the typical text, an empty one, a blank; ...; a label of an enum; a small JSON
+    document), and each enum parameter each label of its type, then NULL; the others keep the base tuple's values."""
+    out: list[tuple[str, list, str, list]] = []
+    for i, p in enumerate(fp.src.params):
+        if i >= len(base):
+            continue
+        typ = (p.type or "").strip()
+        if typ.endswith("[]"):
+            elem = typ[:-2].strip()
+            ek = kind(elem, "postgres")
+            elems: list = []
+            if is_integer_type(elem.lower()):
+                keys = _array_keys(rd, scat, identical, p.name, cache)
+                for n in range(1, len(keys) + 1):
+                    v = _pg_array(keys[:n])
+                    t_, ors = list(base), list(base_or)
+                    t_[i], ors[i] = v, ORIGIN_ARRAY
+                    out.append((SOURCE_ARRAY, t_, "%s = %s (an array of %d key%s of the data)" % (
+                        p.name, v, n, "" if n == 1 else "s"), ors))
+            if elem.lower().split(".")[-1] in ("json", "jsonb"):
+                elems = list(JSON_DOCS)
+            elif ek == "number":
+                elems = [v for _, v in EDGE_NUMBER[:3]]
+            elif ek == "text":
+                elems = [TYPICAL_TEXT, "", " "]
+            elif ek == "date":
+                elems = [v for _, v in EDGE_DATE[:3]]
+            elif ek == "boolean":
+                elems = [True, False, True]
+            else:
+                elems = list(_enum_labels(rd, elem, cache)[:3])
+            for n in range(1, min(3, len(elems)) + 1):
+                v = _pg_array(elems[:n])
+                t_, ors = list(base), list(base_or)
+                t_[i], ors[i] = v, ORIGIN_ARRAY
+                out.append((SOURCE_ARRAY, t_, "%s = %s (an array of %d value%s its element type gets)" % (
+                    p.name, v, n, "" if n == 1 else "s"), ors))
+        elif k_of[i] == "other":
+            labels = _enum_labels(rd, p.cast_type or typ, cache)
+            for lab in labels + ([None] if labels else []):
+                t_, ors = list(base), list(base_or)
+                t_[i], ors[i] = lab, ORIGIN_ENUM
+                out.append((SOURCE_ENUM, t_, "%s = %s (%s)" % (p.name, _show(lab), "a label of its enum type"
+                                                               if lab is not None else "NULL"), ors))
+    return out
+
+
+def _unusual_tuples(src: Engine, fp: FnPair, k_of: list[str], base: list, base_or: list, size_texts: list | None,
+                    target_texts: list | None) -> list[tuple[list, str, list]]:
+    """[(values, note, origins)]: each parameter in turn takes the values of `unusual.values_for` (negative
+    intervals, documented format patterns, texts with characters of recent Unicode versions: by what the texts of
+    either side do with it), the others those of the base tuple; the parameters in turns."""
+    texts = (list(size_texts) if size_texts is not None else [fp.src.source, getattr(fp.src, "unit_text", "") or ""]) \
+        + (list(target_texts) if target_texts is not None else [fp.tgt.source])
+    per = []
+    for i, k in enumerate(k_of):
+        if i >= len(fp.src.params) or i >= len(base):
+            continue
+        p = fp.src.params[i]
+        names = [p.name] + ([fp.tgt.params[i].name] if i < len(fp.tgt.params) else [])
+        vals: list = []
+        for nm in dict.fromkeys(names):
+            for v in unusual.values_for(nm, p.type, k, src.engine, texts):
+                if v not in vals:
+                    vals.append(v)
+        per.append([(i, v, label) for v, label in vals])
+    out: list[tuple[list, str, list]] = []
+    for r in range(max((len(x) for x in per), default=0)):
+        for lst in per:
+            if r < len(lst):
+                i, v, label = lst[r]
+                t_, ors = list(base), list(base_or)
+                t_[i], ors[i] = v, ORIGIN_UNUSUAL
+                out.append((t_, "%s = %s (%s)" % (fp.src.params[i].name, _show(v), label), ors))
+    return out
 
 
 def _length_tuples(src: Engine, scat: Catalog, fp: FnPair, k_of: list[str], base: list, base_or: list,
@@ -1036,7 +1423,8 @@ def at_number_edges(c: dict) -> bool:
 
 
 def _derived(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair, k_of: list[str], matched: dict,
-             extra_dates: dict, base: list, cache: dict, origins: list | None = None) -> list[tuple[list, str]]:
+             extra_dates: dict, base: list, cache: dict, origins: list | None = None,
+             tgt_engine: str = "") -> list[tuple[list, str]]:
     """Further tuples, in a fixed order, each the base tuple with one or two parameters changed:
     - text: around each piece of text the two sources search for, split at, compare with or replace
       (`sources.search_literals`), the piece alone, at the start, at the end, in the middle and twice ('@', 'a@',
@@ -1087,7 +1475,7 @@ def _derived(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair, k_o
     for i, k in enumerate(k_of):
         if k != "date":
             continue
-        days = list(extra_dates.get(i, [])) + _date_sample(src, rd, scat, cols, fp, matched.get(i), cache)
+        days = list(extra_dates.get(i, [])) + _date_sample(src, rd, scat, cols, fp, matched.get(i), cache, tgt_engine)
         days = [d for d in days if isinstance(d, str) and d.startswith(("TS:", "D:"))]
         seen: list[str] = []
         for d in days:
@@ -1116,7 +1504,7 @@ def _derived(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair, k_o
 
 
 def _date_sample(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair, col: tuple | None,
-                 cache: dict) -> list:
+                 cache: dict, tgt_engine: str = "") -> list:
     """Up to DATE_SAMPLE days of the data, in a fixed pseudo-random order: from the parameter's matched column, else
     one from each date column of the tables held identically, the tables the function's sources name first."""
     if col is not None:
@@ -1126,7 +1514,7 @@ def _date_sample(src: Engine, rd: Reader, scat: Catalog, cols: dict, fp: FnPair,
         rr, _ = rd.rows(_distinct_first(src, "SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL" % (
             q, src.qname(tab.schema, tab.name), q), 1, [q]))
         return [r[0] for r in rr[:DATE_SAMPLE]]
-    ws = words(fp.src.source) | words(fp.tgt.source)
+    ws = words(fp.src.source, src.engine) | words(fp.tgt.source, tgt_engine)
     keys = sorted(cols, key=lambda t: (t[1] not in ws, t))
     out: list = []
     for t in keys:
@@ -1340,7 +1728,7 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
     order = in_turns(calls)
     for c in order:
         for side, eng in (("source", src), ("target", tgt)):
-            if stop.stopped:  # its calls kept running out of time: no further call
+            if stop.stopped or refused(src, tgt):  # out of time too often, or a side refused a write: no further call
                 c[side] = {"kind": NOT_MADE}
                 continue
             def once(side: str = side, eng: Engine = eng) -> dict:
@@ -1362,6 +1750,8 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
                 continue  # a limit is never a result of the function, and a call lost twice is not tried a third time
             if stop.stopped:
                 stop.repeats_not_made += 1
+                continue
+            if refused(src, tgt):  # a read-only side refused a write: the function is left out, nothing more is called
                 continue
             def again(side: str = side, eng: Engine = eng) -> dict:
                 if side == "source" and fp.reset_source_state:
@@ -1400,6 +1790,10 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
             c["outcome"] = "error_source"
         else:
             c["outcome"] = "error_both"
+            why = sqlstates_differ(src, tgt, s.get("error", ""), t.get("error", ""))
+            if why:  # upgrade mode: both failed, with different SQLSTATEs (the messages are not compared)
+                c["outcome"] = "differs"
+                c["sqlstates_differ"] = why
         if unstable or fp.volatile:  # a function variable by nature: its stable one-sided calls are marked too
             mark = stable_difference(c)
             if mark:
@@ -1731,6 +2125,10 @@ def _verdict(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> d
         if proposed:
             why += ", %d proposed (%s)" % (len(proposed), proposed[0].get("from", "proposer"))
         why += ")"
+        states = [c for c in differ if c.get("sqlstates_differ")]
+        if states:  # upgrade mode: calls that failed on both sides with different SQLSTATEs count among those
+            why += "; %d of them fail%s on both sides with different SQLSTATEs (%s)" % (
+                len(states), "s" if len(states) == 1 else "", states[0]["sqlstates_differ"])
         if one_sided:
             why += "; %s fail%s on one side only" % (n_more(len(one_sided)), "s" if len(one_sided) == 1 else "")
         why += only_empty
@@ -1743,8 +2141,13 @@ def _verdict(rec: dict, fp: FnPair, calls: list, unstable: list, t0: float) -> d
             why += "; " + rec["not_repeatable"]
         return _final(rec, DIFFERENT, why + stop_tail, t0)
     if counts.get("not_comparable") and not unstable:
+        c = next(c for c in calls if c["outcome"] == "not_comparable")
+        a, b = c["source"].get("type") or fp.src.returns, c["target"].get("type") or fp.tgt.returns
+        if enum_labels_differ(a, b):
+            return _final(rec, SHAPE, "the two results are of enum types whose labels differ: %s%s" % (
+                not_comparable_text("the result", a, b), stop_tail), t0)
         return _final(rec, SHAPE, "the two results are of types that cannot hold the same value (%s / %s)%s" % (
-            fp.src.returns, fp.tgt.returns, stop_tail), t0)
+            a, b, stop_tail), t0)
     if one_sided:
         c = one_sided[0]
         side = "source" if c["outcome"] == "error_source" else "target"
@@ -1848,6 +2251,8 @@ def _show_call(c: dict) -> dict:
         out["stable_difference"] = c["stable_difference"]
     if c.get("through_plsql"):  # phase 3: that side was called from PL/SQL (its result is longer than SQL returns)
         out["through_plsql"] = c["through_plsql"]
+    if c.get("sqlstates_differ"):  # upgrade mode: both sides failed, with different SQLSTATEs
+        out["sqlstates_differ"] = c["sqlstates_differ"]
     if c.get("note"):
         out["note"] = c["note"]
     for extra in ("from", "round", "reasoning"):  # set only by the model mode

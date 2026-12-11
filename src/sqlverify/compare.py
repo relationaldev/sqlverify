@@ -30,9 +30,30 @@ _INT = re.compile(r"^(tinyint|smallint|integer|int|bigint|int2|int4|int8|serial|
                   r"binary_integer|pls_integer|natural|positive)$")
 
 
+# A PostgreSQL type of the database itself (an enum, a domain, a composite, a range, an array of these), as the
+# PostgreSQL engine names a column of it: by its schema-qualified name, never its object identifier, which differs
+# between two servers; an enum with its labels in order: 'upg.rating (enum: 'low', 'mid', 'high')'.
+_ENUM = re.compile(r"^(.*?) \(enum: (.*)\)$", re.S)
+_QUALIFIED = re.compile(r'^(?:"(?:[^"]|"")+"|[^\s."(\[]+)\.')
+
+
+def enum_parts(type_name: str | None) -> tuple[str, str] | None:
+    """(the type's name, its labels as written) for an enum named as above, else None."""
+    m = _ENUM.match(str(type_name or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
 def type_family(type_name: str | None) -> str:
-    """An engine's reported column type -> a comparison family."""
-    t = re.sub(r"\s+", " ", str(type_name or "").lower().strip())
+    """An engine's reported column type -> a comparison family. A type of the database itself (schema-qualified, as
+    the PostgreSQL engine names it) is a family of its own name; an enum's labels belong to its family, so that two
+    enums of one name hold the same values only with the same labels in the same order."""
+    raw = str(type_name or "").strip()
+    e = enum_parts(raw)
+    if e:
+        return "other:%s (enum: %s)" % (re.sub(r"\s+", " ", e[0].lower()), e[1])
+    t = re.sub(r"\s+", " ", raw.lower())
+    if _QUALIFIED.match(t) and not re.match(r'^"?(pg_catalog|sys)"?\.', t):
+        return "other:" + t
     t = re.sub(r"^(pg_catalog|sys)\.", "", t).strip('"')
     if t.endswith("[]") or t.startswith("_"):
         return "array"
@@ -74,6 +95,21 @@ def fine_family(type_name: str | None) -> str:
 
 _GROUP = {"exact": "number", "float": "number", "date": "datetime", "timestamp": "datetime",
           "timestamptz": "datetime", "time": "time", "text": "text"}
+
+
+def enum_labels_differ(a: str, b: str) -> bool:
+    """Two enums of one name whose labels differ (in their set or their order)."""
+    ea, eb = enum_parts(a), enum_parts(b)
+    return bool(ea and eb and ea[0].lower() == eb[0].lower() and ea[1] != eb[1])
+
+
+def not_comparable_text(column: str, a: str, b: str) -> str:
+    """How a column (or a result) whose two types cannot hold the same value is named: 'r (int4 / text)'; two enums
+    of one name whose labels differ say so, with both lists of labels."""
+    if enum_labels_differ(a, b):
+        ea, eb = enum_parts(a), enum_parts(b)
+        return "%s (the enum type %s has other labels: source %s; target %s)" % (column, ea[0], ea[1], eb[1])
+    return "%s (%s / %s)" % (column, a, b)
 
 
 def comparable(a: str, b: str) -> bool:

@@ -77,7 +77,13 @@ def test_without_the_door_no_trigger_statement_is_run(estate: str, tmp_path: os.
     assert code == 0
     assert _states() == before, "a table or a sequence moved without the door"
     assert not any(o["kind"] == "trigger" for o in res["objects"]) and "triggers" not in res
-    assert not any(x["kind"] in ("trigger", "procedure") and x["name"].startswith("tg_") for x in res["left_out"])
+    # upgrade-mode fix round: without the door every table's triggers are listed in left_out, by the names a run with
+    # the door gives them, with a reason that names the two options; nothing is run and no verdict changes
+    listed = {x["name"]: x["reason"] for x in res["left_out"] if x["kind"] == "trigger"}
+    assert set(EXPECTED) <= set(listed), sorted(set(EXPECTED) - set(listed))
+    assert all("--compare-effects and --source-is-a-copy" in r for r in listed.values()), listed
+    assert all("--compare-effects and --source-is-a-copy" in x["reason"] for x in res["left_out"]
+               if x["kind"] == "procedure")
 
 
 def test_triggers_by_their_effects(estate: str, tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,6 +151,28 @@ def test_triggers_by_their_effects(estate: str, tmp_path: os.PathLike, monkeypat
     md = open(os.path.join(str(tmp_path), "open", "report.md"), encoding="utf-8").read()
     assert "## Triggers (22 tables and events compared" in md and "triggers (table and event)" in md
     assert "### tg_items:update (trigger): DIFFERENT EFFECTS" in md
+
+
+def test_a_trigger_with_conditional_compilation_that_reaches_a_committing_package_is_never_run(
+        estate: str, tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch) -> None:
+    """tg_cc_prefs: its trigger, written with conditional compilation ($if $$flag $then ... $end, Oracle's inquiry
+    directives, never PostgreSQL dollar quotes), calls the package TG_CC_LOGGER without parentheses, which commits in
+    an autonomous transaction. With both options its two events are never run, for what the package does, and neither
+    the table's rows nor the package's log table move."""
+    before = _states()
+    code, res = _run(estate, os.path.join(str(tmp_path), "cc"), OPEN + ["--objects", "triggers", "--exclude",
+                                                                         "^tg_(?!cc_)"], monkeypatch)
+    assert code == 0, code
+    assert _tables(_states()) == _tables(before), "a table holds other rows after the run"
+    assert oracle_count(ORA, "SQLVERIFY_TEST_ORA_PASSWORD", "TG_CC_LOGS") == 0
+    assert not [o["name"] for o in res["objects"] if o["kind"] == "trigger"]
+    lo = {x["name"]: x["reason"] for x in res["left_out"] if x["kind"] == "trigger"}
+    for ev in ("insert", "update"):
+        r = lo["tg_cc_prefs:" + ev]
+        assert r.startswith("never run: a trigger it fires, or what that trigger reaches, could end or leave the "
+                            "transaction"), r
+        assert "source: COMMIT (unit TG_CC_LOGGER)" in r and \
+            "source: an autonomous transaction (unit TG_CC_LOGGER)" in r, r
 
 
 def test_triggers_alone_and_the_sign_off(estate: str, tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch) -> None:

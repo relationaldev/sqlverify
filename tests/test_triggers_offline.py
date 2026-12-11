@@ -576,3 +576,96 @@ def test_updates_and_inserts_vary_the_columns_the_triggers_read_within_the_bound
     e = _ent("DELETE", [])
     sts, _ = triggers.statements(src, tgt, scat, tcat, e, [], ["name"], {})
     assert all(s.tid.startswith("d") for s in sts)  # a delete is not varied: its rows are chosen for variety
+
+
+# ---------------------------------------------------------------- Oracle conditional compilation in a trigger's reach
+
+# an Oracle trigger body with conditional compilation ($if $$flag $then ... $else ... $end) that calls a package
+# procedure and a standalone procedure without parentheses; the package commits in an autonomous transaction. In
+# Oracle text $$name is an inquiry directive, never a PostgreSQL dollar quote: every branch is read (as 0.3.0 did)
+CC_TRIGGER = """BEGIN
+  $if $$prefs_check $then
+    :new.pref_type := upper(:new.pref_type);
+  $end
+  logger.null_global_contexts;
+  lg_touch;
+  $if $$currently_installing is null or not $$currently_installing $then
+    logger.log_pref(:new.pref_name);
+  $elsif $$prefs_quiet $then
+    NULL;
+  $else
+    :new.pref_name := upper(:new.pref_name);
+  $end
+END;"""
+CC_PACKAGE = """PACKAGE logger AS
+  PROCEDURE null_global_contexts;
+  PROCEDURE log_pref(p IN VARCHAR2);
+END logger;
+PACKAGE BODY logger AS
+  PROCEDURE save(p IN VARCHAR2) IS
+    l_unit VARCHAR2(30) := $$plsql_unit;
+    PRAGMA AUTONOMOUS_TRANSACTION;
+  BEGIN
+    $if $$no_op $then
+      NULL;
+    $else
+      INSERT INTO logger_logs (text) VALUES (p || l_unit);
+      COMMIT;
+    $end
+  END save;
+  PROCEDURE null_global_contexts IS
+  BEGIN
+    $if $$no_op $then NULL; $else save('reset'); $end
+  END null_global_contexts;
+  PROCEDURE log_pref(p IN VARCHAR2) IS
+  BEGIN
+    save(p);
+  END log_pref;
+END logger;"""
+
+
+def _cc_cats() -> tuple[Catalog, Catalog]:
+    k = ("app", "logger_prefs")
+    trig = _trig("BIU_LOGGER_PREFS", k, "BEFORE", "INSERT OR UPDATE", text_=CC_TRIGGER)
+    scat = _cat("APP", {"LOGGER_PREFS": [("PREF_NAME", "VARCHAR2(255)"), ("PREF_TYPE", "VARCHAR2(30)")],
+                        "LOGGER_LOGS": [("TEXT", "VARCHAR2(4000)")]}, [trig], {"LOGGER_PREFS": ["PREF_NAME"]})
+    scat.units = {"logger": CC_PACKAGE,
+                  "lg_touch": "PROCEDURE lg_touch IS BEGIN $if $$debug $then NULL; $end UPDATE logger_logs SET "
+                              "text = text; END;"}
+    tcat = _cat("app", {"logger_prefs": [("pref_name", "varchar(255)"), ("pref_type", "varchar(30)")],
+                        "logger_logs": [("text", "varchar(4000)")]}, [], {"logger_prefs": ["pref_name"]})
+    return scat, tcat
+
+
+def test_a_trigger_with_conditional_compilation_reaches_the_package_it_calls_and_is_never_run() -> None:
+    scat, tcat = _cc_cats()
+    k = ("app", "logger_prefs")
+    info = effects.Reacher(SimpleNamespace(engine="oracle"), scat).read(
+        triggers._statement_text(scat, k, "INSERT"), "app", fires={k: scat.triggers})
+    labels = [lab for lab, _ in info["texts"]]
+    assert "unit LOGGER" in labels and "unit LG_TOUCH" in labels, labels
+    for why in ("COMMIT (unit LOGGER)", "an autonomous transaction (unit LOGGER)"):
+        assert why in info["forbidden"], info["forbidden"]
+    p = _plan(scat, tcat)
+    assert not p.entries
+    lo = {x["name"]: x["reason"] for x in p.left_out}
+    for ev in ("insert", "update"):
+        r = lo["logger_prefs:%s" % ev]
+        assert r.startswith("never run: a trigger it fires") and "source: COMMIT (unit LOGGER)" in r and \
+            "source: an autonomous transaction (unit LOGGER)" in r, r
+
+
+def test_oracle_inquiry_directives_are_no_dollar_quotes_and_postgresql_ones_still_are() -> None:
+    from sqlverify import writes
+    from sqlverify.sources import Units, clean, direct_reasons
+    # Oracle: every branch of the conditional compilation is read, whatever $$name stands between
+    c = clean(CC_PACKAGE)
+    assert "commit" in c and "insert into logger_logs" in c and "$$plsql_unit" in c
+    assert direct_reasons(CC_PACKAGE, "oracle") == ["INSERT", "COMMIT", "an autonomous transaction"]
+    assert "COMMIT" in writes.forbidden(CC_PACKAGE, "oracle")
+    assert Units({"logger": CC_PACKAGE, "lg_touch": "x"}, "oracle").calls(CC_TRIGGER) == ["logger", "lg_touch"]
+    for engine in ("db2", "mssql"):
+        assert "commit" in clean("BEGIN x := $$a; COMMIT; y := $$b; END", engine)
+    # PostgreSQL: a dollar-quoted literal is emptied, a routine's body read as code, as the last round made it
+    pg = "BEGIN v := $q$it's$q$; DELETE FROM app.log WHERE msg = $$commit$$; END"
+    assert direct_reasons(pg, "postgres") == ["DELETE"] and "'s" not in clean(pg, "postgres")

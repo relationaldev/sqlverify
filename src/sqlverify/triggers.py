@@ -1184,9 +1184,14 @@ def _judge(c: dict, runs: dict, run: effects.Run, aside: set, rules: Any) -> Non
         c["outcome"] = "limit"
     elif ks == "error" and kt == "error":
         why = errors_differ(s1.outcome.get("error", ""), t1.outcome.get("error", ""))
+        what = "a different error"
+        if not why:  # upgrade mode: both failed, with different SQLSTATEs (the messages are not compared)
+            why = functions.sqlstates_differ(getattr(run, "src", None), getattr(run, "tgt", None), s1.outcome.get("error", ""),
+                                             t1.outcome.get("error", ""))
+            what = "a different SQLSTATE"
         if why:
             c["outcome"] = "differs"
-            c["differences"] = [{"what": "a different error", "name": why, "source": s1.outcome.get("error", "")[:300],
+            c["differences"] = [{"what": what, "name": why, "source": s1.outcome.get("error", "")[:300],
                                  "target": t1.outcome.get("error", "")[:300]}]
         else:
             c["outcome"] = "error_both"

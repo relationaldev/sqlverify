@@ -18,7 +18,7 @@ def _ora_names() -> dict:
     """The fixture's objects by type, read from its text (every CREATE of a TG_... object)."""
     text = open(os.path.join(FIX, "oracle_triggers.sql"), encoding="utf-8").read()
     out: dict = {}
-    for typ, name in re.findall(r"(?im)^CREATE\s+(TABLE|SEQUENCE|TRIGGER|VIEW|PROCEDURE)\s+(tg_\w+)", text):
+    for typ, name in re.findall(r"(?im)^CREATE\s+(TABLE|SEQUENCE|TRIGGER|VIEW|PROCEDURE|PACKAGE)\s+(tg_\w+)", text):
         out.setdefault(typ.upper(), []).append(name.upper())
     return out
 
@@ -37,7 +37,8 @@ def drop_oracle(url: str, password_env: str) -> None:
         ["DROP VIEW %s" % n for n in names.get("VIEW", [])] + \
         ["DROP TABLE %s CASCADE CONSTRAINTS PURGE" % n for n in names.get("TABLE", [])] + \
         ["DROP SEQUENCE %s" % n for n in names.get("SEQUENCE", [])] + \
-        ["DROP PROCEDURE %s" % n for n in names.get("PROCEDURE", [])]
+        ["DROP PROCEDURE %s" % n for n in names.get("PROCEDURE", [])] + \
+        ["DROP PACKAGE %s" % n for n in names.get("PACKAGE", [])]
     for st in drops:
         try:
             cur.execute(st)

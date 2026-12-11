@@ -31,6 +31,9 @@ class Endpoint:
     database: str = ""  # PostgreSQL, SQL Server and Db2: the database; Oracle: the service name
     schemas: list[str] = field(default_factory=list)
     time_zone: str = "UTC"  # the session time zone set on connecting (`check_time_zone`)
+    read_only_source: bool = False  # upgrade mode: a PostgreSQL source, whose reads at connecting are read only
+    # upgrade mode without the door (--compare-effects and --source-is-a-copy): the PostgreSQL target too
+    read_only_target: bool = False
 
     def describe(self) -> str:
         """The endpoint without its password, for reports."""

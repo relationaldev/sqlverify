@@ -18,6 +18,9 @@
 --   tg_notes      a trigger on the source only, with the same effects as none
 --   tg_parts      a compound trigger (the target has a row trigger)
 --   tg_auto_t     an autonomous transaction in its insert trigger: never run; tg_auto_land must stay empty
+--   tg_cc_prefs   a BEFORE INSERT OR UPDATE row trigger written with conditional compilation ($if $$flag $then ...
+--                 $end) that calls, without parentheses, the package TG_CC_LOGGER (which commits in an autonomous
+--                 transaction) and the procedure TG_CC_TOUCH: both events never run; tg_cc_logs must stay empty
 CREATE TABLE tg_audit (id NUMBER(10) PRIMARY KEY, tab VARCHAR2(30 CHAR), op VARCHAR2(10 CHAR), row_id NUMBER(10), at DATE)
 /
 CREATE SEQUENCE tg_aud_seq START WITH 1
@@ -220,6 +223,64 @@ END;
 CREATE TRIGGER tg_auto_bu BEFORE UPDATE ON tg_auto_t FOR EACH ROW
 BEGIN
   :NEW.label := LOWER(:NEW.label);
+END;
+/
+CREATE TABLE tg_cc_logs (id NUMBER(10), text VARCHAR2(200 CHAR))
+/
+CREATE TABLE tg_cc_prefs (pref_name VARCHAR2(30 CHAR) PRIMARY KEY, pref_value VARCHAR2(30 CHAR))
+/
+INSERT INTO tg_cc_prefs VALUES ('LEVEL', 'DEBUG')
+/
+INSERT INTO tg_cc_prefs VALUES ('PROTECT', 'Y')
+/
+CREATE PACKAGE tg_cc_logger AS
+  PROCEDURE save(p IN VARCHAR2);
+  PROCEDURE null_global_contexts;
+  PROCEDURE log_pref(p IN VARCHAR2);
+END tg_cc_logger;
+/
+CREATE PACKAGE BODY tg_cc_logger AS
+  PROCEDURE save(p IN VARCHAR2) IS
+    l_unit VARCHAR2(30) := $$plsql_unit;
+    PRAGMA AUTONOMOUS_TRANSACTION;
+  BEGIN
+    $if $$no_op $then
+      NULL;
+    $else
+      INSERT INTO tg_cc_logs VALUES (1, p || ' ' || l_unit);
+      COMMIT;
+    $end
+  END save;
+  PROCEDURE null_global_contexts IS
+  BEGIN
+    $if $$no_op $then NULL; $else save('reset'); $end
+  END null_global_contexts;
+  PROCEDURE log_pref(p IN VARCHAR2) IS
+  BEGIN
+    save(p);
+  END log_pref;
+END tg_cc_logger;
+/
+CREATE PROCEDURE tg_cc_touch IS
+BEGIN
+  $if $$debug $then NULL; $end
+  NULL;
+END;
+/
+CREATE TRIGGER tg_cc_biu BEFORE INSERT OR UPDATE ON tg_cc_prefs FOR EACH ROW
+BEGIN
+  $if $$prefs_check $then
+    :NEW.pref_value := UPPER(:NEW.pref_value);
+  $end
+  tg_cc_logger.null_global_contexts;
+  tg_cc_touch;
+  $if $$currently_installing IS NULL OR NOT $$currently_installing $then
+    tg_cc_logger.log_pref(:NEW.pref_name);
+  $elsif $$prefs_quiet $then
+    NULL;
+  $else
+    :NEW.pref_name := UPPER(:NEW.pref_name);
+  $end
 END;
 /
 CREATE VIEW tg_acc_v AS SELECT id, name FROM tg_accounts

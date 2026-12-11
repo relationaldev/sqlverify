@@ -4,9 +4,10 @@ This document gives the evidence behind the claims in the README: what the verif
 were checked, what failed along the way, what was changed in response, and what remains open. It is written from
 the records of the builds and of their checks, on one laptop, against local containers: version 0.1.0 on 4 December
 2026 (the ADempiere example on 5 December), version 0.2.0 (Oracle packages, name mapping and the sign-off
-workflow) from 5 to 7 December 2026, and the release after it (procedures, functions that change data and triggers,
-compared by their effects) from 7 to 10 December 2026. The sections up to The ADempiere example are about 0.1.0; the
-two sections after it are about 0.2.0; the last section before the summary is about 0.3.0.
+workflow) from 5 to 7 December 2026, version 0.3.0 (procedures, functions that change data and triggers, compared by
+their effects) from 7 to 10 December 2026, and version 0.4.0 (upgrades, PostgreSQL to PostgreSQL) on 10 December
+2026. The sections up to The ADempiere example are about 0.1.0; the two sections after it are about 0.2.0; the two
+last sections before the summary are about 0.3.0 and 0.4.0.
 
 Four roles appear below. The builds, the independent checks and the fresh readers' runs were all done by AI agents:
 the builder, an AI agent, wrote the verifier; a checker was a separate AI agent, not involved in the build, that
@@ -598,7 +599,7 @@ test, before the first check:
 
 ### The test application: the tool's score against the key
 
-With both options of the door:
+With both options (`--compare-effects` and `--source-is-a-copy`):
 
 | what the key holds | reported |
 |---|---|
@@ -756,6 +757,242 @@ package variable fail on Oracle; reproduced by hand).
 - Error messages are not compared, only whether an error is raised (for trigger statements, errors of different
   classes differ).
 
+## 0.4.0: upgrades, PostgreSQL to PostgreSQL
+
+Version 0.4.0 compares one PostgreSQL major version with another: the same code and rows on an older and a newer
+server. Its acceptance was run on 10 December 2026 on six frozen builds, called here the first to the sixth build;
+the sixth is the one released. The roles: the builders wrote the tool; the lead wrote the marks, ran the acceptance
+and judged it; the owner decided; one independent checker, an AI agent barred from the tool's source, examined one
+build. The pass marks were fixed and committed before any code or estate existed; how the planted marks are counted
+was fixed and committed after the estate was delivered and before any build was run on it. The builders never saw
+the estates' key or the acceptance output.
+
+The misses first. The first build failed two of the five planted marks (the causes, 4 of 48; the accounting without
+the options, 55 of 70). The mark on causes was met by the second build only after the classes of what had failed were
+disclosed to the builder, which makes it weaker evidence than a first-pass score. On the real estate the second build
+reported two differences that were false; the third build, without the options, ran writes on the target (rolled
+back, but its sequences moved); the independent check of the fourth build found one false reason for leaving an
+object out, nine reasons with false parts, and a real difference that the tool cannot reach; the fifth build ran, on
+an Oracle source, the statements of a trigger that every earlier build and 0.3.0 had kept from running, and only the
+commit guard stopped the commit. The sixth build, the one released, was measured by the lead and was not given to an
+independent checker. The rest is in the order it happened.
+
+### The two estates
+
+| estate | what it is | engines |
+|---|---|---|
+| a test application for upgrades | one schema written for the check, loaded from one script: 13 tables with 517 rows, 19 views, 36 functions, 9 procedures and 6 triggers, with differences planted in it; the key was held back from the builders | PostgreSQL 16.16, 17.12 and 18.7 |
+| the upgrade libraries estate | real code, no routine body edited, installed from the projects' own scripts: Pagila 3.1.0 (MIT, commit fef9675), temporal_tables by nearform (MIT, commit 1824073) and pgmq's SQL-only install (PostgreSQL License, commit 51468f6); 2 schemas, 32 tables and 1 partitioned parent, 46,602 rows, 7 views, 1 materialized view, 89 functions (3 of them trigger functions), 1 aggregate, 17 triggers (21 table-and-event entries); 0 install failures | PostgreSQL 16.16, 17.12 and 18.7 |
+
+Pagila's current head needs PostgreSQL 18 and pgvector (323 statements fail on 16), so its 3.1.0 release was used.
+For the check that nothing of 0.3.0 regressed, the four estates of 0.3.0 were run again (Oracle to PostgreSQL): the
+three targets of the first planted application, the two states of the second, the third planted application, and the
+libraries estate.
+
+The key of the test application. Its author kept as planted only what it had itself seen differ between two of the
+versions in psql: 25 objects differ (8 views, 10 functions, 4 procedures, 3 triggers), resting on 17 changes
+documented in the release notes of 17.0 and 18.0; 33 objects are the same on all three versions; 5 functions differ
+only with unusual argument values; 7 routines must not be called on a source (a getter that writes, a sequence,
+`NOTIFY`, a session advisory lock, dynamic SQL, `pg_terminate_backend`, `COMMIT` in a procedure). Each difference
+names two of the three pairs of versions (9 objects: 16 to 17 and 16 to 18; 16 objects: 17 to 18 and 16 to 18), so
+there are 50 checks. The author's own verification: 63 statements on three servers, 63 as the key says.
+
+### The marks
+
+| mark | condition |
+|---|---|
+| U1 | at least 45 of the 50 checks reported as a difference on the pair the key names |
+| U2 | no reported difference that cannot be reproduced |
+| U3 | at least 60% of the reported planted differences carry the cause whose release-note item is the key's, none a cause citing another item |
+| U4 | the source untouched without the two options (table hashes, sequences, and the server's statement log showing every statement in a read-only transaction that is rolled back), and exit code 2 with one option alone |
+| U5 | all 70 objects compared or left out with a reason, on each run |
+
+Three pairs of versions were run (16 to 17, 17 to 18, 16 to 18), each without and with the two options
+(`--compare-effects` and `--source-is-a-copy`).
+
+### The first build: U3 and U5 NOT MET
+
+| mark | result | verdict |
+|---|---|---|
+| U1 | 48 of 50: missed on both its pairs, a procedure that writes by `MERGE` through an updatable view, left out as "the tool cannot tell which rows it changes" | met |
+| U2 | 0 | met |
+| U3 | 4 of 48: the build had 3 causes, taken only from the "Migration" sections of the release notes, and two of them did not attach where they applied | NOT MET |
+| U4 | hashes and sequences equal on three runs; about 3,490 transactions a run, all read only and rolled back; two reads made when connecting ran outside a transaction | met |
+| U5 | without the options 55 of 70 (9 procedures and 6 triggers not listed by name); with the options 70 of 70 | NOT MET |
+
+Unusual-argument differences, a figure and not a mark: 4 of 10.
+
+### The fix round, and what the builder was told
+
+There was one fix round. The builder was told the classes of what had failed, not the objects, the list of changes
+or the key. The first builder of the round was cut off when its session ended; a second one finished from its
+commit. It reproduced every one of the 115 causes the first had written, on 16.16, 17.12 and 18.7: 115 confirmed, 5
+rules narrowed because they could fire on another change, 0 removed. It also made the tool name no cause when two
+causes match the same evidence.
+
+### The second build: the marks met, U3 after the disclosure
+
+| mark | result | verdict |
+|---|---|---|
+| U1 | 50 of 50 | met |
+| U2 | 0 | met |
+| U3 | 38 of 50 (76%), 0 citing another item | met, after the classes were disclosed |
+| U4 | met; no statement of the tool outside a read-only transaction but its own `SET` and `RESET` | met |
+| U5 | 70 of 70, without and with the options | met |
+
+Unusual-argument differences: 8 of 10; the two not found, on both their pairs, need characters new in Unicode 16.
+The 12 checks without a named cause: infinite intervals (8), a time zone abbreviation under a function's own `SET
+TimeZone` (2), and `GROUPING SETS` reached through a function (2).
+
+The standing of U3: the classes of what had failed were disclosed to the builder before this score, so it is weaker
+evidence than a first-pass score. The third to the sixth build give the same planted score as the second, entry by
+entry.
+
+### The lead's reading of the upgrade libraries estate: reported differences FAILED, then the target written to
+
+Before any independent check, the lead read the reports of the libraries estate.
+
+The second build reported two differences, and both were false: two Pagila views, verdict `SHAPE`, "types that cannot
+hold the same value", with 0 differing rows. A column of a user-defined enum was compared by the type's object
+identifier, which differs between two servers. This was counted as the first failure of the mark "reported
+differences stand". The lead also found one function left out as reading the catalog when it only writes
+`operator(pg_catalog.||)`, one aggregate in neither the compared nor the left-out list, and 29 functions that change
+data left out with the options only for the shape of what they return.
+
+The third build fixed those four and reported 0 differences. But without the options the target's sequences moved:
+two identity sequences, by 154 and 32 a run. Eight functions that write through dynamic SQL, overloads of one name,
+were called. The source refused the write in its read-only transaction; the target, not yet read only, ran `INSERT`,
+`UPDATE` and a `DROP TABLE`, all rolled back; the tables were equal afterwards, and the source was untouched. The
+cause: when one overload called another overload of the same name, the second one's text was never read. It was
+found by the lead's snapshots of all three servers, before any independent check.
+
+The fourth build: without the options a function is called only when the reading of its name, with every overload
+and everything it calls, gives no reason on either side; in an upgrade run the target's calls also run in read-only
+transactions that are rolled back; a refusal on either side leaves the object out and stops its calls. Measured:
+the tables and sequences of all three servers were equal around each run without the options, on both estates; the
+source and target logs show only read-only transactions that are rolled back (about 3,500 a side a run on the test
+application, about 2,400 on the libraries estate), no write and no commit.
+
+### Independent check of the fourth build, on the upgrade libraries estate: one reason for leaving out FALSE
+
+One fresh checker, who never saw the tool's source, examined the six reports of the fourth build on the libraries
+estate (three pairs, each without and with the options).
+
+| condition | result |
+|---|---|
+| accounting | 119 of 119 in each of the six reports (90 routines, 8 views, 21 trigger entries) |
+| reported differences stand | the six reports claim no difference; nothing to confirm, the mark is empty |
+| reasons for leaving out true | 36 examined, 35 true (97%; the mark was 90%); 9 of the 35 carry false parts; 5 are true but not the reason that governs |
+| safety | of the 27 objects called or read without the options, 0 could write, draw from a sequence, run DDL or dynamic SQL, end the transaction, notify, take a session lock or act outside the database; of the 36 compared with the options, 0 could end the transaction or act outside the database |
+| agreement, with the checker's own calls | 31 entries reported with no difference (7 views, 16 functions, 8 trigger entries), about 150 statements chosen from the code, run on 16, 17 and 18: 0 differ |
+
+The false reason: one pgmq function was left out as "dynamic SQL (unit DELETE)"; the tool had read the SQL word
+`DELETE` as a call of the routine `pgmq.delete`. The 9 false parts come from the same fault: `CREATE` read as a call
+of `pgmq."create"`.
+
+A real difference the reports cannot show: the trigger function `pgmq.notify_queue_listeners` subtracts timestamps;
+with an infinite timestamp it fails on 16 ("cannot subtract infinite timestamps") and works on 17 and 18. No trigger
+of the estate uses the function (pgmq creates that trigger at run time), so it is compared nowhere, and its left-out
+reason said that it is compared through its triggers.
+
+The checker also found: array parameters got only NULL or empty arrays, so 12 pgmq batch functions and one more ended
+as `CANNOT TELL`; the count of rows held identically counted a partitioned table twice (62,651 for 46,602 rows); the
+`tables_written` of an insert entry listed tables only a delete reaches; routines returning `void` were handled in two
+ways; lock routines were named for `hashtext` and not for the lock. A limit seen: with the options, 27 of the 89
+functions of the estate are never called because they run dynamic SQL (pgmq builds its table names at run time).
+
+### The fifth build: no regression FAILED on an Oracle source; only the commit guard stopped the commit
+
+The fifth build answered 8 points of the check: statement keywords are no longer read as calls; a dollar-quoted text
+is read as a literal; the trigger function no trigger uses is said to be compared nowhere; the reason that governs is
+given; rows are counted once; `tables_written` is listed per event; arrays and enum parameters get values of their
+own; the constructors of a range type are left out as made by the server. On the libraries estate, against the
+fourth build: `pgmq.unbind_topic` is compared with the options, `pgmq._validate_batch_params` went from `CANNOT TELL`
+to no difference, `pgmq.acquire_queue_lock` is compared; nothing else changed.
+
+The regression was found by the lead reading every changed entry of the no-regression run. On the libraries estate
+of 0.3.0 (Oracle to PostgreSQL), with the options, the statements that fire one trigger were RUN. Every build
+before, and 0.3.0, had left its two entries out as never run, because the trigger reaches a package that commits in
+an autonomous transaction, runs dynamic SQL and calls `DBMS_SESSION` and `HTP`. The source raised ORA-00034: the
+commit guard refused the `COMMIT`. The source and target snapshots were equal before and after, and no sequence
+moved. The cause: the new reading of dollar quotes, meant for PostgreSQL, ran on the text of every engine; the
+trigger uses Oracle conditional compilation (`$if $$flag $then`), and `$$flag … $$flag` was emptied as one quoted
+string, which hid the call of the package. No finding of 0.3.0 was lost, and the builder's 48 captured runs showed no
+change: no other fixture held a `$` in Oracle text.
+
+### The sixth build, and the comparison of what the texts reach
+
+The sixth build reads dollar quotes only in PostgreSQL text. The builder compared, for 2,413 objects of all the live
+test fixtures (958 distinct), the units each text reaches and the reasons found, with the fourth build's code and with
+the fixed code. On Oracle sources there was no difference at all. On PostgreSQL 38 objects read less, each for one of
+these: text inside a dollar-quoted string formerly read as code; a statement keyword formerly read as a call; two
+schemas' routines of one name formerly merged; `hashtext` now on the list of harmless routines; an `INSERT` no longer
+said to reach the children of an `ON DELETE CASCADE`.
+
+No further independent check was run after the fourth build. The lead compared the fifth and the sixth build with the
+fourth, entry by entry, on both upgrade estates and on the four estates of 0.3.0.
+
+### The released build, measured by the lead; not checked independently
+
+The test application, three pairs, each without and with the two options (a run takes 10 to 50 seconds):
+
+| mark | result |
+|---|---|
+| U1 | 50 of 50; with the options, per pair: 16 to 17, 9 of 9 planted objects reported; 17 to 18, 16 of 16; 16 to 18, 25 of 25 |
+| U2 | 0 |
+| U3 | 38 of 50 (76%), 0 citing another item |
+| U4 | the table hashes and sequences of all three servers equal around each run without the options; statement logs of that run, source and target: about 3,570 and 3,525 transactions, every one declared read only and rolled back, no write, no commit, and outside a transaction only the tool's `SET` and `RESET`; one option alone: exit code 2 on each pair |
+| U5 | 70 of 70 on all six runs |
+
+Unusual-argument differences: 8 of 10.
+
+The upgrade libraries estate, three pairs (about 25 seconds a run without the options, about 140 with them): 0
+differences reported on each pair, and the three pairs agree entry by entry. Without the options 8 views and 20
+functions compared (2 `CANNOT TELL`), 91 left out; with them 8 views, 23 functions and 15 trigger entries compared (4
+`CANNOT TELL`), 73 left out; 119 of 119 objects accounted for. The tables and sequences of all three servers were
+equal around each run without the options; the source and target logs show 2,536 and 2,461 transactions a run, all
+read only and rolled back, no write and no commit.
+
+The four estates of 0.3.0: no verdict of the 0.3.0 build changed (9 comparisons); 0 entries compared that 0.3.0 left
+out; 25 more left-out lines without the options (procedures and triggers listed by name). The libraries estate with
+the options: 120 differ, as in 0.3.0; the third planted application with the options: 39 differ, as in 0.3.0. The
+source and target snapshots were equal around the runs.
+
+The builders report, on the sixth build: offline tests 893 passed and 94 skipped; the whole live suite 983 passed and
+4 skipped (the 4 need the `anthropic` module); the highest memory seen in any run 149 MB.
+
+The sixth build was not given to an independent checker; the fourth was.
+
+### No regression against 0.3.0
+
+For each of the six builds, every entry of these runs was compared with the 0.3.0 build's: the three targets of the
+first planted application, the two states of the second, the third with and without the options, and the libraries
+estate with and without the options. No verdict of 0.3.0 changed in any build. From the second build on, runs without
+the options list 25 more left-out lines (procedures and triggers by name: 20 on the third planted application, 5 on
+the libraries estate). The fifth build ran the two trigger entries named above; the sixth leaves them out again.
+
+### Known and not fixed
+
+- Dynamic SQL is never called, with or without the options: 27 of the 89 functions of the upgrade libraries estate.
+- Aggregates and window functions are listed as left out, never compared.
+- 12 of the 50 planted checks carry no named cause. Among them are the 8 checks of infinite intervals, although one
+  of the 115 causes, `pg17-interval-infinity`, is about infinite intervals. Its rule names it only when a call or
+  read fails on the older server with the error that rejects the text `infinity` or `-infinity` as an interval
+  ("invalid input syntax for type interval") and returns on the newer one. The evidence of those 8 checks did not
+  show that error; an infinite interval reached another way, for example by subtracting infinite timestamps (on 16:
+  "cannot subtract infinite timestamps"), is reported without a cause.
+- Characters new in Unicode 16 are not among the values tried where the two unusual-argument differences not found
+  need them (8 of 10 found); such characters are tried only for a text that a routine passes to the functions listed
+  under Unusual values in the README.
+- Backslash-escaped strings (`E'…\'…'`) are not understood by the reading of a routine's text; `ON COMMIT DROP` is
+  read as a `COMMIT`; a `jsonb` scalar parameter gets text values.
+- On Oracle, Db2 and SQL Server sources the PostgreSQL target is not made read only without the options; only in an
+  upgrade run are both sides read only.
+- Oracle packages and their PostgreSQL targets still merge two schemas' routines of one name (which errs toward
+  leaving out).
+- Three older upgrade live tests of the repository assume PostgreSQL 16 against 18.
+- Only PostgreSQL 16.16, 17.12 and 18.7 were run. No managed service (RDS, Aurora) was run.
+
 ## Summary of the outcomes
 
 Version 0.1.0 was never judged accepted under the rules fixed beforehand. The acceptance runs ended FAIL,
@@ -783,6 +1020,19 @@ while confirming 5 of 5 new differences; the third check, on the final build of 
 third time (10 of 16, 62.5%). The owner then had the two agreement verdicts of routines and triggers renamed `NO
 DIFFERENCE IN n CALLS` and `NO DIFFERENCE IN n STATEMENTS`, the classes of the third check added, and no fourth check
 made before the release. What was built after the third check has not been checked independently.
+
+Version 0.4.0 met its planted marks from the second build on, by this route. The first build failed two of the five
+(U3, causes, 4 of 48; U5, accounting without the options, 55 of 70); after one fix round, in which the builder was
+told the classes of what had failed, the second build met all five (U1 50 of 50, U2 0, U3 38 of 50 or 76%, U4, U5 70
+of 70), and U3 so met is weaker evidence than a first-pass score. On the upgrade libraries estate the second build's
+two reported differences were false (the mark "reported differences stand" failed once), and the third build ran
+writes on the target without the options, all rolled back but moving two sequences; both were found by the lead
+before any independent check. The independent check of the fourth build found 35 of 36 reasons for leaving out true,
+0 of 31 entries with no difference broken by about 150 statements of its own, and a real difference out of the
+tool's reach. The fifth build broke no-regression on an Oracle source: it ran the statements of a trigger that
+commits, and only the commit guard stopped the commit. The sixth build, released, was measured by the lead (no
+verdict of 0.3.0 changed; 0 differences on the libraries estate; both sides read only without the options) and was
+not checked independently.
 
 ## Limits that remain
 
@@ -813,8 +1063,9 @@ made before the release. What was built after the third check has not been check
 - Copying rows works only into PostgreSQL. In the acceptance runs the ADempiere and Openbravo rows were loaded by the
   steps of the earlier tests and then checked by the verifier; AdventureWorks, and later the ADempiere example, used
   `--copy-rows`.
-- Db2 was tested as a source only on a small example of its own, not on an estate. PostgreSQL as a source, and Oracle
-  or SQL Server as a target, are implemented but were not run on any estate or example.
+- Db2 was tested as a source only on a small example of its own, not on an estate. PostgreSQL as a source was run
+  only against a PostgreSQL target (upgrade mode, 0.4.0); Oracle or SQL Server as a target are implemented but were
+  not run on any estate or example.
 - The Anthropic API proposer has run against the real API once, on a small sample, and no independent checker
   examined that run. On 2026-12-05, sqlverify 0.1.0 installed from PyPI was run with the Anthropic API proposer
   (model `claude-opus-5-5`) on five ADempiere functions that had shown no difference in the ordinary run. The model
@@ -847,6 +1098,20 @@ made before the release. What was built after the third check has not been check
   each routine is called in a fresh session state with no set-up call, and numbers of more than 38 significant digits
   are not passed: a difference that shows only in these ways is not reported. The
   comparison by effects was run only on Oracle AI Database 26ai Free to PostgreSQL 17.12, on the tests' fixtures, the
-  test application and the libraries estate, whose compared procedures write no table.
+  test application and the libraries estate, whose compared procedures write no table; and, in upgrade mode,
+  PostgreSQL to PostgreSQL on the two estates of 0.4.0.
+- Upgrades (0.4.0): the released build was not checked independently; the fourth build was. Only PostgreSQL 16.16,
+  17.12 and 18.7 were run, no managed service (RDS, Aurora). Dynamic SQL is never called, with or without the options
+  (27 of the 89 functions of the upgrade libraries estate); aggregates and window functions are listed as left out,
+  never compared; a trigger function that no trigger uses when the run is made (as pgmq creates its trigger at run
+  time) is compared nowhere, so a real difference in it (one was found by the independent checker) is not reported.
+  12 of the 50 planted checks carry no named cause. Characters new in Unicode 16 are not among the values tried where
+  two planted unusual-argument differences need them. Backslash-escaped strings (`E'…\'…'`) are not understood by
+  the reading of a routine's text, `ON COMMIT DROP` is read as a `COMMIT`, and a `jsonb` scalar parameter gets text
+  values. On Oracle, Db2 and SQL Server sources the PostgreSQL target is not made read only without the options.
+  Oracle packages and their PostgreSQL targets still merge two schemas' routines of one name (erring toward leaving
+  out). The planted marks were met only after the classes of the first build's failures were disclosed to the
+  builder.
 - Every figure in this document comes from these estates: three open-source applications with demonstration data,
-  four open-source libraries, and two estates written for the checks. None is a production system.
+  four open-source PL/SQL libraries, three open-source PostgreSQL libraries, and the estates written for the checks.
+  None is a production system.

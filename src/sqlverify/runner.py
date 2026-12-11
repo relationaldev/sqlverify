@@ -74,14 +74,14 @@ def _chosen(kind: str, name: str, s: Settings, res: dict) -> bool:
     return not why
 
 
-def _func_tables(cat: Catalog) -> dict:
+def _func_tables(cat: Catalog, engine: str = "") -> dict:
     """Tables a function reads, by the words of its source (for engines whose catalog does not record it)."""
     by_name = collections.defaultdict(set)
     for k in cat.tables:
         by_name[k[1]].add(k)
     out = {}
     for f in cat.functions:
-        ws = words(f.source)
+        ws = words(f.source, engine)
         out[f.key] = {k for w in ws for k in by_name.get(w, ())}
     return out
 
@@ -112,6 +112,11 @@ def run(src_ep: Endpoint, tgt_ep: Endpoint, s: Settings) -> dict[str, Any]:
     if s.effects:
         res["settings"]["compare_effects"] = {"source_is_a_copy": True, "max_rows": s.effects_max_rows}
     src_ep.time_zone = tgt_ep.time_zone = s.time_zone
+    if src_ep.engine == "postgres" and tgt_ep.engine == "postgres":
+        # upgrade mode: the source's reads at connecting run in a transaction declared READ ONLY and rolled back; so
+        # do the target's without the door (`_run`: the target's session is then read only as the source's is)
+        src_ep.read_only_source = True
+        tgt_ep.read_only_target = not s.effects
     try:
         src = connect(src_ep)
     except Exception as e:
@@ -132,6 +137,67 @@ def run(src_ep: Endpoint, tgt_ep: Endpoint, s: Settings) -> dict[str, Any]:
         from . import signoff
         signoff.finish(res, s)
     return res
+
+
+REFUSED = "writes data: the %s refused a write in the call's read-only transaction (%s)"
+
+
+def _refused(src: Engine, tgt: Engine | None = None) -> str:
+    """The reason of being left out when the PostgreSQL source, or in upgrade mode without the door the PostgreSQL
+    target, refused a write in a read-only transaction since the last time this was asked (`PostgresEngine.
+    refusals`, SQLSTATE 25006), else ''; the side named is the first that refused (the source when both did). The
+    refusal is never retried without READ ONLY: the object is listed as left out, "writes data", is not a
+    difference, and no further call of it is made on either side (`functions.refused`)."""
+    why = ""
+    for side, eng in (("source", src), ("target", tgt)):
+        got = getattr(eng, "refusals", None) if eng is not None else None
+        if got:
+            why = why or REFUSED % (side, got[0][:200])
+            del got[:]
+    return why
+
+
+def rows_held_identically(states: dict, tp: Pairing, scat: Catalog) -> int:
+    """The rows of the tables held identically, each row once: a table whose rows a parent held identically holds too
+    (a partition, a table that INHERITS: `PostgresEngine.catalog`'s `parents`, followed to the top) is not counted
+    again (its rows are in its parent's count)."""
+    parents = getattr(scat, "parents", None) or {}
+    same = {m for m, x in states.items() if x.status == rows.IDENTICAL}
+    total = 0
+    for m in same:
+        k = tp.pairs.get(m, (None, None))[0]
+        seen: set = set()
+        counted_above = False
+        while k in parents and k not in seen:
+            seen.add(k)
+            k = parents[k]
+            if tp.index_s.get(k) in same:
+                counted_above = True
+                break
+        if not counted_above:
+            total += states[m].rows[0]
+    return total
+
+
+def _view_denial(src: Engine, tgt: Engine, scat: Catalog) -> Any:
+    """Upgrade mode: a function giving the reasons a view of the PostgreSQL source must not be read (`pg_builtins`);
+    None otherwise."""
+    if not functions.is_upgrade(src, tgt):
+        return None
+    from . import pg_builtins
+    from .sources import closure
+    ucl = closure(scat, "postgres", pg_builtins.unit_reasons(scat))
+    return lambda text: pg_builtins.view_reasons(text, scat, ucl)
+
+
+def _cause_table(src: Engine, tgt: Engine) -> tuple[str, list]:
+    """The engine pair as the cause table names it, and the table: in upgrade mode with the causes of the changes
+    between the two major versions (`causes.upgrade_causes`)."""
+    pair_name, table = "%s>%s" % (src.engine, tgt.engine), causes.load()
+    if functions.is_upgrade(src, tgt):
+        table = table + causes.upgrade_causes(getattr(src, "major", 0), getattr(tgt, "major", 0),
+                                              getattr(src.ep, "time_zone", "UTC"))
+    return pair_name, table
 
 
 def _subset(cat: Catalog, schemas: list[str]) -> Catalog:
@@ -276,14 +342,32 @@ def _package_summary(psel: packages.Selection, res: dict) -> dict:
             "routines": routines}
 
 
+def apply_statement_timeouts(src: Engine, tgt: Engine) -> None:
+    """The session's statement time limit, set at connecting, made to follow --statement-timeout on every side that
+    sets one (a PostgreSQL side, whatever the other engine: `PostgresEngine.apply_statement_timeout`)."""
+    for eng in (src, tgt):
+        if hasattr(eng, "apply_statement_timeout"):
+            eng.apply_statement_timeout()  # type: ignore[attr-defined]
+
+
 def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settings, res: dict) -> None:
     for eng in (src, tgt):
         if hasattr(eng, "statement_timeout_s"):
             eng.statement_timeout_s = s.statement_timeout_s  # type: ignore[attr-defined]
+    apply_statement_timeouts(src, tgt)
     res["source"] = {"endpoint": src_ep.describe(), "engine": src.engine, "version": src.version,
                      "read_only": src.make_read_only(), "session": src.session}
     res["target"] = {"endpoint": tgt_ep.describe(), "engine": tgt.engine, "version": tgt.version,
                      "session": tgt.session}
+    if functions.is_upgrade(src, tgt) and not s.effects:
+        # upgrade mode without the door: the target's session is read only as the source's is (the same code path):
+        # every call and read in a transaction declared READ ONLY and rolled back, a write refused by the server
+        res["target"]["read_only"] = tgt.make_read_only("target")  # type: ignore[call-arg]
+    if functions.is_upgrade(src, tgt):
+        res["upgrade"] = {"engine": "postgres", "source_major": getattr(src, "major", 0),
+                          "target_major": getattr(tgt, "major", 0),
+                          "source_version_num": getattr(src, "version_num", 0),
+                          "target_version_num": getattr(tgt, "version_num", 0)}
     s_schemas = src_ep.schemas or src.default_schemas()
     t_schemas = _target_schemas(src, tgt, tgt_ep, s_schemas, s) if s_schemas else []
     if not s_schemas or not t_schemas:
@@ -342,7 +426,15 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     if s.copy_rows:
         if tgt.engine != "postgres":
             raise CannotRun("copying rows is implemented for a PostgreSQL target only")
-        copy_states = rows.copy_tables(src, tgt, scat, tcat, tp)
+        ro_target = getattr(tgt, "read_only_target", False)
+        if ro_target:  # --copy-rows writes the target's tables, as asked: the session is read only again after it
+            tgt.read_only = False  # type: ignore[attr-defined]
+            tgt.run("SET default_transaction_read_only = off")
+        try:
+            copy_states = rows.copy_tables(src, tgt, scat, tcat, tp)
+        finally:
+            if ro_target:
+                tgt.make_read_only("target")  # type: ignore[call-arg]
         tcat, tcat_all = _read_target(tgt, main, pkg_schemas)  # unchanged structure; read again for a clean state
     states = rows.verify_tables(src, tgt, scat, tcat, tp)
     for m, cs in copy_states.items():
@@ -353,7 +445,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     res["rows"] = {"mode": "copied from the source, then verified" if s.copy_rows else "verified",
                    "seconds": round(time.time() - t0, 1),
                    "summary": dict(collections.Counter(x.status for x in states.values())),
-                   "rows_held_identically": sum(x.rows[0] for x in states.values() if x.status == rows.IDENTICAL),
+                   "rows_held_identically": rows_held_identically(states, tp, scat),
                    "tables": [x.as_dict() for _, x in sorted(states.items())]}
     ok_tables = {m for m, x in states.items() if x.status == rows.IDENTICAL}
 
@@ -401,7 +493,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel, procs)
         finish_mapping()
         return
-    s_ftab, t_ftab = _func_tables(scat), _func_tables(tcat_all)
+    s_ftab, t_ftab = _func_tables(scat, src.engine), _func_tables(tcat_all, tgt.engine)
 
     def bad_tables(skey: tuple | None, tkey: tuple | None, extra: set = frozenset()) -> list[str]:
         read = set(extra)
@@ -419,8 +511,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                 bad.add("%s (%s)" % (m, states[m].status if m in states else "?"))
         return sorted(bad)
 
-    table = causes.load()
-    pair_name = "%s>%s" % (src.engine, tgt.engine)
+    pair_name, table = _cause_table(src, tgt)
     fpp = psel = None
     procs3: dict | None = None  # with the door: the standalone procedures without a counterpart (Unmatched objects)
     p3: dict = {}  # the run of phase 3 (its capturers and sequences), shared with the triggers
@@ -434,7 +525,8 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         for m in vp.ambiguous:
             res["left_out"].append({"kind": "view", "name": m, "reason": "the name occurs in more than one schema"})
         s_clock_views = _clock_views(src, scat, s_other())
-        t_clock_views = clock.reaching(tcat)[0]
+        t_clock_views = clock.reaching(tcat, tgt.engine)[0]
+        v_deny = _view_denial(src, tgt, scat)
         for m, (sk, tk) in sorted(vp.pairs.items()):
             if not _chosen("view", m, s, res):
                 continue
@@ -448,7 +540,17 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                 res["left_out"].append({"kind": "view", "name": m, "reason": "reads tables whose rows are not the "
                                         "same on both sides: %s" % ", ".join(bad[:10])})
                 continue
+            why = v_deny(sv.text) if v_deny is not None else []
+            if why:
+                res["left_out"].append({"kind": "view", "name": m, "reason": "not read on a PostgreSQL source "
+                                        "(default deny): %s" % "; ".join(why)})
+                continue
+            _refused(src, tgt)
             rec = views.compare_view(src, tgt, sv, tv, s.rules, sk in s_clock_views or tk in t_clock_views)
+            refused = _refused(src, tgt)
+            if refused:
+                res["left_out"].append({"kind": "view", "name": m, "reason": refused})
+                continue
             tolerance.mark_strict(rec)
             rec["name"] = m
             if vp.how.get(m, "same name") != "same name":
@@ -476,13 +578,13 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         cache: dict = {}
         identical_src = {k for k in scat.tables if tp.index_s.get(k) in ok_tables}
         mm: dict = {"fps": {}, "recs": {}, "kept": {}, "ctx": {}}  # filled only when the model mode is on
-        s_cu = clock.reaching(scat)[1] if src.engine != "oracle" else set()
-        t_cu = clock.reaching(tcat_all)[1]
+        s_cu = clock.reaching(scat, src.engine)[1] if src.engine != "oracle" else set()
+        t_cu = clock.reaching(tcat_all, tgt.engine)[1]
         for fp in eligible + psel.eligible:
             if not _chosen("function", fp.name, s, res):
                 continue
             fp.rules = s.rules
-            _clock_function(fp, src, scat, s_cu, s_other(), tcat_all, t_cu)
+            _clock_function(fp, src, scat, s_cu, s_other(), tcat_all, t_cu, tgt.engine)
             extra = {("t", k) for k in t_ftab.get(fp.tgt.key, set())}
             if fp.package:  # a package routine: the tables named by the texts it reaches
                 extra |= {("s", k) for k in fp.src_tables or set()}
@@ -508,12 +610,18 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                     "target": _fx.state_read_unset(tgt.engine, [("its own text", fp.tgt.source)], tcat_all)}
             fp.state_read = read if read["source"] or read["target"] else {}
             keep: dict | None = {} if s.model is not None else None
+            _refused(src, tgt)
             rec = functions.check_function(src, tgt, fp, tup, s.call_timeout_s, keep)
+            refused = _refused(src, tgt)
+            if refused:
+                res["left_out"].append({"kind": "function", "name": fp.name, "reason": refused})
+                continue
             tolerance.mark_strict(rec)
             rec["name"] = fp.name
             if not fp.package and fpp.how.get(fp.name, "same name") != "same name":
                 rec["paired_by"] = fpp.how[fp.name]
-            ctx = {"source_text": fp.src.source, "target_text": fp.tgt.source, "target_units": set(tcat.units)}
+            ctx = {"source_text": _with_config(fp.src.source, fp.src), "target_text": _with_config(fp.tgt.source, fp.tgt),
+                   "target_units": set(tcat.units)}
             ctx.update(_cause_context(src, scat, [fp.src.source, getattr(fp.src, "unit_text", "") or ""],
                                       [fp.tgt.source], [], []))
             _name(rec, ctx, pair_name, table)
@@ -541,9 +649,13 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         if s.effects and "procedures" in s.objects:  # procedures were paired: those without a counterpart
             procs3 = {"source_only": plan3.proc_source_only, "target_only": plan3.proc_target_only,
                       "t_taken": {rp.tgt.fn.key for rp in plan3.pairs}}
+        elif not s.effects:  # without the door: every procedure listed, by the name a door run gives it
+            _procedures_without_door(src, tgt, scat, tcat, fpp, psel, smap, mapping, s, res)
     # ---- phase 3: triggers, by the effects of statements run on their tables (with the door only)
     if s.effects and "triggers" in s.objects:
         called += _triggers_phase(src, tgt, scat, tcat, tcat_all, s, res, tp, ok_tables, bad_tables, p3)
+    elif not s.effects:  # without the door: every table's triggers listed, as a door run names them
+        _triggers_without_door(src, tgt, scat, tcat, tcat_all, s, res, tp, ok_tables)
     if called:
         t1 = time.time()
         after = rows.verify_tables(src, tgt, scat, tcat, tp, only=ok_tables)
@@ -598,12 +710,12 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
         idx = tp.index_s if side == "source" else tp.index_t
         return idx.get(k) or "%s.%s" % k
     run = effects.Run(src, tgt, scat, tcat_all, s.call_timeout_s, s.effects_max_rows, door, names)
-    pair_name, table = "%s>%s" % (src.engine, tgt.engine), causes.load()  # the cause table (`_name`)
+    pair_name, table = _cause_table(src, tgt)  # the cause table (`_name`)
     compared = 0
     started = False
     info: dict = {"door": bool(s.effects), "max_rows": s.effects_max_rows, "compared": 0, "runs": 0}
-    s_cu = clock.reaching(scat)[1] if src.engine != "oracle" else set()
-    t_cu = clock.reaching(tcat_all)[1]
+    s_cu = clock.reaching(scat, src.engine)[1] if src.engine != "oracle" else set()
+    t_cu = clock.reaching(tcat_all, tgt.engine)[1]
     for rp in plan.pairs:
         if not want.get(rp.kind, False) or not _chosen(rp.kind, rp.name, s, res):
             continue
@@ -614,7 +726,7 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
         for side, sd in (("s", rp.src), ("t", rp.tgt)):
             ws: set = set()
             for _, text in sd.texts:
-                ws |= words(text)
+                ws |= words(text, (src if side == "s" else tgt).engine)
             cat = scat if side == "s" else tcat
             extra |= {(side, k) for k in cat.tables if k[1] in ws}
         bad = bad_tables(None, None, extra)
@@ -638,7 +750,7 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
             # aside instead (effects.set_aside), and its values are then stable
             fpx = functions.FnPair(rp.name, rp.src.fn, rp.tgt.fn)
             fpx.package, fpx.clock_note = rp.package, rp.fp.clock_note
-            _clock_function(fpx, src, scat, s_cu, s_other(), tcat_all, t_cu)
+            _clock_function(fpx, src, scat, s_cu, s_other(), tcat_all, t_cu, tgt.engine)
             rp.volatile, rp.clock_note = fpx.volatile, fpx.clock_note
         if rp.mode == effects.EFFECTS and not started:
             run.sequences_start()
@@ -656,6 +768,7 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
                                      [t for _, t in rp.tgt.texts], wcols,
                                      functions.MAX_PER_SOURCE if rp.mode == effects.EFFECTS else
                                      functions.MAX_PER_SOURCE_FUNCTION)
+        _refused(src, tgt)
         try:
             rec = effects.compare_routine(run, rp, tup, s.rules)
         except effects.TransactionEscaped as e:
@@ -666,9 +779,14 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
             raise CannotRun("the guard stopped the run: %s. Sequences that moved during the run: %s" % (
                 e, "; ".join("%s %s (before %s, now %s)" % (m["side"], m["sequence"], m["before"], m.get("after"))
                              for m in moved) or "none")) from e
+        refused = _refused(src, tgt)  # a call without the door (outputs, rows) that a read-only side refused
+        if refused:
+            res["left_out"].append(dict(lo, reason=refused))
+            continue
         rec["name"] = rp.name
         s_texts, t_texts = [t for _, t in rp.src.texts], [t for _, t in rp.tgt.texts]
-        ctx = {"source_text": "\n".join(s_texts), "target_text": "\n".join(t_texts), "target_units": set(tcat.units)}
+        ctx = {"source_text": _with_config("\n".join(s_texts), rp.src.fn),
+               "target_text": _with_config("\n".join(t_texts), rp.tgt.fn), "target_units": set(tcat.units)}
         ctx.update(_cause_context(src, scat, s_texts, t_texts, s_cols, t_cols))
         _name(rec, ctx, pair_name, table)
         if rp.mode == effects.EFFECTS:
@@ -705,6 +823,63 @@ def _plan_procedures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, fpp
             "source_only": sum(x["reason"] == "no counterpart on the target" for x in pp["left_out"]),
             "target_only": len(pp["target_only"]), "left_out": len(pp["left_out"]),
             "door": bool(s.effects)}, pp
+
+
+NO_DOOR = "compared only with --compare-effects and --source-is-a-copy, which were not given"
+
+
+def _procedures_without_door(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, fpp: Pairing, psel: Any,
+                             smap: dict, mapping: Any, s: Settings, res: dict) -> None:
+    """A run without the door: every standalone procedure of the source in left_out, by the name a run with the door
+    gives it (`effects.pair_procedures`, the mapping file read, not marked), with a reason that names the two options;
+    one without a counterpart keeps that reason first. Nothing is called; no finding changes."""
+    from . import effects
+    claimed = {(x[0], x[1]) for x in getattr(psel, "claimed", set()) or set()}
+    pp = effects.pair_procedures(src.engine, tgt.engine, scat, tcat, fpp, smap, mapping, apply_mapping=False,
+                                 claimed=claimed)
+    listed = {x["name"] for x in res["left_out"] if x.get("kind") == "procedure"}
+    for m, sf, tf, how in pp["pairs"]:
+        if m in listed or not _chosen("procedure", m, s, res):
+            continue
+        res["left_out"].append({"kind": "procedure", "name": m, "source": sf.qualified, "target": tf.qualified,
+                                "reason": "a procedure: %s" % NO_DOOR})
+    for x in pp["left_out"]:
+        if x["name"] in listed or not _selected(x["name"], s):
+            continue
+        res["left_out"].append(dict(x, reason="%s; a procedure is %s" % (x["reason"], NO_DOOR)))
+
+
+def _triggers_without_door(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings,
+                           res: dict, tp: Pairing, ok_tables: set) -> None:
+    """A run without the door: every table's triggers in left_out, by table and event as a run with the door names
+    them (`triggers.plan`), with a reason that names the two options (an entry the door would leave out keeps its
+    reason first). The catalogs' triggers are read; no statement is run; no finding changes. Engines whose triggers
+    the tool does not read (comparing by effects not implemented) list nothing, as before."""
+    from . import triggers
+    if not (getattr(src, "supports_effects", False) and getattr(tgt, "supports_effects", False)):
+        return
+    try:
+        for eng, cat in ((src, scat), (tgt, tcat_all)):
+            if not cat.effects_read:
+                eng.effects_catalog(cat)
+        if tcat is not tcat_all:
+            tcat.triggers, tcat.facts, tcat.sequences = tcat_all.triggers, tcat_all.facts, tcat_all.sequences
+            tcat.other_triggers = tcat_all.other_triggers
+        plan = triggers.plan(src, tgt, scat, tcat, tp, ok_tables)
+    except Exception as e:  # only a list: a failed catalog read must not cost the run its findings; reported
+        log.warning("triggers not listed without the door: %s", e)
+        res["could_not"].append("list the triggers without the door (%s): %s" % (NO_DOOR, str(e)[:300]))
+        return
+    for x in plan.left_out:
+        if _selected(x["name"], s):
+            res["left_out"].append(dict(x, reason="%s; triggers are %s" % (x["reason"], NO_DOOR)))
+    for e in plan.entries:
+        if not _chosen("trigger", e.name, s, res):
+            continue
+        res["left_out"].append({"kind": "trigger", "name": e.name, "source": "%s.%s" % e.skey,
+                                "target": "%s.%s" % e.tkey,
+                                "reason": "the statements that fire the triggers of this table and event are %s" %
+                                          NO_DOOR})
 
 
 TRIGGER_LIMITS = [
@@ -748,7 +923,7 @@ def _triggers_phase(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat
         return idx.get(k) or "%s.%s" % k
     run = p3.get("run") or effects.Run(src, tgt, scat, tcat_all, s.call_timeout_s, s.effects_max_rows, True, names)
     started = p3.get("started", False)
-    pair_name, table = "%s>%s" % (src.engine, tgt.engine), causes.load()  # the cause table (`_name`)
+    pair_name, table = _cause_table(src, tgt)  # the cause table (`_name`)
     compared = 0
     for e in plan.entries:
         if not _chosen("trigger", e.name, s, res):
@@ -781,7 +956,9 @@ def _triggers_phase(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat
                 ex, "; ".join("%s %s (before %s, now %s)" % (m["side"], m["sequence"], m["before"], m.get("after"))
                               for m in run.sequences_moved()) or "none")) from ex
         s_texts, t_texts = [t for _, t in e.s_texts], [t for _, t in e.t_texts]
-        ctx = {"source_text": "\n".join(s_texts), "target_text": "\n".join(t_texts), "target_units": set(tcat.units)}
+        ctx = {"source_text": "\n".join(s_texts) + _trigger_configs(scat, e.s_trigs),
+               "target_text": "\n".join(t_texts) + _trigger_configs(tcat_all, e.t_trigs),
+               "target_units": set(tcat.units)}
         ctx.update(_cause_context(  # the trigger's table and every table its statements can write
             src, scat, s_texts, t_texts,
             scales.column_types(scat, list(dict.fromkeys([e.skey] + [t.key for t in e.s_tables]))),
@@ -806,13 +983,13 @@ def _clock_views(src: Engine, scat: Catalog, other: set) -> set:
     """The source's views that reach a clock or a random value: on Oracle routine by routine through its packages
     (`packages.ClockReach`), elsewhere by the units their texts name (`clock.reaching`)."""
     if src.engine != "oracle":
-        return clock.reaching(scat)[0]
+        return clock.reaching(scat, src.engine)[0]
     cr = packages.clock_reach(scat, other)
     return {k for k in scat.views if cr.view(k)}
 
 
 def _clock_function(fp: functions.FnPair, src: Engine, scat: Catalog, s_cu: set, other: set, tcat_all: Catalog,
-                    t_cu: set) -> None:
+                    t_cu: set, tgt_engine: str = "") -> None:
     """Whether a function is variable by nature (fp.volatile) and the note that says why (fp.clock_note): its source
     text reaches a clock or a random value, read routine by routine on Oracle (a package routine's reading is made when
     its package is read: `packages.select`), or its target text does (PostgreSQL: each function has its own text)."""
@@ -822,8 +999,8 @@ def _clock_function(fp: functions.FnPair, src: Engine, scat: Catalog, s_cu: set,
     elif src.engine == "oracle":
         note = packages.clock_note(*packages.clock_reach(scat, other).text(own, fp.src.name))
     else:
-        note = clock.NOTE if clock.function_reaches(own, s_cu, scat.units, fp.src.name.lower()) else ""
-    tgt = clock.function_reaches(fp.tgt.source, t_cu, tcat_all.units, fp.tgt.name.lower())
+        note = clock.NOTE if clock.function_reaches(own, s_cu, scat.units, fp.src.name.lower(), src.engine) else ""
+    tgt = clock.function_reaches(fp.tgt.source, t_cu, tcat_all.units, fp.tgt.name.lower(), tgt_engine)
     if tgt and not note:
         note = clock.NOTE + "; found in the target's text or a function it calls"
     fp.volatile, fp.clock_note = bool(note), note
@@ -841,6 +1018,19 @@ def _cause_context(src: Engine, scat: Catalog, s_texts: list, t_texts: list, s_c
             bool(getattr(src, "multibyte", False)),
             "source_numeric": scales.declarations(s_texts + s_cols),
             "target_numeric": scales.declarations(t_texts + t_cols)}
+
+
+def _trigger_configs(cat: Catalog, trigs: list) -> str:
+    """The own settings of the trigger functions of a table's triggers (PostgreSQL), as `_with_config` adds them."""
+    names = {getattr(t, "function", "") for t in trigs} - {""}
+    return "".join(_with_config("", f) for f in cat.functions if f.name.lower() in names)
+
+
+def _with_config(text: str, fn: Any) -> str:
+    """A routine's text with its own settings (PostgreSQL's SET clause, proconfig: "SET TimeZone=Asia/Kolkata"), as
+    the cause rules read it: a setting the routine runs under is part of its behaviour."""
+    conf = getattr(fn, "config", None) or []
+    return text + "".join("\nSET %s" % c for c in conf)
 
 
 def _name(rec: dict, ctx: dict, pair_name: str, table: list) -> None:

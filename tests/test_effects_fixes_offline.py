@@ -185,3 +185,38 @@ def test_the_calls_of_a_routine_are_shared_among_the_sources_of_their_values() -
     assert got[-1]["tid"] == "n0" and [t["tid"] for t in made] == sorted([t["tid"] for t in made],
                                                                          key=lambda x: int(x[1:]))
     assert effects.choose_tuples(tool, effects.OUTPUTS) == tool
+
+
+# ---------------------------------------------------------------- without the door: procedures and triggers listed
+
+def test_without_the_door_every_procedure_is_listed_by_its_door_name() -> None:
+    s, t = _cats()
+    eng_s, eng_t = SimpleNamespace(engine="oracle"), SimpleNamespace(engine="postgres")
+    res: dict = {"left_out": [], "not_selected": []}
+    runner._procedures_without_door(eng_s, eng_t, s, t, pair([], [], ["APP"], ["app"]), None, {}, None,
+                                    runner.Settings(), res)
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    assert left["p_one"] == "a procedure: " + runner.NO_DOOR
+    assert left["p_gone"].startswith("no counterpart on the target; a procedure is " + runner.NO_DOOR)
+    assert "--compare-effects and --source-is-a-copy" in runner.NO_DOOR
+    res2: dict = {"left_out": [], "not_selected": []}
+    runner._procedures_without_door(eng_s, eng_t, s, t, pair([], [], ["APP"], ["app"]), None, {}, None,
+                                    runner.Settings(exclude=["one"]), res2)
+    assert "p_one" not in {x["name"] for x in res2["left_out"]}  # --exclude still applies
+
+
+def test_without_the_door_a_failed_trigger_catalog_read_costs_nothing_else() -> None:
+    class Broken:
+        engine = "oracle"
+        supports_effects = True
+
+        def effects_catalog(self, cat: Catalog) -> None:
+            raise RuntimeError("ORA-00942: table or view does not exist")
+    s, t = _cats()
+    res: dict = {"left_out": [], "could_not": []}
+    runner._triggers_without_door(Broken(), Broken(), s, t, t, runner.Settings(), res, None, set())
+    assert res["left_out"] == [] and "ORA-00942" in res["could_not"][0]
+    res = {"left_out": [], "could_not": []}  # an engine whose triggers are not read: nothing, as before
+    runner._triggers_without_door(SimpleNamespace(engine="mssql"), Broken(), s, t, t, runner.Settings(), res, None,
+                                  set())
+    assert res == {"left_out": [], "could_not": []}

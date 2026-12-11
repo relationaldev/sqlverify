@@ -7,8 +7,9 @@ literals emptied, on each engine separately; either engine's source decides):
   view, function, procedure or trigger;
 - dynamic SQL (EXECUTE IMMEDIATE, DBMS_SQL, PL/pgSQL EXECUTE, T-SQL EXEC of a string or sp_executesql): what it runs
   cannot be read before a call, so the function is left out and counted apart;
-- a function that names (as a word) another unit of its engine that changes data or runs dynamic SQL inherits the
-  reason, to any depth.
+- a function that calls another unit of its engine that changes data or runs dynamic SQL inherits the reason, to any
+  depth; a call is read where the unit's name stands in call position, never where it is a word of the grammar
+  (DELETE FROM, CREATE TABLE: `Units`).
 """
 from __future__ import annotations
 
@@ -47,12 +48,46 @@ DYNAMIC = {
 }
 
 
-def clean(src: str) -> str:
-    """Comments removed, string literals emptied, lower case."""
+# a PostgreSQL dollar quote's opening tag: $$ or $tag$ (a tag is an identifier without $), never inside a word ($1, a
+# parameter, and v$session, an Oracle name, are none)
+_DOLLAR = re.compile(r"\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$")
+# a dollar-quoted string that is code, not a literal: the body of CREATE FUNCTION or PROCEDURE (after AS) and of DO
+_BODY_AS = re.compile(r"(?<![\w$])as\s*$")
+_BODY_DO = re.compile(r"(?:^|[^\w$.])do(?:\s+language\s+[\w\"]+)?\s*$")
+_CREATE_ROUTINE = re.compile(r"\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\b")
+
+
+def _dollar_body(before: str) -> bool:
+    """Whether a dollar-quoted string that follows `before` (the cleaned text so far) is the body of a routine or of
+    a DO block: code, read as such; any other is a literal."""
+    st = before[before.rfind(";") + 1:]
+    if _BODY_DO.search(st):
+        return True
+    return bool(_BODY_AS.search(st) and _CREATE_ROUTINE.search(st))
+
+
+def clean(src: str, engine: str = "") -> str:
+    """Comments removed, string literals emptied, lower case. engine: the engine whose text it is. On PostgreSQL
+    (engine "postgres") only, a dollar-quoted string ($$...$$, $tag$...$tag$) is a literal, emptied like any other,
+    whatever it holds (a quote, another tag); one that is the body of CREATE FUNCTION or PROCEDURE (after AS) or of DO
+    is code: its own text is read (cleaned the same way, so that a string inside it is a literal). On every other
+    engine a $ is a character of the text: in Oracle text $$name is an inquiry directive and $if, $then, $elsif, $else,
+    $end, $error those of conditional compilation, so every branch is read as code."""
     s = re.sub(r"(?s)/\*.*?\*/", " ", src or "")
+    dollars = engine == "postgres"
     out, i, n = [], 0, len(s)
     while i < n:
         ch = s[i]
+        if dollars and ch == "$" and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_$")):
+            m = _DOLLAR.match(s, i)
+            j = s.find(m.group(0), m.end()) if m else -1
+            if m and j >= 0:
+                if _dollar_body("".join(out).lower()):
+                    out.append(" " + clean(s[m.end():j], engine) + " ")
+                else:
+                    out.append("''")
+                i = j + len(m.group(0))
+                continue
         if ch == "'":
             j = i + 1
             while j < n:
@@ -79,7 +114,7 @@ HEADER = re.compile(r"^\s*create\s+(or\s+(replace|alter)\s+)?(editionable\s+)?(f
 
 def direct_reasons(src: str, engine: str) -> list[str]:
     # the statement that created the unit (SQL Server and Db2 keep it with the source) is not a change of data
-    c = HEADER.sub(" ", clean(src), count=1)
+    c = HEADER.sub(" ", clean(src, engine), count=1)
     out = [name for name, pat in CHANGE if re.search(pat, c)]
     out += ["%s, which acts outside the call" % name for name, pat in OUTSIDE.get(engine, []) if re.search(pat, c)]
     if re.search(DYNAMIC.get(engine, DYNAMIC["oracle"]), c):
@@ -87,12 +122,229 @@ def direct_reasons(src: str, engine: str) -> list[str]:
     return out
 
 
-def closure(units: dict[str, str], engine: str, extra: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
-    """units: lower-case name -> source. Returns name -> reasons, following calls to other units to any depth. extra:
-    reasons of a unit's own text found elsewhere (Oracle: `builtins.unit_reasons`, calls outside the application)."""
-    direct = {n: direct_reasons(s, engine) + list((extra or {}).get(n, [])) for n, s in units.items()}
-    words = {n: set(re.findall(r"[a-z_][a-z0-9_$#]*", clean(s))) for n, s in units.items()}
-    calls = {n: sorted((words[n] & set(units)) - {n}) for n in units}
+# ---------------------------------------------------------------- which units a text calls
+
+# PostgreSQL's reserved keywords and the keywords that cannot name a function (pg_get_keywords(), categories R and C,
+# PostgreSQL 18): written unquoted before "(", they are its grammar (IN (...), VALUES (...), EXISTS (...),
+# COALESCE(...)), never a call of an application routine
+PG_GRAMMAR = frozenset((
+    "all analyse analyze and any array as asc asymmetric both case cast check collate column constraint create "
+    "current_catalog current_date current_role current_time current_timestamp current_user default deferrable desc "
+    "distinct do else end except false fetch for foreign from grant group having in initially intersect into lateral "
+    "leading limit localtime localtimestamp not null offset on only or order placing primary references returning "
+    "select session_user some symmetric system_user table then to trailing true union unique user using variadic "
+    "when where window with "
+    "between bigint bit boolean char character coalesce dec decimal exists extract float greatest grouping inout int "
+    "integer interval json json_array json_arrayagg json_exists json_object json_objectagg json_query json_scalar "
+    "json_serialize json_table json_value least merge_action national nchar none normalize nullif numeric out overlay "
+    "position precision real row setof smallint substring time timestamp treat trim values varchar xmlattributes "
+    "xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable").split())
+# the words a statement or a clause begins with, on every engine: written without "(" after them (DELETE FROM,
+# CREATE TABLE, INSERT INTO, UPDATE x SET, SELECT), or before a "(" of the grammar (VALUES (, IN (, EXISTS (), they
+# are never a call of a routine of that name
+SQL_WORDS = PG_GRAMMAR | frozenset((
+    "delete insert update merge alter drop truncate replace set declare begin exec execute call return returns raise "
+    "commit rollback savepoint open close exit loop if elsif while goto cursor type record exception pragma comment "
+    "perform revoke rename lock nvl decode").split())
+# before a name and its "(", what makes it no call on PostgreSQL: a cast (x::numeric(10, 2)), a name the statement
+# creates, drops, alters or fills (CREATE TABLE t (, INSERT INTO t (, EXECUTE FUNCTION f(), DROP FUNCTION f(, REFERENCES
+# t (, COPY t (), an alias's column list (AS t(a, b)), a common table expression's (WITH q(a) AS)
+_PG_NOT_CALL_BEFORE = re.compile(r"(?:::|(?<![\w$])(?:into|table|function|procedure|routine|trigger|references|type|"
+                                 r"view|sequence|domain|index|aggregate|operator|copy|as|exists|only|with|"
+                                 r"recursive))\s*$")
+_PG_INDEX_ON = re.compile(r"(?<![\w$])on\s+(?:only\s+)?$")
+# clause words of the grammar that PostgreSQL does not reserve, followed by "(" only where the text before says so
+_PG_CLAUSE = {"filter": r"\)\s*$", "over": r"\)\s*$", "include": r"\)\s*$", "group": r"(?<![\w$])within\s+$",
+              "key": r"(?<![\w$])(?:primary|foreign)\s+$", "conflict": r"(?<![\w$])on\s+$",
+              "range": r"(?<![\w$])by\s+$", "list": r"(?<![\w$])by\s+$", "hash": r"(?<![\w$])by\s+$"}
+_PG_IDENT = r'"[^"]+"|[a-z_][a-z0-9_$]*'
+_PG_CALL = re.compile(r'(?<![\w$."])(?:(%s)\s*\.\s*)?(?:(%s)\s*\.\s*)?(%s)\s*\(' % (_PG_IDENT, _PG_IDENT, _PG_IDENT))
+_PG_ATTRIBUTE = re.compile(r'(?<![\w$."])(%s)\s*\.\s*(%s)(?![\w$"])(?!\s*[.(])' % (_PG_IDENT, _PG_IDENT))
+_WORD_AT = re.compile(r'"?([a-z_][a-z0-9_$#]*)"?')
+
+
+def _unq(name: str) -> str:
+    return name[1:-1] if name.startswith('"') else name
+
+
+def _search_path(fn: object) -> list[str] | None:
+    """The schemas of a PostgreSQL routine's own SET search_path, lower case; None without one."""
+    for c in getattr(fn, "config", None) or []:
+        k, _, v = str(c).partition("=")
+        if k.strip().lower() == "search_path":
+            return [x.strip().strip('"').lower() for x in v.split(",") if x.strip()]
+    return None
+
+
+class Units:
+    """The units of one side (functions, procedures, packages, by name) and which of them a text calls.
+
+    A unit is keyed by its lower-case name. On PostgreSQL a unit holds every routine of one name in one schema (its
+    overloads together); when two schemas read hold routines of the same name, each is keyed `schema.name`, so that
+    the two are never taken for one another. A text calls a unit (`calls`):
+      - PostgreSQL: where the unit's name stands in call position, followed by "(" (qualified with the unit's schema
+        or not), and is not a word of the grammar there: a reserved keyword or one that cannot name a function
+        written unquoted (PG_GRAMMAR), a name the statement creates, drops or fills, a cast, an alias's columns
+        (`_PG_NOT_CALL_BEFORE`), a clause such as FILTER ( or ON CONFLICT ( (`_PG_CLAUSE`). A routine called in
+        attribute notation (x.f for f(x), a routine of one parameter of a composite type) counts too. An unqualified
+        name that two schemas hold reaches the routines of the schemas of its search path (the routine's own SET
+        search_path, else the schemas read and public, as the tool's session has it) that hold it, else all of them;
+      - other engines (where a routine may be called without parentheses): where the name stands as a word, except
+        a word of the grammar (SQL_WORDS) in its place: not followed by "(", or before a "(" that the grammar itself
+        takes (VALUES (, IN (); a quoted name is always the unit's.
+    """
+
+    def __init__(self, src: object, engine: str):
+        self.engine = engine
+        self.texts: dict[str, str] = {}
+        self.paths: dict[str, list[str] | None] = {}
+        self.schema_of: dict[str, str] = {}  # key -> its schema, where known
+        self.by_name: dict[str, list[str]] = {}  # name -> keys
+        self.attribute: set[str] = set()  # names of routines callable in attribute notation (PostgreSQL)
+        if isinstance(src, dict):
+            units, fns, self.schemas = src, [], []
+        else:
+            units = getattr(src, "units", None) or {}
+            fns = list(getattr(src, "functions", None) or []) if engine == "postgres" else []
+            self.schemas = [s.lower() for s in (getattr(src, "schemas", None) or [])]
+        self.known = bool(fns)  # the routines (and their parameters) are known, not only their texts
+        held: dict[str, set] = {}
+        for f in fns:
+            held.setdefault(f.name.lower(), set()).add(f.schema.lower())
+        for f in fns:
+            n, s = f.name.lower(), f.schema.lower()
+            k = n if len(held[n]) == 1 else "%s.%s" % (s, n)
+            if k not in self.texts:
+                self.by_name.setdefault(n, []).append(k)
+                self.schema_of[k] = s
+                # one schema: the unit as the catalog made it; two or more: the routines of each schema apart
+                self.texts[k] = units.get(n, "") if k == n and n in units else ""
+                self.paths[k] = None
+            if k != n or n not in units:
+                self.texts[k] += "\n" + (f.source or "")
+            p = _search_path(f)
+            if p is not None:
+                self.paths[k] = (self.paths[k] or []) + [x for x in p if x not in (self.paths[k] or [])]
+            ins = [x for x in f.params if x.mode in ("IN", "IN/OUT", "i", "b")]
+            if len(ins) == 1 and _composite(ins[0]):
+                self.attribute.add(n)
+        for n, t in units.items():  # units the routines did not give (another engine, a catalog made by hand)
+            if n not in self.by_name:
+                self.by_name[n] = [n]
+                self.texts[n] = t
+                self.paths[n] = None
+
+    def key(self, fn: object) -> str:
+        """The key of a routine's unit."""
+        return self.key_of(getattr(fn, "name", ""), getattr(fn, "schema", ""))
+
+    def key_of(self, name: str, schema: str = "") -> str:
+        n = (name or "").lower()
+        keys = self.by_name.get(n, [n])
+        if len(keys) == 1:
+            return keys[0]
+        return "%s.%s" % ((schema or "").lower(), n)
+
+    def calls(self, text: str, own: str = "") -> list[str]:
+        """The keys of the units a text calls (see the class text), in order; own: the key of the unit whose text it
+        is (its search path; it is not listed)."""
+        c = clean(text, self.engine)
+        found: list[str] = []
+        if self.engine == "postgres":
+            path = self.paths.get(own) or (self.schemas + ["public"])
+            for m in _PG_CALL.finditer(c):
+                quals = [_unq(x) for x in (m.group(1), m.group(2)) if x]
+                raw = m.group(3)
+                name = _unq(raw)
+                if name not in self.by_name:
+                    continue
+                if not raw.startswith('"') and (name in PG_GRAMMAR or not self._pg_call_here(c, m.start(), name)):
+                    continue
+                found += self._resolve(name, quals[-1] if quals else "", path)
+            for m in _PG_ATTRIBUTE.finditer(c):
+                q, name = _unq(m.group(1)), _unq(m.group(2))
+                # without the routines' parameters (a dict of texts) every unit may be called so
+                if (name in self.attribute or not self.known) and name in self.by_name and q not in self.schemas \
+                        and not self._pg_qualifies(q, name):
+                    found += self._resolve(name, "", path)
+        else:
+            for m in _WORD_AT.finditer(c):
+                name = m.group(1)
+                if name not in self.by_name:
+                    continue
+                if m.group(0).startswith('"') or name not in SQL_WORDS:
+                    found += self.by_name[name]
+                    continue
+                # a word of the grammar: a call only before a "(" the grammar does not take, never as a member (x.delete)
+                if re.match(r"\s*\(", c[m.end():]) and name not in PG_GRAMMAR and \
+                        not (m.start() > 0 and c[m.start() - 1] == "."):
+                    found += self.by_name[name]
+        out: list[str] = []
+        for k in found:
+            if k != own and k not in out:
+                out.append(k)
+        return out
+
+    def _pg_qualifies(self, q: str, name: str) -> bool:
+        return any(self.schema_of.get(k) == q for k in self.by_name.get(name, []))
+
+    def _resolve(self, name: str, qual: str, path: list[str]) -> list[str]:
+        keys = self.by_name[name]
+        if qual:
+            hit = [k for k in keys if self.schema_of.get(k, qual) == qual]
+            return hit
+        if len(keys) == 1:
+            return keys
+        on_path = [k for k in keys if self.schema_of.get(k) in path]
+        return on_path or keys
+
+    @staticmethod
+    def _pg_call_here(c: str, start: int, name: str) -> bool:
+        before = c[max(0, start - 200):start]
+        if _PG_NOT_CALL_BEFORE.search(before):
+            return False
+        if _PG_INDEX_ON.search(before) and re.search(r"\bindex\b", c[c.rfind(";", 0, start) + 1:start]):
+            return False
+        pat = _PG_CLAUSE.get(name)
+        return not (pat and re.search(pat, before))
+
+    def reach(self, key: str) -> list[str]:
+        """The keys of the units a unit calls, to any depth (itself first)."""
+        out, i = [key], 0
+        while i < len(out):
+            for k in self.calls(self.texts.get(out[i], ""), out[i]):
+                if k not in out:
+                    out.append(k)
+            i += 1
+        return out
+
+    def graph(self) -> dict[str, list[str]]:
+        """Every unit's key -> the keys of the units its text calls."""
+        return {k: sorted(self.calls(t, k)) for k, t in self.texts.items()}
+
+
+def _composite(p: object) -> bool:
+    """A PostgreSQL parameter whose type may be a row (a table's, a composite type's, record): a routine of that one
+    parameter can be called as x.f."""
+    cast = (getattr(p, "cast_type", "") or "").lower()
+    typ = (getattr(p, "type", "") or "").lower().strip()
+    if cast:
+        return not cast.startswith("pg_catalog.") or cast == "pg_catalog.record"
+    return typ == "record" or ("." in typ and not typ.startswith("pg_catalog."))
+
+
+def units_of(src: object, engine: str) -> Units:
+    """The units of a catalog (or of a dict name -> text) and their calls (`Units`)."""
+    return src if isinstance(src, Units) else Units(src, engine)
+
+
+def closure(units: object, engine: str, extra: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    """units: a catalog, or lower-case name -> source (`Units`). Returns unit key -> reasons, following the calls to
+    other units (`Units.calls`) to any depth. extra: reasons of a unit's own text found elsewhere (Oracle:
+    `builtins.unit_reasons`, calls outside the application; a PostgreSQL source: `pg_builtins.unit_reasons`)."""
+    u = units_of(units, engine)
+    direct = {n: direct_reasons(s, engine) + list((extra or {}).get(n, [])) for n, s in u.texts.items()}
+    calls = u.graph()
     memo: dict[str, list[str]] = {}
 
     def go(n: str, stack: frozenset) -> list[str]:
@@ -107,7 +359,7 @@ def closure(units: dict[str, str], engine: str, extra: dict[str, list[str]] | No
                 rs.append("calls %s (%s)" % (m, "; ".join(sorted(set(sub)))[:200]))
         memo[n] = rs
         return rs
-    return {n: go(n, frozenset()) for n in units}
+    return {n: go(n, frozenset()) for n in u.texts}
 
 
 # The engines' own catalogs, as a function's source names them (comments removed, string literals emptied, lower
@@ -123,7 +375,11 @@ _ORA_DICT = (r"(?:user|all|dba|cdb)_(?:tables|tab_columns|tab_cols|tab_comments|
              r"|dictionary|dict_columns|nls_session_parameters|nls_database_parameters|nls_instance_parameters|"
              r"session_roles|session_privs|database_properties|global_name|product_component_version|"
              r"role_role_privs|role_sys_privs|role_tab_privs")
-_PG_CAT = (r"pg_catalog|information_schema|pg_stat(?:io)?_[a-z0-9_]+|pg_get_(?:constraintdef|viewdef|functiondef|"
+# PostgreSQL: a relation of the catalog (pg_class, ..., a view of information_schema) or a function that reads one;
+# a name qualified with pg_catalog (an operator such as OPERATOR(pg_catalog.||), a function such as pg_catalog.upper,
+# a type such as pg_catalog.text) reads no catalog, nor does a domain or a helper function of information_schema
+_PG_CAT = (r"information_schema\"?\s*\.\s*\"?(?!(?:cardinal_number|character_data|sql_identifier|time_stamp|yes_or_no)"
+           r"\b|_pg_)[a-z_][a-z0-9_]*|pg_stat(?:io)?_[a-z0-9_]+|pg_get_(?:constraintdef|viewdef|functiondef|"
            r"indexdef|triggerdef|ruledef|expr|serial_sequence|userbyid|function_arguments|function_result)|"
            r"pg_(?:class|proc|namespace|attribute|attrdef|constraint|index|indexes|type|depend|description|views|"
            r"tables|roles|user|authid|auth_members|database|settings|trigger|sequence|sequences|inherits|matviews|"
@@ -146,22 +402,23 @@ def catalogs_named(src: str, engine: str) -> list[str]:
     pat = CATALOG.get(engine)
     if not pat:
         return []
-    c = HEADER.sub(" ", clean(src), count=1)
+    c = HEADER.sub(" ", clean(src, engine), count=1)
     out: list[str] = []
     for m in re.finditer(pat, c):
-        name = re.sub(r"[\s\[\]]", "", m.group(0))
+        name = re.sub(r"[\s\[\]\"]", "", m.group(0))
         name = name.upper() if engine in ("oracle", "db2") else name
         if name not in out:
             out.append(name)
     return out
 
 
-def catalog_closure(units: dict[str, str], engine: str) -> dict[str, list[str]]:
-    """units: lower-case name -> source. Returns name -> the catalogs of the engine the unit reads, directly or through
-    the units it calls (named as words), to any depth: 'USER_CONSTRAINTS', 'calls f (USER_CONSTRAINTS)'."""
-    direct = {n: catalogs_named(s, engine) for n, s in units.items()}
-    wds = {n: set(re.findall(r"[a-z_][a-z0-9_$#]*", clean(s))) for n, s in units.items()}
-    calls = {n: sorted((wds[n] & set(units)) - {n}) for n in units}
+def catalog_closure(units: object, engine: str) -> dict[str, list[str]]:
+    """units: a catalog, or lower-case name -> source (`Units`). Returns unit key -> the catalogs of the engine the
+    unit reads, directly or through the units it calls (`Units.calls`), to any depth: 'USER_CONSTRAINTS', 'calls f
+    (USER_CONSTRAINTS)'."""
+    u = units_of(units, engine)
+    direct = {n: catalogs_named(s, engine) for n, s in u.texts.items()}
+    calls = u.graph()
     memo: dict[str, list[str]] = {}
 
     def go(n: str, stack: frozenset) -> list[str]:
@@ -176,11 +433,12 @@ def catalog_closure(units: dict[str, str], engine: str) -> dict[str, list[str]]:
                 rs.append("calls %s (%s)" % (m, "; ".join(sorted(set(sub)))[:200]))
         memo[n] = rs
         return rs
-    return {n: go(n, frozenset()) for n in units}
+    return {n: go(n, frozenset()) for n in u.texts}
 
 
-def words(src: str) -> set[str]:
-    return set(re.findall(r"[a-z_][a-z0-9_$#]*", clean(src)))
+def words(src: str, engine: str = "") -> set[str]:
+    """The words of a text, read as `clean` reads the engine's text (comments removed, literals emptied)."""
+    return set(re.findall(r"[a-z_][a-z0-9_$#]*", clean(src, engine)))
 
 
 def statements(text: str) -> list[str]:

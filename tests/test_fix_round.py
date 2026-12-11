@@ -140,8 +140,9 @@ def test_the_catalogs_of_each_engine_are_named() -> None:
     assert catalogs_named("SELECT ad_user_id, user_id, my_user_tables FROM ad_user", "oracle") == []
     assert catalogs_named("SELECT 1 FROM dual", "oracle") == []
     pg = "BEGIN SELECT pg_get_constraintdef(c.oid) INTO v FROM pg_catalog.pg_constraint c; RETURN v; END;"
-    assert catalogs_named(pg, "postgres") == ["pg_get_constraintdef", "pg_catalog", "pg_constraint"]
-    assert catalogs_named("SELECT count(*) FROM information_schema.columns", "postgres") == ["information_schema"]
+    assert catalogs_named(pg, "postgres") == ["pg_get_constraintdef", "pg_constraint"]
+    assert catalogs_named("SELECT count(*) FROM information_schema.columns", "postgres") == \
+        ["information_schema.columns"]
     assert catalogs_named("SELECT pg_typeof(x), user_constraints FROM t", "postgres") == []
     assert catalogs_named("SELECT name FROM sys.objects; SELECT sys.fn_x(1)", "mssql") == ["sys.objects"]
     assert catalogs_named("SELECT 1 FROM sysibm.sysdummy1, syscat.tables", "db2") == ["SYSCAT.TABLES"]

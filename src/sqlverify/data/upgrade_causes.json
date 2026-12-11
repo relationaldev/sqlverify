@@ -1,0 +1,4108 @@
+{
+ "about": "Named causes of differences between two major versions of PostgreSQL (upgrade mode): documented changes from the whole release notes of PostgreSQL 17.0 and 18.0 (every section), each reproduced on PostgreSQL 16.16, 17.12 and 18.7 before it was listed. Each cause cites the release-note item as written there. Read-only data of the verifier.",
+ "causes": [
+  {
+   "id": "pg17-interval-ago-at-end-only",
+   "name": "Interval input: \"ago\" only at the end of the value from PostgreSQL 17",
+   "description": "From PostgreSQL 17 the word ago may appear only at the end of an interval value; an input such as '1 day ago 2 hours', which PostgreSQL 16 reads as -1 days -02:00:00, fails on 17 and later with invalid input syntax for type interval. A routine or view that turns such stored text into an interval returns on the older server and fails on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "interval",
+    "ago",
+    "text to interval"
+   ],
+   "rule": "pg_interval_ago",
+   "match": null,
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Restrict ago to only appear at the end in interval values"
+   },
+   "reproduced": "'1 day ago 2 hours'::interval and '2 hours ago 1 day'::interval: -1 days -02:00:00 on 16.16; invalid input syntax for type interval on 17.12 and 18.7. '1 day ago' agrees. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN p::interval; END",
+    "source": "-1 days -02:00:00",
+    "target": {
+     "error": "InvalidDatetimeFormat: invalid input syntax for type interval: \"1 day ago 2 hours\""
+    }
+   }
+  },
+  {
+   "id": "pg17-interval-infinity",
+   "name": "Interval input: 'infinity' and '-infinity' accepted from PostgreSQL 17",
+   "description": "From PostgreSQL 17 an interval may be +infinity or -infinity; the text 'infinity' cast to interval fails on 16 with invalid input syntax and returns on 17 and later.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "interval",
+    "infinity"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "invalid input syntax for type interval: \\\\?\"[+-]?infinity"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.3. Data Types",
+    "item": "Allow the interval data type to support +/-infinity values"
+   },
+   "reproduced": "'infinity'::interval and '-infinity'::interval: 22007 invalid input syntax on 16.16; infinity and -infinity on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN 'infinity'::interval; END",
+    "source": {
+     "error": "InvalidDatetimeFormat: invalid input syntax for type interval: \"infinity\""
+    },
+    "target": "infinity"
+   }
+  },
+  {
+   "id": "pg17-to-timestamp-tz-patterns",
+   "name": "to_timestamp(): the TZ and OF patterns read from PostgreSQL 17",
+   "description": "From PostgreSQL 17 to_timestamp() reads a time zone abbreviation or offset with the TZ pattern and an offset with OF; before, both failed with formatting field is only supported in to_char.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "to_timestamp",
+    "format pattern",
+    "TZ",
+    "OF"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "formatting field \"(?:TZ|OF|tz)\" is only supported in to_char"
+    ],
+    "text": [
+     "\\bto_timestamp\\s*\\("
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add to_timestamp() time zone format specifiers"
+   },
+   "reproduced": "to_timestamp('2024-01-01 10:00 EST', 'YYYY-MM-DD HH24:MI TZ') and the OF pattern: 0A000 formatting field is only supported in to_char on 16.16; 2024-01-01 15:00:00+00 and 04:30:00+00 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN to_timestamp(p, 'YYYY-MM-DD HH24:MI TZ'); END",
+    "source": {
+     "error": "FeatureNotSupported: formatting field \"TZ\" is only supported in to_char"
+    },
+    "target": "TSZ:2024-01-01 15:00:00+00"
+   }
+  },
+  {
+   "id": "pg17-at-local",
+   "name": "AT LOCAL accepted from PostgreSQL 17",
+   "description": "From PostgreSQL 17 a timestamp can be converted to the session's time zone with AT LOCAL; on 16 the text fails with a syntax error at or near local (a PL/pgSQL statement is parsed when it first runs).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "AT LOCAL",
+    "time zone",
+    "syntax"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"local\""
+    ],
+    "text": [
+     "\\bat\\s+local\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Allow the session time zone to be specified by AT LOCAL"
+   },
+   "reproduced": "timestamp '2024-01-01 10:00' AT LOCAL, in a SELECT and in a PL/pgSQL and an SQL function made with check_function_bodies off: 42601 syntax error at or near local on 16.16; 2024-01-01 10:00:00+00 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (p AT LOCAL)::text; END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"local\""
+    },
+    "target": "2024-01-01 10:00:00+00"
+   }
+  },
+  {
+   "id": "pg17-uuid-extract",
+   "name": "uuid_extract_timestamp() and uuid_extract_version() from PostgreSQL 17",
+   "description": "uuid_extract_timestamp, uuid_extract_version did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "uuid"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:uuid_extract_timestamp|uuid_extract_version)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add functions uuid_extract_timestamp() and uuid_extract_version() to return UUID information"
+   },
+   "reproduced": "uuid_extract_version('017f22e2-79b0-7cc3-98c4-dc0c0c07398f'::uuid) and uuid_extract_timestamp(the same): 42883 function uuid_extract_version(uuid) does not exist on 16.16; 7 and NULL on 17.12, 7 and 2022-02-22 19:22:22+00 on 18.7 (that second change is pg18-uuid-extract-timestamp-v7). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN uuid_extract_version(p); END",
+    "source": {
+     "error": "UndefinedFunction: function uuid_extract_timestamp(unknown) does not exist LINE 1: ..."
+    },
+    "target": 4
+   }
+  },
+  {
+   "id": "pg17-random-range",
+   "name": "random(min, max) from PostgreSQL 17",
+   "description": "random(min, max) did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "random"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?random\\([^()]*,[^()]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add functions to generate random numbers in a specified range"
+   },
+   "reproduced": "random(1, 1) and random(2.5, 2.5): 42883 function random(integer, integer) does not exist on 16.16; 1 and 2.5 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN random(1, 1); END",
+    "source": {
+     "error": "UndefinedFunction: function random(integer, integer) does not exist LINE 1: ..."
+    },
+    "target": 1
+   }
+  },
+  {
+   "id": "pg17-to-bin-to-oct",
+   "name": "to_bin() and to_oct() from PostgreSQL 17",
+   "description": "to_bin, to_oct did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:to_bin|to_oct)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add functions to convert integers to binary and octal strings"
+   },
+   "reproduced": "to_bin(10), to_oct(10): 42883 function does not exist on 16.16; 1010 and 12 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN to_bin(p); END",
+    "source": {
+     "error": "UndefinedFunction: function to_bin(unknown) does not exist LINE 1: ..."
+    },
+    "target": "1010"
+   }
+  },
+  {
+   "id": "pg17-unicode-functions",
+   "name": "unicode_version(), icu_unicode_version() and unicode_assigned() from PostgreSQL 17",
+   "description": "unicode_version, icu_unicode_version, unicode_assigned did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "Unicode"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:unicode_version|icu_unicode_version|unicode_assigned)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add Unicode informational functions"
+   },
+   "reproduced": "unicode_assigned('abc'), unicode_version(), icu_unicode_version(): 42883 function unicode_assigned(unknown) does not exist on 16.16; true, 15.1 and a version string on 17.12; true, 16.0 and a version string on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN unicode_assigned(p); END",
+    "source": {
+     "error": "UndefinedFunction: function unicode_assigned(unknown) does not exist LINE 1: ..."
+    },
+    "target": true
+   }
+  },
+  {
+   "id": "pg17-xmltext",
+   "name": "xmltext() from PostgreSQL 17",
+   "description": "xmltext did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "xml"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:xmltext)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add function xmltext() to convert text to a single XML text node"
+   },
+   "reproduced": "xmltext('a<b'): 42883 function does not exist on 16.16; a&lt;b on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN xmltext(p); END",
+    "source": {
+     "error": "UndefinedFunction: function xmltext(unknown) does not exist LINE 1: ..."
+    },
+    "target": "a&lt;b"
+   }
+  },
+  {
+   "id": "pg17-to-regtypemod",
+   "name": "to_regtypemod() from PostgreSQL 17",
+   "description": "to_regtypemod did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:to_regtypemod)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add function to_regtypemod() to return the type modifier of a type specification"
+   },
+   "reproduced": "to_regtypemod('varchar(10)'): 42883 function does not exist on 16.16; 14 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN to_regtypemod(p); END",
+    "source": {
+     "error": "UndefinedFunction: function to_regtypemod(unknown) does not exist LINE 1: ..."
+    },
+    "target": 14
+   }
+  },
+  {
+   "id": "pg17-pg-basetype",
+   "name": "pg_basetype() from PostgreSQL 17",
+   "description": "pg_basetype did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_basetype)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add pg_basetype() function to return a domain's base type"
+   },
+   "reproduced": "pg_basetype('int4'::regtype): 42883 function does not exist on 16.16; integer on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN pg_basetype(p); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_basetype(regtype) does not exist LINE 1: ..."
+    },
+    "target": "integer"
+   }
+  },
+  {
+   "id": "pg17-toast-chunk-id",
+   "name": "pg_column_toast_chunk_id() from PostgreSQL 17",
+   "description": "pg_column_toast_chunk_id did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_column_toast_chunk_id)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add function pg_column_toast_chunk_id() to return a value's TOAST identifier"
+   },
+   "reproduced": "pg_column_toast_chunk_id(relname): 42883 function does not exist on 16.16; NULL on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN pg_column_toast_chunk_id(p); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_column_toast_chunk_id(unknown) does not exist LINE 1: ..."
+    },
+    "target": null
+   }
+  },
+  {
+   "id": "pg17-json-constructors",
+   "name": "SQL/JSON constructors JSON(... WITH UNIQUE KEYS), JSON_SCALAR() and JSON_SERIALIZE() from PostgreSQL 17",
+   "description": "From PostgreSQL 17 JSON_SCALAR() and JSON_SERIALIZE() exist and JSON() takes WITH UNIQUE KEYS; on 16 a call fails with function does not exist or a syntax error at or near with or returning.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "SQL/JSON",
+    "json_scalar",
+    "json_serialize"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:json_scalar|json_serialize)\\([^)]*\\) does not exist",
+     "syntax error at or near \"(?:with|returning)\""
+    ],
+    "text": [
+     "\\bjson_scalar\\s*\\(|\\bjson_serialize\\s*\\(|\\bjson\\s*\\([^;]*\\bwith\\s+unique\\b"
+    ],
+    "unless_text": [
+     "\\bmerge\\s+into\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add SQL/JSON constructor functions JSON(), JSON_SCALAR(), and JSON_SERIALIZE()"
+   },
+   "reproduced": "json_scalar(1): 42883 function json_scalar(integer) does not exist on 16.16, 1 on 17.12 and 18.7; json_serialize('{\"a\":1}' RETURNING text): 42601 syntax error at or near \"RETURNING\" on 16.16, {\"a\":1} on 17.12 and 18.7; json('{\"a\":1}' WITH UNIQUE KEYS): 42601 syntax error at or near \"WITH\" on 16.16, {\"a\": 1} on 17.12 and 18.7 (json('...' RETURNING jsonb) fails on all three and is not part of the rule). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN json_scalar(p)::text; END",
+    "source": {
+     "error": "UndefinedFunction: function json_scalar(integer) does not exist"
+    },
+    "target": "1"
+   }
+  },
+  {
+   "id": "pg17-json-query-functions",
+   "name": "SQL/JSON query functions JSON_EXISTS(), JSON_QUERY() and JSON_VALUE() from PostgreSQL 17",
+   "description": "json_exists, json_query, json_value did not exist before PostgreSQL 17: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "SQL/JSON"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:json_exists|json_query|json_value)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add SQL/JSON query functions JSON_EXISTS(), JSON_QUERY(), and JSON_VALUE()"
+   },
+   "reproduced": "json_exists, json_value, json_query on a JSON text: 42883 function does not exist on 16.16; t, 1 and [1] on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN json_value(p, '$.a'); END",
+    "source": {
+     "error": "UndefinedFunction: function json_value(unknown, unknown) does not exist LINE 1: ..."
+    },
+    "target": "1"
+   }
+  },
+  {
+   "id": "pg17-json-table",
+   "name": "JSON_TABLE() from PostgreSQL 17",
+   "description": "From PostgreSQL 17 JSON_TABLE() turns JSON into rows; on 16 the text fails with a syntax error at or near columns.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "SQL/JSON",
+    "JSON_TABLE"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"(?:columns|COLUMNS)\""
+    ],
+    "text": [
+     "\\bjson_table\\s*\\("
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add function JSON_TABLE() to convert JSON data to a table representation"
+   },
+   "reproduced": "SELECT * FROM json_table('[{\"a\":1}]', '$[*]' COLUMNS (a int PATH '$.a')): 42601 syntax error at or near \"COLUMNS\" on 16.16; one row, a = 1, on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (SELECT count(*) FROM json_table(p, '$[*]' COLUMNS (a int PATH '$'))); END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"columns\""
+    },
+    "target": 2
+   }
+  },
+  {
+   "id": "pg17-jsonpath-conversion-methods",
+   "name": "jsonpath methods .bigint(), .boolean(), .date(), .decimal(), .integer(), .number(), .string(), .time(), .time_tz(), .timestamp() and .timestamp_tz() from PostgreSQL 17",
+   "description": "From PostgreSQL 17 a jsonpath may convert a value with these methods; on 16 the path fails to parse (syntax error at or near ( of jsonpath input).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "jsonpath"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"\\(\" of jsonpath input"
+    ],
+    "text": [
+     "\\.(?:bigint|boolean|date|decimal|integer|number|string|time|time_tz|timestamp|timestamp_tz)\\s*\\("
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.5. Functions",
+    "item": "Add jsonpath methods to convert JSON values to other JSON data types"
+   },
+   "reproduced": "jsonb_path_query('{\"a\":\"12\"}', '$.a.integer()'), .bigint(), .date(), .string(): 42601 syntax error at or near ( of jsonpath input on 16.16; 12, 12, \"2024-01-01\", \"12\" on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN jsonb_path_query(p, '$.a.integer()'); END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"(\" of jsonpath input"
+    },
+    "target": "12"
+   }
+  },
+  {
+   "id": "pg17-merge-updatable-views",
+   "name": "MERGE into an updatable view from PostgreSQL 17",
+   "description": "From PostgreSQL 17 MERGE may modify an updatable view; on 16 it fails with cannot execute MERGE on relation (not supported for views).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "MERGE",
+    "updatable view"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "cannot execute MERGE on relation"
+    ],
+    "text": [
+     "\\bmerge\\s+into\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.4. MERGE",
+    "item": "Allow MERGE to modify updatable views"
+   },
+   "reproduced": "MERGE INTO an automatically updatable view in a PL/pgSQL function: 0A000 cannot execute MERGE on relation tv on 16.16; 3 rows after it on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN MERGE INTO app.v_orders d USING app.src s ON d.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v; RETURN 1; END",
+    "source": {
+     "error": "FeatureNotSupported: cannot execute MERGE on relation \"v_orders\" DETAIL: This operation is not supported for views."
+    },
+    "target": 1
+   }
+  },
+  {
+   "id": "pg17-merge-not-matched-by-source",
+   "name": "MERGE ... WHEN NOT MATCHED BY SOURCE from PostgreSQL 17",
+   "description": "From PostgreSQL 17 MERGE accepts WHEN NOT MATCHED BY SOURCE (and BY TARGET); on 16 it fails with a syntax error at or near by.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "MERGE"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"(?:by|BY)\""
+    ],
+    "text": [
+     "\\bnot\\s+matched\\s+by\\s+(?:source|target)\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.4. MERGE",
+    "item": "Add WHEN NOT MATCHED BY SOURCE to MERGE"
+   },
+   "reproduced": "MERGE ... WHEN NOT MATCHED BY SOURCE THEN DELETE in a PL/pgSQL function: 42601 syntax error at or near by on 16.16; returns on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN MERGE INTO app.t d USING app.s ON d.id = s.id WHEN NOT MATCHED BY SOURCE THEN DELETE; RETURN 1; END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"by\""
+    },
+    "target": 1
+   }
+  },
+  {
+   "id": "pg17-merge-returning",
+   "name": "MERGE ... RETURNING and merge_action() from PostgreSQL 17",
+   "description": "From PostgreSQL 17 MERGE may have a RETURNING clause, with merge_action(); on 16 the statement fails with a syntax error at or near returning (or merge_action() does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "MERGE",
+    "RETURNING"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"(?:returning|RETURNING)\"",
+     "function (?:pg_catalog\\.)?merge_action\\(\\) does not exist"
+    ],
+    "text": [
+     "\\bmerge\\s+into\\b[^;]*\\breturning\\b|\\bmerge_action\\s*\\("
+    ],
+    "unless_text": [
+     "\\bjson_serialize\\s*\\(|\\bjson\\s*\\("
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.4. MERGE",
+    "item": "Allow MERGE to use the RETURNING clause"
+   },
+   "reproduced": "MERGE ... RETURNING merge_action() INTO r in a PL/pgSQL function: 42601 syntax error at or near returning on 16.16; UPDATE on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN MERGE INTO app.t d USING app.s ON d.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v RETURNING merge_action() INTO r; RETURN r; END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"returning\""
+    },
+    "target": "UPDATE"
+   }
+  },
+  {
+   "id": "pg17-plpgsql-type-arrays",
+   "name": "PL/pgSQL: %TYPE[] and %ROWTYPE[] from PostgreSQL 17",
+   "description": "From PostgreSQL 17 a PL/pgSQL declaration may be an array of %TYPE or %ROWTYPE; on 16 the function fails to compile (syntax error at or near [), when it was made with check_function_bodies off.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "PL/pgSQL",
+    "%TYPE"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"\\[\""
+    ],
+    "text": [
+     "%\\s*(?:row)?type\\s*\\["
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.6. PL/pgSQL",
+    "item": "Allow plpgsql %TYPE and %ROWTYPE specifications to represent arrays of non-array types"
+   },
+   "reproduced": "a PL/pgSQL function declaring z.t.v%TYPE[], made with check_function_bodies off: 42601 syntax error at or near [ on 16.16; {1,2} on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "DECLARE a app.t.v%TYPE[]; BEGIN a := ARRAY[1, 2]; RETURN a::text; END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"[\""
+    },
+    "target": "{1,2}"
+   }
+  },
+  {
+   "id": "pg17-builtin-collation-provider",
+   "name": "The builtin collation provider (pg_c_utf8) from PostgreSQL 17",
+   "description": "From PostgreSQL 17 the collation pg_c_utf8 of the builtin provider exists; on 16 COLLATE pg_c_utf8 fails with collation does not exist.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "collation",
+    "pg_c_utf8"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "collation \"(?:pg_catalog\\.)?pg_c_utf8\"(?: for encoding \"[^\"]*\")? does not exist"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Add a builtin platform-independent collation provider"
+   },
+   "reproduced": "'a' COLLATE pg_c_utf8: 42704 collation does not exist on 16.16; a on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN upper(p COLLATE pg_c_utf8); END",
+    "source": {
+     "error": "UndefinedObject: collation \"pg_c_utf8\" for encoding \"UTF8\" does not exist"
+    },
+    "target": "A"
+   }
+  },
+  {
+   "id": "pg17-walfile-name-boundary",
+   "name": "pg_walfile_name() at a segment boundary from PostgreSQL 17",
+   "description": "From PostgreSQL 17 pg_walfile_name() and pg_walfile_name_offset() give the current segment for an LSN on a segment boundary; before, the previous segment. Named only when the two names are one WAL file apart and the texts do not read the server's own current WAL position, which differs between any two servers.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "WAL",
+    "pg_walfile_name"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bpg_walfile_name(?:_offset)?\\s*\\("
+    ],
+    "source_value": "\\(?[0-9A-F]{24}(?:,\\d+\\))?",
+    "target_value": "\\(?[0-9A-F]{24}(?:,\\d+\\))?",
+    "hex_step": 1,
+    "unless_text": [
+     "\\bpg_current_wal_(?:insert_|flush_)?lsn\\b|\\bpg_last_wal_(?:receive|replay)_lsn\\b|\\bpg_switch_wal\\b|\\bpg_backup_(?:start|stop)\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Change file boundary handling of two WAL file name functions"
+   },
+   "reproduced": "pg_walfile_name('0/2000000'): 000000010000000000000001 on 16.16, 000000010000000000000002 on 17.12 and 18.7; pg_walfile_name('0/2000001'): 000000010000000000000002 on all three; pg_walfile_name_offset('0/2000000'): (000000010000000000000001,0) and (000000010000000000000002,0). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN pg_walfile_name(p); END",
+    "source": "000000010000000000000001",
+    "target": "000000010000000000000002"
+   }
+  },
+  {
+   "id": "pg17-locale-columns-renamed",
+   "name": "pg_collation.colliculocale and pg_database.daticulocale renamed in PostgreSQL 17",
+   "description": "daticulocale, colliculocale of pg_database are removed or renamed in PostgreSQL 17: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:daticulocale|colliculocale)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_database\\b|\\bpg_collation\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Rename pg_collation.colliculocale to colllocale and pg_database.daticulocale to datlocale"
+   },
+   "reproduced": "count(daticulocale) FROM pg_database, count(colliculocale) FROM pg_collation: 0 and 871 on 16.16; 42703 column does not exist on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(daticulocale) FROM pg_database",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"daticulocale\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg17-locale-columns-new-names",
+   "name": "pg_collation.colllocale and pg_database.datlocale from PostgreSQL 17",
+   "description": "datlocale, colllocale exist in pg_database from PostgreSQL 17: a read of them fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:datlocale|colllocale)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_database\\b|\\bpg_collation\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Rename pg_collation.colliculocale to colllocale and pg_database.daticulocale to datlocale"
+   },
+   "reproduced": "count(datlocale) FROM pg_database: 42703 column does not exist on 16.16; 0 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(datlocale) FROM pg_database",
+    "source": {
+     "error": "UndefinedColumn: column \"datlocale\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg17-pg-stat-checkpointer",
+   "name": "The system view pg_stat_checkpointer from PostgreSQL 17",
+   "description": "pg_stat_checkpointer exists in pg_stat_checkpointer from PostgreSQL 17: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "relation \"(?:pg_catalog\\.)?(?:pg_stat_checkpointer)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_checkpointer\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.4. Monitoring",
+    "item": "Create system view pg_stat_checkpointer"
+   },
+   "reproduced": "count(*) FROM pg_stat_checkpointer: 42P01 relation does not exist on 16.16; 1 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(*) FROM pg_stat_checkpointer",
+    "source": {
+     "error": "UndefinedTable: relation \"pg_stat_checkpointer\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg17-bgwriter-checkpoint-columns",
+   "name": "Checkpoint columns moved from pg_stat_bgwriter to pg_stat_checkpointer in PostgreSQL 17",
+   "description": "checkpoints_timed, checkpoints_req, checkpoint_write_time, checkpoint_sync_time, buffers_checkpoint of pg_stat_bgwriter are removed or renamed in PostgreSQL 17: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:checkpoints_timed|checkpoints_req|checkpoint_write_time|checkpoint_sync_time|buffers_checkpoint)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_bgwriter\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.4. Monitoring",
+    "item": "Create system view pg_stat_checkpointer"
+   },
+   "reproduced": "count(checkpoints_timed), count(checkpoints_req), count(buffers_checkpoint) FROM pg_stat_bgwriter: 1 each on 16.16; 42703 column \"checkpoints_timed\" (\"checkpoints_req\") does not exist on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(checkpoints_timed) FROM pg_stat_bgwriter",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"checkpoints_timed\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg17-bgwriter-buffers-backend",
+   "name": "pg_stat_bgwriter.buffers_backend and buffers_backend_fsync removed in PostgreSQL 17",
+   "description": "buffers_backend, buffers_backend_fsync of pg_stat_bgwriter are removed or renamed in PostgreSQL 17: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:buffers_backend|buffers_backend_fsync)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_bgwriter\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Remove buffers_backend and buffers_backend_fsync from pg_stat_bgwriter"
+   },
+   "reproduced": "count(buffers_backend), count(buffers_backend_fsync) FROM pg_stat_bgwriter: 1 on 16.16; 42703 column \"buffers_backend\" (\"buffers_backend_fsync\") does not exist on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(buffers_backend) FROM pg_stat_bgwriter",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"buffers_backend\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg17-attstattarget-null",
+   "name": "attstattarget: the default statistics target is NULL from PostgreSQL 17",
+   "description": "From PostgreSQL 17 pg_attribute.attstattarget and pg_statistic_ext.stxstattarget hold NULL for the default statistics target; before, -1.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "catalog",
+    "statistics target"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\b(?:attstattarget|stxstattarget)\\b"
+    ],
+    "source_value": "-1",
+    "target_value": "NULL"
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Change pg_attribute.attstattarget and pg_statistic_ext.stxstattarget to represent the default statistics target as NULL"
+   },
+   "reproduced": "attstattarget of pg_class.relname: -1 on 16.16; NULL on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT attstattarget FROM pg_attribute WHERE attrelid = p",
+    "source": -1,
+    "target": null
+   }
+  },
+  {
+   "id": "pg17-pg-wait-events",
+   "name": "The system view pg_wait_events from PostgreSQL 17",
+   "description": "pg_wait_events exists in pg_wait_events from PostgreSQL 17: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "relation \"(?:pg_catalog\\.)?(?:pg_wait_events)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_wait_events\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.4. Monitoring",
+    "item": "Add system view pg_wait_events that reports wait event types"
+   },
+   "reproduced": "count(*) FROM pg_wait_events: 42P01 relation does not exist on 16.16; 265 on 17.12, 274 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(*) FROM pg_wait_events",
+    "source": {
+     "error": "UndefinedTable: relation \"pg_wait_events\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg17-element-types-domain-default",
+   "name": "information_schema.element_types.domain_default removed in PostgreSQL 17",
+   "description": "domain_default of information_schema.element_types is removed or renamed in PostgreSQL 17: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:domain_default)\" does not exist"
+    ],
+    "text": [
+     "\\belement_types\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Remove information schema column element_types.domain_default"
+   },
+   "reproduced": "count(domain_default) FROM information_schema.element_types: 0 on 16.16; 42703 column \"domain_default\" does not exist on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(domain_default) FROM information_schema.element_types",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"domain_default\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg17-progress-vacuum-columns",
+   "name": "pg_stat_progress_vacuum.max_dead_tuples and num_dead_tuples renamed in PostgreSQL 17",
+   "description": "max_dead_tuples, num_dead_tuples of pg_stat_progress_vacuum are removed or renamed in PostgreSQL 17: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:max_dead_tuples|num_dead_tuples)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_progress_vacuum\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Rename pg_stat_progress_vacuum column max_dead_tuples to max_dead_tuple_bytes, rename num_dead_tuples to num_dead_item_ids, and add dead_tuple_bytes"
+   },
+   "reproduced": "count(max_dead_tuples), count(num_dead_tuples) FROM pg_stat_progress_vacuum: 0 on 16.16; 42703 column \"max_dead_tuples\" (\"num_dead_tuples\") does not exist on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(max_dead_tuples) FROM pg_stat_progress_vacuum",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"max_dead_tuples\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg17-progress-vacuum-new-columns",
+   "name": "pg_stat_progress_vacuum.max_dead_tuple_bytes, num_dead_item_ids and dead_tuple_bytes from PostgreSQL 17",
+   "description": "max_dead_tuple_bytes, num_dead_item_ids, dead_tuple_bytes exist in pg_stat_progress_vacuum from PostgreSQL 17: a read of them fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:max_dead_tuple_bytes|num_dead_item_ids|dead_tuple_bytes)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_progress_vacuum\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Rename pg_stat_progress_vacuum column max_dead_tuples to max_dead_tuple_bytes, rename num_dead_tuples to num_dead_item_ids, and add dead_tuple_bytes"
+   },
+   "reproduced": "count(max_dead_tuple_bytes), count(num_dead_item_ids) FROM pg_stat_progress_vacuum: 42703 column does not exist on 16.16; 0 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(max_dead_tuple_bytes) FROM pg_stat_progress_vacuum",
+    "source": {
+     "error": "UndefinedColumn: column \"max_dead_tuple_bytes\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg17-slru-names",
+   "name": "pg_stat_slru: the names of the SLRU caches changed in PostgreSQL 17",
+   "description": "From PostgreSQL 17 the rows of pg_stat_slru (and the names pg_stat_reset_slru() accepts) are commit_timestamp, multixact_member, multixact_offset, notify, serializable, subtransaction and transaction; before, CommitTs, MultiXactMember, MultiXactOffset, Notify, Serial, Subtrans and Xact.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "pg_stat_slru"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bpg_stat_slru\\b"
+    ],
+    "source_value": "(?-i:CommitTs|MultiXactMember|MultiXactOffset|Notify|Serial|Subtrans|Xact)",
+    "target_value": "(?-i:commit_timestamp|multixact_member|multixact_offset|notify|serializable|subtransaction|transaction)"
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Rename SLRU columns in system view pg_stat_slru"
+   },
+   "reproduced": "SELECT name FROM pg_stat_slru ORDER BY 1: CommitTs, MultiXactMember, MultiXactOffset, Notify, other, Serial, Subtrans, Xact on 16.16; commit_timestamp, multixact_member, multixact_offset, notify, other, serializable, subtransaction, transaction on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT name FROM pg_stat_slru ORDER BY 1",
+    "source": "CommitTs",
+    "target": "commit_timestamp"
+   }
+  },
+  {
+   "id": "pg17-old-snapshot-threshold",
+   "name": "Server variable old_snapshot_threshold removed in PostgreSQL 17",
+   "description": "The server variable old_snapshot_threshold was removed in PostgreSQL 17: reading it returns on the older server and fails on the newer with unrecognized configuration parameter.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "unrecognized configuration parameter \"old_snapshot_threshold\""
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Remove server variable old_snapshot_threshold"
+   },
+   "reproduced": "current_setting('old_snapshot_threshold'): -1 on 16.16; 42704 unrecognized configuration parameter on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('old_snapshot_threshold'); END",
+    "source": "-1",
+    "target": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"old_snapshot_threshold\""
+    }
+   }
+  },
+  {
+   "id": "pg17-trace-recovery-messages",
+   "name": "Server variable trace_recovery_messages removed in PostgreSQL 17",
+   "description": "The server variable trace_recovery_messages was removed in PostgreSQL 17: reading it returns on the older server and fails on the newer with unrecognized configuration parameter.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "unrecognized configuration parameter \"trace_recovery_messages\""
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Remove server variable trace_recovery_messages since it is no longer needed"
+   },
+   "reproduced": "current_setting('trace_recovery_messages'): log on 16.16; 42704 unrecognized configuration parameter on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('trace_recovery_messages'); END",
+    "source": "log",
+    "target": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"trace_recovery_messages\""
+    }
+   }
+  },
+  {
+   "id": "pg17-db-user-namespace",
+   "name": "Server variable db_user_namespace removed in PostgreSQL 17",
+   "description": "The server variable db_user_namespace was removed in PostgreSQL 17: reading it returns on the older server and fails on the newer with unrecognized configuration parameter.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "unrecognized configuration parameter \"db_user_namespace\""
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.2. Migration to Version 17",
+    "item": "Remove feature which simulated per-database users"
+   },
+   "reproduced": "current_setting('db_user_namespace'): off on 16.16; 42704 unrecognized configuration parameter on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('db_user_namespace'); END",
+    "source": "off",
+    "target": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"db_user_namespace\""
+    }
+   }
+  },
+  {
+   "id": "pg17-transaction-timeout",
+   "name": "Server variable transaction_timeout from PostgreSQL 17",
+   "description": "The server variable transaction_timeout exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:transaction_timeout)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:transaction_timeout)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Add server variable transaction_timeout to restrict the duration of transactions"
+   },
+   "reproduced": "current_setting('transaction_timeout'): 42704 unrecognized configuration parameter \"transaction_timeout\" on 16.16; 0 on 17.12 and 18.7. current_setting('transaction_timeout', true): NULL on 16.16, 0 on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('transaction_timeout'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"transaction_timeout\""
+    },
+    "target": "0"
+   }
+  },
+  {
+   "id": "pg17-allow-alter-system",
+   "name": "Server variable allow_alter_system from PostgreSQL 17",
+   "description": "The server variable allow_alter_system exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:allow_alter_system)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:allow_alter_system)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Add system variable allow_alter_system to disallow ALTER SYSTEM"
+   },
+   "reproduced": "current_setting('allow_alter_system'): 42704 unrecognized configuration parameter \"allow_alter_system\" on 16.16; on on 17.12 and 18.7. current_setting('allow_alter_system', true): NULL on 16.16, on on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('allow_alter_system'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"allow_alter_system\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg17-huge-pages-status",
+   "name": "Server variable huge_pages_status from PostgreSQL 17",
+   "description": "The server variable huge_pages_status exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:huge_pages_status)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:huge_pages_status)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Add server variable huge_pages_status to report the use of huge pages by Postgres"
+   },
+   "reproduced": "current_setting('huge_pages_status'): 42704 unrecognized configuration parameter \"huge_pages_status\" on 16.16; off on 17.12 and 18.7. current_setting('huge_pages_status', true): NULL on 16.16, off on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('huge_pages_status'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"huge_pages_status\""
+    },
+    "target": "off"
+   }
+  },
+  {
+   "id": "pg17-event-triggers-setting",
+   "name": "Server variable event_triggers from PostgreSQL 17",
+   "description": "The server variable event_triggers exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:event_triggers)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:event_triggers)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Add server variable to disable event triggers"
+   },
+   "reproduced": "current_setting('event_triggers'): 42704 unrecognized configuration parameter \"event_triggers\" on 16.16; on on 17.12 and 18.7. current_setting('event_triggers', true): NULL on 16.16, on on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('event_triggers'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"event_triggers\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg17-io-combine-limit",
+   "name": "Server variable io_combine_limit from PostgreSQL 17",
+   "description": "The server variable io_combine_limit exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:io_combine_limit)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:io_combine_limit)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.3. General Performance",
+    "item": "Allow the grouping of file system reads with the new system variable io_combine_limit"
+   },
+   "reproduced": "current_setting('io_combine_limit'): 42704 unrecognized configuration parameter \"io_combine_limit\" on 16.16; 128kB on 17.12 and 18.7. current_setting('io_combine_limit', true): NULL on 16.16, 128kB on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('io_combine_limit'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"io_combine_limit\""
+    },
+    "target": "128kB"
+   }
+  },
+  {
+   "id": "pg17-sync-replication-slots",
+   "name": "Server variable sync_replication_slots from PostgreSQL 17",
+   "description": "The server variable sync_replication_slots exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:sync_replication_slots)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:sync_replication_slots)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.8. Logical Replication",
+    "item": "Add server variable sync_replication_slots to enable failover logical slot synchronization"
+   },
+   "reproduced": "current_setting('sync_replication_slots'): 42704 unrecognized configuration parameter \"sync_replication_slots\" on 16.16; off on 17.12 and 18.7. current_setting('sync_replication_slots', true): NULL on 16.16, off on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('sync_replication_slots'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"sync_replication_slots\""
+    },
+    "target": "off"
+   }
+  },
+  {
+   "id": "pg17-slru-buffers",
+   "name": "Server variables of the SLRU cache sizes from PostgreSQL 17",
+   "description": "The server variables commit_timestamp_buffers, multixact_member_buffers, multixact_offset_buffers, notify_buffers, serializable_buffers, subtransaction_buffers, transaction_buffers exist from PostgreSQL 17: reading them (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:commit_timestamp_buffers|multixact_member_buffers|multixact_offset_buffers|notify_buffers|serializable_buffers|subtransaction_buffers|transaction_buffers)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:commit_timestamp_buffers|multixact_member_buffers|multixact_offset_buffers|notify_buffers|serializable_buffers|subtransaction_buffers|transaction_buffers)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.6. Server Configuration",
+    "item": "Allow the SLRU cache sizes to be configured"
+   },
+   "reproduced": "current_setting('transaction_buffers'): 42704 unrecognized configuration parameter \"transaction_buffers\" on 16.16; 256kB on 17.12 and 18.7. current_setting('transaction_buffers', true): NULL on 16.16, 256kB on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('commit_timestamp_buffers'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"commit_timestamp_buffers\""
+    },
+    "target": "256kB"
+   }
+  },
+  {
+   "id": "pg17-group-by-reordering",
+   "name": "Server variable enable_group_by_reordering from PostgreSQL 17",
+   "description": "The server variable enable_group_by_reordering exists from PostgreSQL 17: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:enable_group_by_reordering)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:enable_group_by_reordering)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.1. Optimizer",
+    "item": "Allow GROUP BY columns to be internally ordered to match ORDER BY"
+   },
+   "reproduced": "current_setting('enable_group_by_reordering'): 42704 unrecognized configuration parameter \"enable_group_by_reordering\" on 16.16; on on 17.12 and 18.7. current_setting('enable_group_by_reordering', true): NULL on 16.16, on on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('enable_group_by_reordering'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"enable_group_by_reordering\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg17-wal-summarization",
+   "name": "WAL summarization: summarize_wal, wal_summary_keep_time and their functions from PostgreSQL 17",
+   "description": "From PostgreSQL 17 the server variables summarize_wal and wal_summary_keep_time and the functions pg_available_wal_summaries(), pg_wal_summary_contents() and pg_get_wal_summarizer_state() exist; on 16 reading them fails.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "WAL",
+    "server variable",
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:summarize_wal|wal_summary_keep_time)\"",
+     "function (?:pg_catalog\\.)?(?:pg_available_wal_summaries|pg_wal_summary_contents|pg_get_wal_summarizer_state)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.7. Streaming Replication and Recovery",
+    "item": "Allow the creation of WAL summarization files"
+   },
+   "reproduced": "current_setting('summarize_wal'), current_setting('wal_summary_keep_time'): 42704 unrecognized configuration parameter on 16.16, off and 10d on 17.12 and 18.7; count(*) FROM pg_available_wal_summaries(), pg_get_wal_summarizer_state() IS NOT NULL: 42883 function does not exist on 16.16, 0 and false on 17.12 and 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(*) FROM pg_available_wal_summaries()",
+    "source": {
+     "error": "UndefinedFunction: function pg_available_wal_summaries() does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg17-vacuum-buffer-usage-limit",
+   "name": "Default of vacuum_buffer_usage_limit 2MB from PostgreSQL 17",
+   "description": "From PostgreSQL 17 vacuum_buffer_usage_limit defaults to 2MB; before, 256kB.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "default"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bvacuum_buffer_usage_limit\\b"
+    ],
+    "source_value": "256(?:kB)?",
+    "target_value": "2MB|2048"
+   },
+   "versions": {
+    "changed_in": 17,
+    "release_note": "https://www.postgresql.org/docs/release/17.0/",
+    "section": "E.13.3.1.3. General Performance",
+    "item": "Increase default vacuum_buffer_usage_limit to 2MB"
+   },
+   "reproduced": "current_setting('vacuum_buffer_usage_limit'): 256kB on 16.16; 2MB on 17.12 and 18.7 (pg_settings.setting 256 and 2048). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('vacuum_buffer_usage_limit'); END",
+    "source": "256kB",
+    "target": "2MB"
+   }
+  },
+  {
+   "id": "pg18-zone-abbreviation-session-first",
+   "name": "Time zone abbreviations: the session's time zone is read first from PostgreSQL 18",
+   "description": "From PostgreSQL 18 an abbreviation in the text of a timestamp (IST, for example) is looked up first among the abbreviations of the session's time zone and only then in timezone_abbreviations; before, timezone_abbreviations came first. Under a region whose own abbreviation differs from the one in timezone_abbreviations (IST is +05:30 in Asia/Kolkata and +01:00 in Europe/Dublin, +02:00 in the Default set), the same text gives instants hours apart on the two servers. The session's time zone may be the run's --time-zone, one the routine sets, or the routine's own SET TimeZone clause.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "timestamptz",
+    "time zone abbreviation",
+    "session time zone"
+   ],
+   "rule": "pg_zone_abbreviation",
+   "match": null,
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Change time zone abbreviation handling"
+   },
+   "reproduced": "'2024-06-01 12:00 IST'::timestamptz with TimeZone Asia/Kolkata: 15:30+05:30 on 16.16 and 17.12, 12:00+05:30 on 18.7; with Europe/Dublin: 11:00+01 on 16.16, 12:00+01 on 18.7; with UTC both 10:00+00; the same under a function's own SET TimeZone = 'Asia/Kolkata'. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN p::timestamptz; END\nSET TimeZone=Asia/Kolkata",
+    "source": "TSZ:2024-06-01 10:00:00+00",
+    "target": "TSZ:2024-06-01 06:30:00+00",
+    "near": {
+     "text": "BEGIN RETURN p::timestamptz; END",
+     "source": "TSZ:2024-06-01 10:00:00+00",
+     "target": "TSZ:2024-06-01 06:30:00+00"
+    }
+   }
+  },
+  {
+   "id": "pg18-restrict-violation-sqlstate",
+   "name": "RESTRICT foreign key violations: SQLSTATE 23001 from PostgreSQL 18, 23503 before",
+   "description": "From PostgreSQL 18 a violation of a foreign key declared ON DELETE or ON UPDATE RESTRICT is reported with SQLSTATE 23001 (restrict_violation) and the message 'violates RESTRICT setting of foreign key constraint'; before, it was 23503 (foreign_key_violation). A routine that catches the error and returns or stores its SQLSTATE, or catches foreign_key_violation, gives another result on the newer server, where the error is not caught.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "foreign key",
+    "ON DELETE RESTRICT",
+    "SQLSTATE"
+   ],
+   "rule": "pg_restrict_sqlstate",
+   "match": null,
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Report RESTRICT foreign key violations with SQLSTATE 23001 (restrict_violation) instead of 23503 (foreign_key_violation)"
+   },
+   "reproduced": "DELETE of a referenced row under ON DELETE RESTRICT: ERROR 23503 'violates foreign key constraint' on 16.16 and 17.12; ERROR 23001 'violates RESTRICT setting of foreign key constraint' on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN DELETE FROM app.parent WHERE id = p; RETURN 'deleted'; EXCEPTION WHEN foreign_key_violation THEN RETURN 'in use'; END",
+    "source": "in use",
+    "target": {
+     "error": "RestrictViolation: update or delete on table \"parent\" violates RESTRICT setting of foreign key constraint \"child_pid_fkey\" on table \"child\""
+    }
+   }
+  },
+  {
+   "id": "pg18-rule-privilege",
+   "name": "The RULE privilege refused from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the RULE privilege, non-functional since 8.2, is no longer recognised: has_table_privilege(..., 'RULE') returns false on the older server and fails on the newer with unrecognized privilege type.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "privileges",
+    "has_table_privilege"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "unrecognized privilege type: \\\\?\"RULE\\\\?\""
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Remove non-functional support for rule privileges in GRANT/REVOKE"
+   },
+   "reproduced": "has_table_privilege('pg_class', 'RULE'): false on 16.16 and 17.12; 22023 unrecognized privilege type: RULE on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT has_table_privilege(p, 'RULE')",
+    "source": false,
+    "target": {
+     "error": "InvalidParameterValue: unrecognized privilege type: \"RULE\""
+    }
+   }
+  },
+  {
+   "id": "pg18-memory-contexts-parent",
+   "name": "pg_backend_memory_contexts.parent removed in PostgreSQL 18",
+   "description": "parent of pg_backend_memory_contexts is removed or renamed in PostgreSQL 18: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:parent)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_backend_memory_contexts\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Remove column pg_backend_memory_contexts.parent"
+   },
+   "reproduced": "count(parent) > 0 FROM pg_backend_memory_contexts: true on 16.16 and 17.12; 42703 column \"parent\" does not exist on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(parent) FROM pg_backend_memory_contexts",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"parent\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg18-memory-contexts-level",
+   "name": "pg_backend_memory_contexts.level one-based from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the level of pg_backend_memory_contexts counts from 1; before, from 0. Named only when the texts read the column level of the view, and the two values are one apart.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "memory contexts"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bpg_backend_memory_contexts\\b[\\s\\S]*\\blevel\\b|\\blevel\\b[\\s\\S]*\\bpg_backend_memory_contexts\\b"
+    ],
+    "delta": 1
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Change pg_backend_memory_contexts.level and pg_log_backend_memory_contexts() to be one-based"
+   },
+   "reproduced": "level FROM pg_backend_memory_contexts WHERE name = 'TopMemoryContext': 0 on 16.16 and 17.12, 1 on 18.7; for 'CacheMemoryContext': 1 and 2; min(level): 0 and 1. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT level FROM pg_backend_memory_contexts WHERE name = p",
+    "source": 0,
+    "target": 1
+   }
+  },
+  {
+   "id": "pg18-like-nondeterministic",
+   "name": "LIKE with a nondeterministic collation from PostgreSQL 18",
+   "description": "From PostgreSQL 18 LIKE works under a nondeterministic collation; before, it failed with nondeterministic collations are not supported for LIKE.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "collation",
+    "LIKE",
+    "nondeterministic"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "nondeterministic collations are not supported for LIKE\\b"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2. Utility Commands",
+    "item": "Allow LIKE with nondeterministic collations"
+   },
+   "reproduced": "'ABC' LIKE 'abc' COLLATE ci (an ICU collation und-u-ks-level2 with deterministic = false): 0A000 nondeterministic collations are not supported for LIKE on 16.16 and 17.12; true on 18.7. ILIKE still fails on 18.7 and is not part of the rule. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN p LIKE 'abc' COLLATE ci; END",
+    "source": {
+     "error": "FeatureNotSupported: nondeterministic collations are not supported for LIKE"
+    },
+    "target": true
+   }
+  },
+  {
+   "id": "pg18-position-nondeterministic",
+   "name": "Text position search with a nondeterministic collation from PostgreSQL 18",
+   "description": "From PostgreSQL 18 strpos(), position() and replace() work under a nondeterministic collation; before, they failed with nondeterministic collations are not supported for substring searches.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "collation",
+    "strpos",
+    "nondeterministic"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "nondeterministic collations are not supported for substring searches"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2. Utility Commands",
+    "item": "Allow text position search functions with nondeterministic collations"
+   },
+   "reproduced": "strpos('ABC' COLLATE ci, 'b') and replace('ABC' COLLATE ci, 'b', 'x') under an ICU collation with deterministic = false: 0A000 on 16.16 and 17.12; 2 and AxC on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN strpos(p COLLATE ci, 'b'); END",
+    "source": {
+     "error": "FeatureNotSupported: nondeterministic collations are not supported for substring searches"
+    },
+    "target": 2
+   }
+  },
+  {
+   "id": "pg18-pg-unicode-fast",
+   "name": "The builtin collation pg_unicode_fast from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the builtin collation pg_unicode_fast exists (full case mapping: upper('ß') is SS); before, COLLATE pg_unicode_fast failed with collation does not exist.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "collation",
+    "pg_unicode_fast"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "collation \"(?:pg_catalog\\.)?pg_unicode_fast\"(?: for encoding \"[^\"]*\")? does not exist"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2. Utility Commands",
+    "item": "Add builtin collation provider PG_UNICODE_FAST"
+   },
+   "reproduced": "upper('ß' COLLATE pg_unicode_fast): 42704 collation does not exist on 16.16 and 17.12; SS on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN upper(p COLLATE pg_unicode_fast); END",
+    "source": {
+     "error": "UndefinedObject: collation \"pg_unicode_fast\" for encoding \"UTF8\" does not exist"
+    },
+    "target": "SS"
+   }
+  },
+  {
+   "id": "pg18-jsonb-null-cast",
+   "name": "A jsonb null cast to a scalar type is NULL from PostgreSQL 18",
+   "description": "From PostgreSQL 18 a jsonb null cast to a scalar type (integer, numeric, boolean, ...) gives NULL; before, the cast failed with cannot cast jsonb null to type.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "jsonb",
+    "cast"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "cannot cast jsonb null to type"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Allow jsonb null values to be cast to scalar types as NULL"
+   },
+   "reproduced": "('null'::jsonb)::int and ::numeric: 22023 cannot cast jsonb null to type on 16.16 and 17.12; NULL on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (p -> 'qty')::int; END",
+    "source": {
+     "error": "InvalidParameterValue: cannot cast jsonb null to type integer"
+    },
+    "target": null
+   }
+  },
+  {
+   "id": "pg18-strip-nulls-arrays",
+   "name": "json_strip_nulls() and jsonb_strip_nulls() with strip_in_arrays from PostgreSQL 18",
+   "description": "json_strip_nulls(..., strip_in_arrays), jsonb_strip_nulls(..., strip_in_arrays) did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "json"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?jsonb?_strip_nulls\\([^()]*,[^()]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Add optional parameter to json{b}_strip_nulls to allow removal of null array elements"
+   },
+   "reproduced": "jsonb_strip_nulls('[1,null]', true) and json_strip_nulls: 42883 function does not exist on 16.16 and 17.12; [1] on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN jsonb_strip_nulls(p, true); END",
+    "source": {
+     "error": "UndefinedFunction: function jsonb_strip_nulls(unknown, boolean) does not exist LINE 1: ..."
+    },
+    "target": "[1]"
+   }
+  },
+  {
+   "id": "pg18-array-sort",
+   "name": "array_sort() from PostgreSQL 18",
+   "description": "array_sort did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "arrays"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:array_sort)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Add function array_sort() which sorts an array's first dimension"
+   },
+   "reproduced": "array_sort(array[3,1,2]): 42883 function does not exist on 16.16 and 17.12; {1,2,3} on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN array_sort(p); END",
+    "source": {
+     "error": "UndefinedFunction: function array_sort(unknown) does not exist LINE 1: ..."
+    },
+    "target": "{1,2,3}"
+   }
+  },
+  {
+   "id": "pg18-array-reverse",
+   "name": "array_reverse() from PostgreSQL 18",
+   "description": "array_reverse did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "arrays"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:array_reverse)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Add function array_reverse() which reverses an array's first dimension"
+   },
+   "reproduced": "array_reverse(array[3,1,2]): 42883 function does not exist on 16.16 and 17.12; {2,1,3} on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN array_reverse(p); END",
+    "source": {
+     "error": "UndefinedFunction: function array_reverse(unknown) does not exist LINE 1: ..."
+    },
+    "target": "{2,1,3}"
+   }
+  },
+  {
+   "id": "pg18-reverse-bytea",
+   "name": "reverse(bytea) from PostgreSQL 18",
+   "description": "reverse(bytea) did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "bytea"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?reverse\\(bytea\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Add function reverse() to reverse bytea bytes"
+   },
+   "reproduced": "reverse('\\x0102'::bytea): 42883 function reverse(bytea) does not exist on 16.16 and 17.12; \\x0201 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN reverse(p); END",
+    "source": {
+     "error": "UndefinedFunction: function reverse(bytea) does not exist LINE 1: ..."
+    },
+    "target": "\\x0201"
+   }
+  },
+  {
+   "id": "pg18-integer-bytea-casts",
+   "name": "Casts between integer types and bytea from PostgreSQL 18",
+   "description": "From PostgreSQL 18 an integer, smallint or bigint can be cast to bytea (two's complement) and back; before, cannot cast type.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "bytea",
+    "cast"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "cannot cast type (?:smallint|integer|bigint) to bytea|cannot cast type bytea to (?:smallint|integer|bigint)"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Allow casting between integer types and bytea"
+   },
+   "reproduced": "1234::bytea and '\\x000004d2'::bytea::int: 42846 cannot cast type on 16.16 and 17.12; \\x000004d2 and 1234 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN p::bytea; END",
+    "source": {
+     "error": "CannotCoerce: cannot cast type integer to bytea"
+    },
+    "target": "\\x000004d2"
+   }
+  },
+  {
+   "id": "pg18-unicode-16",
+   "name": "Unicode data 16.0.0 from PostgreSQL 18 (15.1 in 17)",
+   "description": "PostgreSQL 18 holds the data of Unicode 16.0.0 (17 holds 15.1): the 5,185 characters assigned in 16.0 get their decompositions (normalize, is_normalized), their case mappings and character classes under the builtin collations, and unicode_assigned() true, only on 18.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "Unicode",
+    "normalize",
+    "case mapping"
+   ],
+   "rule": "pg_unicode16",
+   "match": null,
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Update Unicode data to Unicode 16.0.0"
+   },
+   "reproduced": "length(normalize(U&'\\+0105C9', NFKD)): 1 on 16.16 and 17.12, 2 on 18.7; upper(U&'\\+010D70' COLLATE pg_c_utf8) = U&'\\+010D50' and U&'\\+010D50' ~ '[[:upper:]]' COLLATE pg_c_utf8: false on 17.12, true on 18.7; unicode_assigned(U&'\\+010D50'): false on 17.12, true on 18.7. The 5,185 code points that unicode_assigned() gives true on 18.7 and false on 17.12 are the rule's list. Under the default libc collation upper() and lower() agree on all three (the same glibc). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN length(normalize(p, NFKD)); END",
+    "values": [
+     "𐗉"
+    ],
+    "source": 1,
+    "target": 2,
+    "near": {
+     "text": "BEGIN RETURN length(normalize(p, NFKD)); END",
+     "values": [
+      "ẞ"
+     ],
+     "source": 1,
+     "target": 2
+    }
+   }
+  },
+  {
+   "id": "pg18-estonian-stemming",
+   "name": "Full text search configuration estonian from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the text search configuration estonian (and its stemmer) exists; before, to_tsvector('estonian', ...) failed with text search configuration does not exist.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "full-text search"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "text search (?:configuration|dictionary) \"(?:pg_catalog\\.)?estonian(?:_stem)?\" does not exist"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Add full text search stemming for Estonian"
+   },
+   "reproduced": "to_tsvector('estonian', 'kassid'): 42704 text search configuration does not exist on 16.16 and 17.12; 'kas':1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN to_tsvector('estonian', p)::text; END",
+    "source": {
+     "error": "UndefinedObject: text search configuration \"estonian\" does not exist"
+    },
+    "target": "'kas':1"
+   }
+  },
+  {
+   "id": "pg18-xml-error-codes",
+   "name": "XML errors: SQLSTATEs closer to the SQL standard from PostgreSQL 18",
+   "description": "From PostgreSQL 18 an invalid XPath expression is reported with SQLSTATE 10608 (invalid_argument_for_xquery), no longer XX000, and an invalid XML processing instruction with 2200T, no longer 42601. Both sides fail, with different SQLSTATEs; a routine that catches the error and returns its SQLSTATE returns another value.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "xml",
+    "SQLSTATE"
+   ],
+   "rule": "pg_errors_changed",
+   "match": {
+    "text": [
+     "\\b(?:xpath|xpath_exists|xmlexists|xmltable|xmlpi)\\b"
+    ],
+    "source_error": [
+     "^InternalError_?: invalid XPath expression",
+     "^SyntaxError: invalid XML processing instruction"
+    ],
+    "target_error": [
+     "^InvalidArgumentForXquery: ",
+     "^InvalidXmlProcessingInstruction: "
+    ],
+    "source_value": "^(?:XX000|42601)$",
+    "target_value": "^(?:10608|2200T)$"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.3. Data Types",
+    "item": "Improve the XML error codes to more closely match the SQL standard"
+   },
+   "reproduced": "xpath('/a[', '<a/>'::xml) and xpath_exists: ERROR XX000 invalid XPath expression on 16.16 and 17.12, 10608 on 18.7; xmlpi(name xml): 42601 invalid XML processing instruction on 16.16 and 17.12, 2200T on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN xpath(p, '<a/>'::xml)::text; END",
+    "source": {
+     "error": "InternalError_: invalid XPath expression DETAIL: Invalid expression"
+    },
+    "target": {
+     "error": "InvalidArgumentForXquery: invalid XPath expression DETAIL: Invalid expression"
+    }
+   }
+  },
+  {
+   "id": "pg18-casefold",
+   "name": "casefold() from PostgreSQL 18",
+   "description": "casefold did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "case mapping"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:casefold)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add function casefold() to allow for more sophisticated case-insensitive matching"
+   },
+   "reproduced": "casefold('ABC'): 42883 function does not exist on 16.16 and 17.12; abc on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN casefold(p); END",
+    "source": {
+     "error": "UndefinedFunction: function casefold(unknown) does not exist LINE 1: ..."
+    },
+    "target": "abc"
+   }
+  },
+  {
+   "id": "pg18-min-max-composite",
+   "name": "MIN() and MAX() over composite types from PostgreSQL 18",
+   "description": "min(record), max(record) did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "aggregate",
+    "composite type"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:min|max)\\((?![^)]*\\[\\])[^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Allow MIN()/MAX() aggregates on arrays and composite types"
+   },
+   "reproduced": "min(row(1,2)): 42883 function min(record) does not exist on 16.16 and 17.12; (1,2) on 18.7 (max over an array already returns on 16.16). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (SELECT min(row(a, b)) FROM app.t); END",
+    "source": {
+     "error": "UndefinedFunction: function min(record) does not exist LINE 1: ..."
+    },
+    "target": "(1,2)"
+   }
+  },
+  {
+   "id": "pg18-extract-week-interval",
+   "name": "EXTRACT(WEEK FROM an interval) from PostgreSQL 18",
+   "description": "From PostgreSQL 18 EXTRACT and date_part take the week of an interval; before, unit week not supported for type interval.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "extract",
+    "interval"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unit \"week\" not supported for type interval"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add a WEEK option to EXTRACT()"
+   },
+   "reproduced": "extract(week FROM interval '15 days'): 0A000 unit week not supported for type interval on 16.16 and 17.12; 2 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN extract(week FROM p); END",
+    "source": {
+     "error": "FeatureNotSupported: unit \"week\" not supported for type interval"
+    },
+    "target": 2
+   }
+  },
+  {
+   "id": "pg18-extract-quarter-negative",
+   "name": "EXTRACT(QUARTER FROM a negative interval) from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the quarter of a negative interval is negative (interval '-1 month' gives -1); before, a number from 0 to 4 (1 there).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "extract",
+    "interval",
+    "negative interval"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bquarter\\b"
+    ],
+    "source_value": "[0-4](?:\\.0+)?",
+    "target_value": "-[1-4](?:\\.0+)?"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Improve the output EXTRACT(QUARTER ...) for negative values"
+   },
+   "reproduced": "extract(quarter FROM interval '-1 month'), '-4 months', '-13 months': 1, 0, 1 on 16.16 and 17.12; -1, -2, -1 on 18.7; date_part('quarter', interval '-1 month'): 1 and -1. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN extract(quarter FROM p); END",
+    "source": {
+     "dec": "1"
+    },
+    "target": {
+     "dec": "-1"
+    }
+   }
+  },
+  {
+   "id": "pg18-to-number-roman",
+   "name": "to_number() with the RN pattern from PostgreSQL 18",
+   "description": "From PostgreSQL 18 to_number() reads roman numerals with the RN pattern; before, \"RN\" not supported for input.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "to_number",
+    "format pattern",
+    "RN"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "\"RN\" not supported for input"
+    ],
+    "text": null
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add roman numeral support to to_number()"
+   },
+   "reproduced": "to_number('XIV', 'RN'): 0A000 \"RN\" not supported for input on 16.16 and 17.12; 14 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN to_number(p, 'RN'); END",
+    "source": {
+     "error": "FeatureNotSupported: \"RN\" not supported for input"
+    },
+    "target": {
+     "dec": "14"
+    }
+   }
+  },
+  {
+   "id": "pg18-uuidv7",
+   "name": "uuidv7() and uuidv4() from PostgreSQL 18",
+   "description": "uuidv7, uuidv4 did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "uuid"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:uuidv7|uuidv4)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add UUID version 7 generation function uuidv7()"
+   },
+   "reproduced": "uuidv7() IS NOT NULL and uuidv4() IS NOT NULL: 42883 function uuidv7() (uuidv4()) does not exist on 16.16 and 17.12; true on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN uuidv7(); END",
+    "source": {
+     "error": "UndefinedFunction: function uuidv7() does not exist LINE 1: ..."
+    },
+    "target": "019..."
+   }
+  },
+  {
+   "id": "pg18-uuid-extract-timestamp-v7",
+   "name": "uuid_extract_timestamp() of a version 7 UUID from PostgreSQL 18",
+   "description": "From PostgreSQL 18 (with uuidv7()) uuid_extract_timestamp() reads the time of a version 7 UUID; 17 returns NULL for one.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "uuid",
+    "uuid_extract_timestamp"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\buuid_extract_timestamp\\s*\\("
+    ],
+    "source_value": "NULL",
+    "target_value": "TSZ:.*"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add UUID version 7 generation function uuidv7()"
+   },
+   "reproduced": "uuid_extract_timestamp('017f22e2-79b0-7cc3-98c4-dc0c0c07398f'): NULL on 17.12; 2022-02-22 19:22:22+00 on 18.7 (on 16.16 the function does not exist: pg17-uuid-extract). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN uuid_extract_timestamp(p); END",
+    "source": null,
+    "target": "TSZ:2022-02-22 19:22:22+00"
+   }
+  },
+  {
+   "id": "pg18-crc32",
+   "name": "crc32() and crc32c() from PostgreSQL 18",
+   "description": "crc32, crc32c did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:crc32|crc32c)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add functions crc32() and crc32c() to compute CRC values"
+   },
+   "reproduced": "crc32('abc'::bytea), crc32c: 42883 function does not exist on 16.16 and 17.12; 891568578 and 910901175 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN crc32(p); END",
+    "source": {
+     "error": "UndefinedFunction: function crc32(unknown) does not exist LINE 1: ..."
+    },
+    "target": 891568578
+   }
+  },
+  {
+   "id": "pg18-gamma",
+   "name": "gamma() and lgamma() from PostgreSQL 18",
+   "description": "gamma, lgamma did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:gamma|lgamma)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Add math functions gamma() and lgamma()"
+   },
+   "reproduced": "gamma(5), lgamma(5): 42883 function does not exist on 16.16 and 17.12; 24 and 3.178... on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN gamma(p); END",
+    "source": {
+     "error": "UndefinedFunction: function gamma(unknown) does not exist LINE 1: ..."
+    },
+    "target": 24
+   }
+  },
+  {
+   "id": "pg18-cursor-named-arrow",
+   "name": "PL/pgSQL: => for named cursor arguments from PostgreSQL 18",
+   "description": "From PostgreSQL 18 a PL/pgSQL cursor may be opened with named arguments written name => value; before, only :=, and => fails with a syntax error at or near =>.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "PL/pgSQL",
+    "cursor"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "syntax error at or near \"=>\""
+    ],
+    "text": [
+     "\\bopen\\s+\\w+\\s*\\([^;]*=>"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Allow => syntax for named cursor arguments in PL/pgSQL"
+   },
+   "reproduced": "OPEN c(p => 1) in a PL/pgSQL function made with check_function_bodies off: 42601 syntax error at or near => on 16.16 and 17.12; 10 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "DECLARE c CURSOR (p int) FOR SELECT v FROM app.t WHERE id = p; r int; BEGIN OPEN c(p => 1); FETCH c INTO r; CLOSE c; RETURN r; END",
+    "source": {
+     "error": "SyntaxError: syntax error at or near \"=>\""
+    },
+    "target": 10
+   }
+  },
+  {
+   "id": "pg18-regexp-named-arguments",
+   "name": "The regexp functions with named arguments from PostgreSQL 18",
+   "description": "regexp_*(name => ...) did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "regular expressions",
+    "named arguments"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?regexp_\\w+\\(\\w+ =>[^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.4. Functions",
+    "item": "Allow regexp_match[es]()/regexp_like()/regexp_replace()/regexp_count()/regexp_instr()/regexp_substr()/regexp_split_to_table()/regexp_split_to_array() to use named arguments"
+   },
+   "reproduced": "regexp_replace(string => 'abc', pattern => 'b', replacement => 'x') and regexp_count(string => ..., pattern => ...): 42883 function does not exist on 16.16 and 17.12; axc and 2 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN regexp_replace(string => p, pattern => 'b', replacement => 'x'); END",
+    "source": {
+     "error": "UndefinedFunction: function regexp_replace(string => unknown, pattern => unknown, replacement => unknown) does not exist LINE 1: ..."
+    },
+    "target": "axc"
+   }
+  },
+  {
+   "id": "pg18-pg-get-acl",
+   "name": "pg_get_acl() from PostgreSQL 18",
+   "description": "pg_get_acl did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "privileges"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_get_acl)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.5. Privileges",
+    "item": "Add function pg_get_acl() to retrieve database access control details"
+   },
+   "reproduced": "pg_get_acl('pg_class'::regclass, 'pg_class'::regclass::oid, 0): 42883 function pg_get_acl(regclass, oid, integer) does not exist on 16.16 and 17.12; {postgres=arwdDxtm/postgres,=r/postgres} on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN pg_get_acl('pg_class'::regclass, p, 0); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_get_acl(regclass, oid, integer) does not exist LINE 1: ..."
+    },
+    "target": "{postgres=arwdDxtm/postgres,=r/postgres}"
+   }
+  },
+  {
+   "id": "pg18-largeobject-privilege",
+   "name": "has_largeobject_privilege() from PostgreSQL 18",
+   "description": "has_largeobject_privilege did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine",
+    "privileges"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:has_largeobject_privilege)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.5. Privileges",
+    "item": "Add function has_largeobject_privilege() to check large object privileges"
+   },
+   "reproduced": "has_largeobject_privilege(1::oid, 'SELECT'): 42883 function has_largeobject_privilege(oid, unknown) does not exist on 16.16 and 17.12; NULL (no such large object) on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN has_largeobject_privilege(p, 'SELECT'); END",
+    "source": {
+     "error": "UndefinedFunction: function has_largeobject_privilege(unknown) does not exist LINE 1: ..."
+    },
+    "target": null
+   }
+  },
+  {
+   "id": "pg18-not-null-in-pg-constraint",
+   "name": "NOT NULL constraints stored in pg_constraint from PostgreSQL 18",
+   "description": "From PostgreSQL 18 a column's NOT NULL is a row of pg_constraint (contype n); a count of a table's constraints read from pg_constraint is greater on the newer server. Named only when the texts count rows of pg_constraint (an oid or a name of pg_constraint differs between any two servers).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "catalog",
+    "NOT NULL",
+    "pg_constraint"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bcount\\s*\\([^)]*\\)[\\s\\S]*\\bpg_constraint\\b"
+    ],
+    "target_greater": true
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2.1. Constraints",
+    "item": "Store column NOT NULL specifications in pg_constraint"
+   },
+   "reproduced": "count(*) FROM pg_constraint WHERE conrelid = 'nn'::regclass for a table nn (a int NOT NULL, b int): 0 on 16.16 and 17.12, 1 on 18.7; for pg_class: 2 and 3. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(*) FROM pg_constraint WHERE conrelid = p::regclass",
+    "source": 0,
+    "target": 1
+   }
+  },
+  {
+   "id": "pg18-conenforced",
+   "name": "pg_constraint.conenforced from PostgreSQL 18",
+   "description": "conenforced exists in pg_constraint from PostgreSQL 18: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:conenforced)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_constraint\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2.1. Constraints",
+    "item": "Allow CHECK and foreign key constraints to be specified as NOT ENFORCED"
+   },
+   "reproduced": "conenforced FROM pg_constraint: 42703 column does not exist on 16.16 and 17.12; t on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(conenforced) FROM pg_constraint",
+    "source": {
+     "error": "UndefinedColumn: column \"conenforced\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-relallfrozen",
+   "name": "pg_class.relallfrozen from PostgreSQL 18",
+   "description": "relallfrozen exists in pg_class from PostgreSQL 18: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:relallfrozen)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_class\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.8. Source Code",
+    "item": "Add column pg_class.relallfrozen"
+   },
+   "reproduced": "count(relallfrozen) > 0 FROM pg_class: 42703 column \"relallfrozen\" does not exist on 16.16 and 17.12; true on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(relallfrozen) FROM pg_class",
+    "source": {
+     "error": "UndefinedColumn: column \"relallfrozen\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-attcacheoff",
+   "name": "pg_attribute.attcacheoff removed in PostgreSQL 18",
+   "description": "attcacheoff of pg_attribute is removed or renamed in PostgreSQL 18: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:attcacheoff)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_attribute\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.8. Source Code",
+    "item": "Remove column pg_attribute.attcacheoff"
+   },
+   "reproduced": "attcacheoff FROM pg_attribute: -1 on 16.16 and 17.12; 42703 column does not exist on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(attcacheoff) FROM pg_attribute",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"attcacheoff\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg18-pg-stat-io-op-bytes",
+   "name": "pg_stat_io.op_bytes removed in PostgreSQL 18",
+   "description": "op_bytes of pg_stat_io is removed or renamed in PostgreSQL 18: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:op_bytes)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_io\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add pg_stat_io columns to report I/O activity in bytes"
+   },
+   "reproduced": "op_bytes FROM pg_stat_io: 8192 on 16.16 and 17.12; 42703 column does not exist on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(op_bytes) FROM pg_stat_io",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"op_bytes\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg18-pg-stat-io-bytes",
+   "name": "pg_stat_io.read_bytes, write_bytes and extend_bytes from PostgreSQL 18",
+   "description": "read_bytes, write_bytes, extend_bytes exist in pg_stat_io from PostgreSQL 18: a read of them fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:read_bytes|write_bytes|extend_bytes)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_io\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add pg_stat_io columns to report I/O activity in bytes"
+   },
+   "reproduced": "count(read_bytes), count(write_bytes), count(extend_bytes) FROM pg_stat_io: 42703 column \"read_bytes\" (\"write_bytes\") does not exist on 16.16 and 17.12; 56, 79 and 36 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(read_bytes) FROM pg_stat_io",
+    "source": {
+     "error": "UndefinedColumn: column \"read_bytes\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-pg-stat-wal-columns",
+   "name": "pg_stat_wal.wal_write, wal_sync, wal_write_time and wal_sync_time removed in PostgreSQL 18",
+   "description": "wal_write, wal_sync, wal_write_time, wal_sync_time of pg_stat_wal are removed or renamed in PostgreSQL 18: a read returns on the older server and fails on the newer (column ... does not exist).",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_gone_in_target",
+   "match": {
+    "target_error": [
+     "column \"(?:wal_write|wal_sync|wal_write_time|wal_sync_time)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_wal\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Remove read/sync columns from pg_stat_wal"
+   },
+   "reproduced": "count(wal_write), count(wal_sync), count(wal_write_time) FROM pg_stat_wal: 1 each on 16.16 and 17.12; 42703 column \"wal_write\" (\"wal_sync\") does not exist on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(wal_write) FROM pg_stat_wal",
+    "source": 0,
+    "target": {
+     "error": "UndefinedColumn: column \"wal_write\" does not exist"
+    }
+   }
+  },
+  {
+   "id": "pg18-checkpointer-num-done",
+   "name": "pg_stat_checkpointer.num_done from PostgreSQL 18",
+   "description": "num_done exists in pg_stat_checkpointer from PostgreSQL 18: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:num_done)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_checkpointer\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add column pg_stat_checkpointer.num_done to report the number of completed checkpoints"
+   },
+   "reproduced": "count(num_done) FROM pg_stat_checkpointer: 42P01 relation \"pg_stat_checkpointer\" does not exist on 16.16 (that is pg17-pg-stat-checkpointer), 42703 column \"num_done\" does not exist on 17.12, 1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(num_done) FROM pg_stat_checkpointer",
+    "source": {
+     "error": "UndefinedColumn: column \"num_done\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-checkpointer-slru-written",
+   "name": "pg_stat_checkpointer.slru_written from PostgreSQL 18",
+   "description": "slru_written exists in pg_stat_checkpointer from PostgreSQL 18: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:slru_written)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_checkpointer\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add column pg_stat_checkpointer.slru_written to report SLRU buffers written"
+   },
+   "reproduced": "count(slru_written) FROM pg_stat_checkpointer: 42P01 relation \"pg_stat_checkpointer\" does not exist on 16.16 (that is pg17-pg-stat-checkpointer), 42703 column \"slru_written\" does not exist on 17.12, 1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(slru_written) FROM pg_stat_checkpointer",
+    "source": {
+     "error": "UndefinedColumn: column \"slru_written\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-database-parallel-workers",
+   "name": "pg_stat_database.parallel_workers_to_launch and parallel_workers_launched from PostgreSQL 18",
+   "description": "parallel_workers_to_launch, parallel_workers_launched exist in pg_stat_database from PostgreSQL 18: a read of them fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:parallel_workers_to_launch|parallel_workers_launched)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_database\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add columns to pg_stat_database to report parallel worker activity"
+   },
+   "reproduced": "count(parallel_workers_to_launch) > 0 and count(parallel_workers_launched) FROM pg_stat_database: 42703 column does not exist on 16.16 and 17.12; true and 6 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(parallel_workers_to_launch) FROM pg_stat_database",
+    "source": {
+     "error": "UndefinedColumn: column \"parallel_workers_to_launch\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-vacuum-time-columns",
+   "name": "pg_stat_all_tables.total_vacuum_time and the other time columns from PostgreSQL 18",
+   "description": "total_vacuum_time, total_autovacuum_time, total_analyze_time, total_autoanalyze_time exist in pg_stat_all_tables from PostgreSQL 18: a read of them fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:total_vacuum_time|total_autovacuum_time|total_analyze_time|total_autoanalyze_time)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_stat_(?:all|user|sys)_tables\\b|\\bpg_stat_xact_(?:all|user|sys)_tables\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Modify pg_stat_all_tables and its variants to report the time spent in VACUUM, ANALYZE, and their automatic variants"
+   },
+   "reproduced": "count(total_vacuum_time) FROM pg_stat_all_tables: 42703 on 16.16 and 17.12; 112 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(total_vacuum_time) FROM pg_stat_all_tables",
+    "source": {
+     "error": "UndefinedColumn: column \"total_vacuum_time\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-memory-contexts-path",
+   "name": "pg_backend_memory_contexts.path from PostgreSQL 18",
+   "description": "path exists in pg_backend_memory_contexts from PostgreSQL 18: a read of it fails on the older server and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "system view",
+    "catalog"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "column \"(?:path)\" does not exist"
+    ],
+    "text": [
+     "\\bpg_backend_memory_contexts\\b"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add column pg_backend_memory_contexts.path to show memory context parents"
+   },
+   "reproduced": "count(path) FROM pg_backend_memory_contexts: 42703 column \"path\" does not exist on 16.16 and 17.12; 209 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT count(path) FROM pg_backend_memory_contexts",
+    "source": {
+     "error": "UndefinedColumn: column \"path\" does not exist"
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-numa",
+   "name": "pg_numa_available() from PostgreSQL 18",
+   "description": "pg_numa_available did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_numa_available)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.8. Source Code",
+    "item": "Add configure option --with-libnuma to enable NUMA awareness"
+   },
+   "reproduced": "pg_numa_available(): 42883 on 16.16 and 17.12; false on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN pg_numa_available(); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_numa_available() does not exist LINE 1: ..."
+    },
+    "target": false
+   }
+  },
+  {
+   "id": "pg18-loaded-modules",
+   "name": "pg_get_loaded_modules() from PostgreSQL 18",
+   "description": "pg_get_loaded_modules did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_get_loaded_modules)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.8. Source Code",
+    "item": "Add macro PG_MODULE_MAGIC_EXT to allow extensions to report their name and version"
+   },
+   "reproduced": "count(*) FROM pg_get_loaded_modules(): 42883 function pg_get_loaded_modules() does not exist on 16.16 and 17.12; 1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (SELECT count(*) FROM pg_get_loaded_modules()); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_get_loaded_modules() does not exist LINE 1: ..."
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-backend-io",
+   "name": "pg_stat_get_backend_io() from PostgreSQL 18",
+   "description": "pg_stat_get_backend_io did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_stat_get_backend_io)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add per-backend I/O statistics reporting"
+   },
+   "reproduced": "count(*) FROM pg_stat_get_backend_io(pg_backend_pid()): 42883 function pg_stat_get_backend_io(integer) does not exist on 16.16 and 17.12; 8 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (SELECT count(*) FROM pg_stat_get_backend_io(pg_backend_pid())); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_stat_get_backend_io(integer) does not exist LINE 1: ..."
+    },
+    "target": 0
+   }
+  },
+  {
+   "id": "pg18-backend-wal",
+   "name": "pg_stat_get_backend_wal() from PostgreSQL 18",
+   "description": "pg_stat_get_backend_wal did not exist before PostgreSQL 18: a call of it fails on the older server (function ... does not exist) and returns on the newer.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "built-in routine"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "function (?:pg_catalog\\.)?(?:pg_stat_get_backend_wal)\\([^)]*\\) does not exist"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add function pg_stat_get_backend_wal() to return per-backend WAL statistics"
+   },
+   "reproduced": "count(*) FROM pg_stat_get_backend_wal(pg_backend_pid()): 42883 on 16.16 and 17.12; 1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN (SELECT count(*) FROM pg_stat_get_backend_wal(pg_backend_pid())); END",
+    "source": {
+     "error": "UndefinedFunction: function pg_stat_get_backend_wal(integer) does not exist LINE 1: ..."
+    },
+    "target": 1
+   }
+  },
+  {
+   "id": "pg18-returning-old-new",
+   "name": "RETURNING old and new from PostgreSQL 18",
+   "description": "From PostgreSQL 18 the RETURNING list of INSERT, UPDATE, DELETE and MERGE may name old and new values; before, old.x fails with missing FROM-clause entry for table old.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "RETURNING",
+    "DML"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "missing FROM-clause entry for table \"(?:old|new)\""
+    ],
+    "text": [
+     "\\breturning\\b[^;]*\\b(?:old|new)\\s*\\."
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2. Utility Commands",
+    "item": "Add OLD/NEW support to RETURNING in DML queries"
+   },
+   "reproduced": "UPDATE ... RETURNING old.v INTO o in a PL/pgSQL function: 42P01 missing FROM-clause entry for table old on 16.16 and 17.12; 10 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "DECLARE o int; BEGIN UPDATE app.t SET v = v + 1 WHERE id = p RETURNING old.v INTO o; RETURN o; END",
+    "source": {
+     "error": "UndefinedTable: missing FROM-clause entry for table \"old\""
+    },
+    "target": 10
+   }
+  },
+  {
+   "id": "pg18-grouping-sets-results",
+   "name": "GROUPING SETS: wrong results fixed in PostgreSQL 18",
+   "description": "PostgreSQL 18 also fixed queries over GROUPING SETS, ROLLUP or CUBE that returned wrong results: a grouping column that a grouping set makes NULL was taken as equal to another expression in DISTINCT ON, ORDER BY and window orderings. The same query returns other rows, or rows in another order, on the newer server. Named only when the results differ where a NULL is involved (a row or value with the NULL a grouping set gives); a value that is not NULL on either side is another change.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "GROUPING SETS",
+    "ROLLUP",
+    "wrong results"
+   ],
+   "rule": "pg_grouping_sets",
+   "match": null,
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.1. Optimizer",
+    "item": "Allow some HAVING clauses on GROUPING SETS to be pushed to WHERE clauses"
+   },
+   "reproduced": "SELECT DISTINCT ON (a, b) a, b FROM (VALUES (1, 1), (2, 2)) t(a, b) WHERE a = b GROUP BY GROUPING SETS ((a, b), (a)) ORDER BY a, b: (1,1), (2,2) on 16.16 and 17.12; (1,1), (1,NULL), (2,2), (2,NULL) on 18.7. SELECT 1 AS one GROUP BY ROLLUP(one) ORDER BY one NULLS FIRST: 1, NULL on 16.16 and 17.12; NULL, 1 on 18.7. Every row that differs holds the NULL of a grouping set. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "SELECT DISTINCT ON (a, b) a, b FROM t WHERE a = b GROUP BY GROUPING SETS ((a, b), (a)) ORDER BY a, b",
+    "source": [
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    "target": [
+     [
+      1,
+      1
+     ],
+     [
+      1,
+      null
+     ],
+     [
+      2,
+      2
+     ],
+     [
+      2,
+      null
+     ]
+    ],
+    "near": {
+     "text": "SELECT DISTINCT ON (a, b) a, b FROM t WHERE a = b GROUP BY a, b ORDER BY a, b",
+     "source": [
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       2
+      ]
+     ],
+     "target": [
+      [
+       1,
+       1
+      ],
+      [
+       1,
+       null
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       2,
+       null
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "pg18-io-concurrency-defaults",
+   "name": "Defaults of effective_io_concurrency and maintenance_io_concurrency 16 from PostgreSQL 18",
+   "description": "From PostgreSQL 18 effective_io_concurrency and maintenance_io_concurrency default to 16; before, 1 and 10.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "default"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\b(?:effective|maintenance)_io_concurrency\\b"
+    ],
+    "source_value": "1|10",
+    "target_value": "16"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.3. General Performance",
+    "item": "Increase server variables effective_io_concurrency's and maintenance_io_concurrency's default values to 16"
+   },
+   "reproduced": "current_setting('effective_io_concurrency'), current_setting('maintenance_io_concurrency'): 1 and 10 on 16.16 and 17.12; 16 and 16 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('effective_io_concurrency'); END",
+    "source": "1",
+    "target": "16"
+   }
+  },
+  {
+   "id": "pg18-ssl-groups-default",
+   "name": "Default of ssl_groups (ssl_ecdh_curve) includes X25519 from PostgreSQL 18",
+   "description": "From PostgreSQL 18 ssl_groups, the new name of ssl_ecdh_curve, defaults to X25519:prime256v1; before, prime256v1.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "default",
+    "SSL"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\bssl_(?:ecdh_curve|groups)\\b"
+    ],
+    "source_value": "prime256v1",
+    "target_value": "X25519:prime256v1"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Change server variable ssl_groups's default to include elliptic curve X25519"
+   },
+   "reproduced": "current_setting('ssl_ecdh_curve'): prime256v1 on 16.16 and 17.12; X25519:prime256v1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('ssl_ecdh_curve'); END",
+    "source": "prime256v1",
+    "target": "X25519:prime256v1"
+   }
+  },
+  {
+   "id": "pg18-ssl-groups-name",
+   "name": "Server variable ssl_groups (ssl_ecdh_curve renamed) from PostgreSQL 18",
+   "description": "The server variable ssl_groups exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:ssl_groups)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:ssl_groups)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Rename server variable ssl_ecdh_curve to ssl_groups and allow multiple colon-separated ECDH curves to be specified"
+   },
+   "reproduced": "current_setting('ssl_groups'): 42704 unrecognized configuration parameter \"ssl_groups\" on 16.16 and 17.12; X25519:prime256v1 on 18.7. current_setting('ssl_groups', true): NULL on 16.16 and 17.12, X25519:prime256v1 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('ssl_groups'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"ssl_groups\""
+    },
+    "target": "X25519:prime256v1"
+   }
+  },
+  {
+   "id": "pg18-log-connections-values",
+   "name": "log_connections takes a list of stages from PostgreSQL 18",
+   "description": "From PostgreSQL 18 log_connections is a list of connection stages (receipt, authentication, authorization, setup_durations, all); its value reads '' where it read off before.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "logging"
+   ],
+   "rule": "pg_value_changed",
+   "match": {
+    "text": [
+     "\\blog_connections\\b"
+    ],
+    "source_value": "on|off",
+    "target_value": "(?:receipt|authentication|authorization|setup_durations|all|,\\s*)*"
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Increase the logging granularity of server variable log_connections"
+   },
+   "reproduced": "current_setting('log_connections'): off on 16.16 and 17.12; '' on 18.7 (the same server configuration). Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('log_connections'); END",
+    "source": "off",
+    "target": ""
+   }
+  },
+  {
+   "id": "pg18-aio-settings",
+   "name": "Server variables io_method and io_max_combine_limit from PostgreSQL 18",
+   "description": "The server variables io_method, io_max_combine_limit exist from PostgreSQL 18: reading them (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:io_method|io_max_combine_limit)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:io_method|io_max_combine_limit)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.3. General Performance",
+    "item": "Add an asynchronous I/O subsystem"
+   },
+   "reproduced": "current_setting('io_method') and current_setting('io_max_combine_limit'): 42704 unrecognized configuration parameter on 16.16 and 17.12; worker and 128kB on 18.7. current_setting('io_method', true): NULL on 16.16 and 17.12, worker on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('io_method'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"io_method\""
+    },
+    "target": "worker"
+   }
+  },
+  {
+   "id": "pg18-vacuum-truncate",
+   "name": "Server variable vacuum_truncate from PostgreSQL 18",
+   "description": "The server variable vacuum_truncate exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:vacuum_truncate)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:vacuum_truncate)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.3. General Performance",
+    "item": "Add server variable vacuum_truncate to control file truncation during VACUUM"
+   },
+   "reproduced": "current_setting('vacuum_truncate'): 42704 unrecognized configuration parameter \"vacuum_truncate\" on 16.16 and 17.12; on on 18.7. current_setting('vacuum_truncate', true): NULL on 16.16 and 17.12, on on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('vacuum_truncate'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"vacuum_truncate\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg18-log-lock-failures",
+   "name": "Server variable log_lock_failures from PostgreSQL 18",
+   "description": "The server variable log_lock_failures exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:log_lock_failures)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:log_lock_failures)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add server variable log_lock_failures to log lock acquisition failures"
+   },
+   "reproduced": "current_setting('log_lock_failures'): 42704 unrecognized configuration parameter \"log_lock_failures\" on 16.16 and 17.12; off on 18.7. current_setting('log_lock_failures', true): NULL on 16.16 and 17.12, off on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('log_lock_failures'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"log_lock_failures\""
+    },
+    "target": "off"
+   }
+  },
+  {
+   "id": "pg18-autovacuum-worker-slots",
+   "name": "Server variable autovacuum_worker_slots from PostgreSQL 18",
+   "description": "The server variable autovacuum_worker_slots exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:autovacuum_worker_slots)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:autovacuum_worker_slots)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Add server variable autovacuum_worker_slots to specify the maximum number of background workers"
+   },
+   "reproduced": "current_setting('autovacuum_worker_slots'): 42704 unrecognized configuration parameter \"autovacuum_worker_slots\" on 16.16 and 17.12; 16 on 18.7. current_setting('autovacuum_worker_slots', true): NULL on 16.16 and 17.12, 16 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('autovacuum_worker_slots'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"autovacuum_worker_slots\""
+    },
+    "target": "16"
+   }
+  },
+  {
+   "id": "pg18-autovacuum-max-threshold",
+   "name": "Server variable autovacuum_vacuum_max_threshold from PostgreSQL 18",
+   "description": "The server variable autovacuum_vacuum_max_threshold exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:autovacuum_vacuum_max_threshold)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:autovacuum_vacuum_max_threshold)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Allow specification of the fixed number of dead tuples that will trigger an autovacuum"
+   },
+   "reproduced": "current_setting('autovacuum_vacuum_max_threshold'): 42704 unrecognized configuration parameter \"autovacuum_vacuum_max_threshold\" on 16.16 and 17.12; 100000000 on 18.7. current_setting('autovacuum_vacuum_max_threshold', true): NULL on 16.16 and 17.12, 100000000 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('autovacuum_vacuum_max_threshold'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"autovacuum_vacuum_max_threshold\""
+    },
+    "target": "100000000"
+   }
+  },
+  {
+   "id": "pg18-num-os-semaphores",
+   "name": "Server variable num_os_semaphores from PostgreSQL 18",
+   "description": "The server variable num_os_semaphores exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:num_os_semaphores)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:num_os_semaphores)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Add server variable num_os_semaphores to report the required number of semaphores"
+   },
+   "reproduced": "current_setting('num_os_semaphores'): 42704 unrecognized configuration parameter \"num_os_semaphores\" on 16.16 and 17.12; 174 (this server's configuration) on 18.7. current_setting('num_os_semaphores', true): NULL on 16.16 and 17.12, 174 (this server's configuration) on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('num_os_semaphores'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"num_os_semaphores\""
+    },
+    "target": "174"
+   }
+  },
+  {
+   "id": "pg18-extension-control-path",
+   "name": "Server variable extension_control_path from PostgreSQL 18",
+   "description": "The server variable extension_control_path exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:extension_control_path)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:extension_control_path)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Add server variable extension_control_path to specify the location of extension control files"
+   },
+   "reproduced": "current_setting('extension_control_path'): 42704 unrecognized configuration parameter \"extension_control_path\" on 16.16 and 17.12; $system on 18.7. current_setting('extension_control_path', true): NULL on 16.16 and 17.12, $system on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('extension_control_path'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"extension_control_path\""
+    },
+    "target": "$system"
+   }
+  },
+  {
+   "id": "pg18-idle-replication-slot-timeout",
+   "name": "Server variable idle_replication_slot_timeout from PostgreSQL 18",
+   "description": "The server variable idle_replication_slot_timeout exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:idle_replication_slot_timeout)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:idle_replication_slot_timeout)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.7. Streaming Replication and Recovery",
+    "item": "Allow inactive replication slots to be automatically invalidated using server variable idle_replication_slot_timeout"
+   },
+   "reproduced": "current_setting('idle_replication_slot_timeout'): 42704 unrecognized configuration parameter \"idle_replication_slot_timeout\" on 16.16 and 17.12; 0 on 18.7. current_setting('idle_replication_slot_timeout', true): NULL on 16.16 and 17.12, 0 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('idle_replication_slot_timeout'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"idle_replication_slot_timeout\""
+    },
+    "target": "0"
+   }
+  },
+  {
+   "id": "pg18-max-active-replication-origins",
+   "name": "Server variable max_active_replication_origins from PostgreSQL 18",
+   "description": "The server variable max_active_replication_origins exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:max_active_replication_origins)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:max_active_replication_origins)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.7. Streaming Replication and Recovery",
+    "item": "Add server variable max_active_replication_origins to control the maximum active replication origins"
+   },
+   "reproduced": "current_setting('max_active_replication_origins'): 42704 unrecognized configuration parameter \"max_active_replication_origins\" on 16.16 and 17.12; 10 on 18.7. current_setting('max_active_replication_origins', true): NULL on 16.16 and 17.12, 10 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('max_active_replication_origins'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"max_active_replication_origins\""
+    },
+    "target": "10"
+   }
+  },
+  {
+   "id": "pg18-file-copy-method",
+   "name": "Server variable file_copy_method from PostgreSQL 18",
+   "description": "The server variable file_copy_method exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:file_copy_method)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:file_copy_method)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.2. Utility Commands",
+    "item": "Add server variable file_copy_method to control the file copying method"
+   },
+   "reproduced": "current_setting('file_copy_method'): 42704 unrecognized configuration parameter \"file_copy_method\" on 16.16 and 17.12; copy on 18.7. current_setting('file_copy_method', true): NULL on 16.16 and 17.12, copy on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('file_copy_method'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"file_copy_method\""
+    },
+    "target": "copy"
+   }
+  },
+  {
+   "id": "pg18-track-cost-delay-timing",
+   "name": "Server variable track_cost_delay_timing from PostgreSQL 18",
+   "description": "The server variable track_cost_delay_timing exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:track_cost_delay_timing)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:track_cost_delay_timing)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.4. Monitoring",
+    "item": "Add delay time reporting to VACUUM and ANALYZE"
+   },
+   "reproduced": "current_setting('track_cost_delay_timing'): 42704 unrecognized configuration parameter \"track_cost_delay_timing\" on 16.16 and 17.12; off on 18.7. current_setting('track_cost_delay_timing', true): NULL on 16.16 and 17.12, off on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('track_cost_delay_timing'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"track_cost_delay_timing\""
+    },
+    "target": "off"
+   }
+  },
+  {
+   "id": "pg18-md5-password-warnings",
+   "name": "Server variable md5_password_warnings from PostgreSQL 18",
+   "description": "The server variable md5_password_warnings exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:md5_password_warnings)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:md5_password_warnings)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.2. Migration to Version 18",
+    "item": "Deprecate MD5 password authentication"
+   },
+   "reproduced": "current_setting('md5_password_warnings'): 42704 unrecognized configuration parameter \"md5_password_warnings\" on 16.16 and 17.12; on on 18.7. current_setting('md5_password_warnings', true): NULL on 16.16 and 17.12, on on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('md5_password_warnings'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"md5_password_warnings\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg18-self-join-elimination",
+   "name": "Server variable enable_self_join_elimination from PostgreSQL 18",
+   "description": "The server variable enable_self_join_elimination exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:enable_self_join_elimination)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:enable_self_join_elimination)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.1. Optimizer",
+    "item": "Automatically remove some unnecessary table self-joins"
+   },
+   "reproduced": "current_setting('enable_self_join_elimination'): 42704 unrecognized configuration parameter \"enable_self_join_elimination\" on 16.16 and 17.12; on on 18.7. current_setting('enable_self_join_elimination', true): NULL on 16.16 and 17.12, on on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('enable_self_join_elimination'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"enable_self_join_elimination\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg18-distinct-reordering",
+   "name": "Server variable enable_distinct_reordering from PostgreSQL 18",
+   "description": "The server variable enable_distinct_reordering exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:enable_distinct_reordering)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:enable_distinct_reordering)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.1. Optimizer",
+    "item": "Allow the keys of SELECT DISTINCT to be internally reordered to avoid sorting"
+   },
+   "reproduced": "current_setting('enable_distinct_reordering'): 42704 unrecognized configuration parameter \"enable_distinct_reordering\" on 16.16 and 17.12; on on 18.7. current_setting('enable_distinct_reordering', true): NULL on 16.16 and 17.12, on on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('enable_distinct_reordering'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"enable_distinct_reordering\""
+    },
+    "target": "on"
+   }
+  },
+  {
+   "id": "pg18-eager-freeze",
+   "name": "Server variable vacuum_max_eager_freeze_failure_rate from PostgreSQL 18",
+   "description": "The server variable vacuum_max_eager_freeze_failure_rate exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:vacuum_max_eager_freeze_failure_rate)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:vacuum_max_eager_freeze_failure_rate)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.3. General Performance",
+    "item": "Allow normal vacuums to freeze some pages, even though they are all-visible"
+   },
+   "reproduced": "current_setting('vacuum_max_eager_freeze_failure_rate'): 42704 unrecognized configuration parameter \"vacuum_max_eager_freeze_failure_rate\" on 16.16 and 17.12; 0.03 on 18.7. current_setting('vacuum_max_eager_freeze_failure_rate', true): NULL on 16.16 and 17.12, 0.03 on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('vacuum_max_eager_freeze_failure_rate'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"vacuum_max_eager_freeze_failure_rate\""
+    },
+    "target": "0.03"
+   }
+  },
+  {
+   "id": "pg18-ssl-tls13-ciphers",
+   "name": "Server variable ssl_tls13_ciphers from PostgreSQL 18",
+   "description": "The server variable ssl_tls13_ciphers exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:ssl_tls13_ciphers)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:ssl_tls13_ciphers)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Add server variable ssl_tls13_ciphers to allow specification of multiple colon-separated TLSv1.3 cipher suites"
+   },
+   "reproduced": "current_setting('ssl_tls13_ciphers'): 42704 unrecognized configuration parameter \"ssl_tls13_ciphers\" on 16.16 and 17.12; '' (empty) on 18.7. current_setting('ssl_tls13_ciphers', true): NULL on 16.16 and 17.12, '' (empty) on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('ssl_tls13_ciphers'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"ssl_tls13_ciphers\""
+    },
+    "target": ""
+   }
+  },
+  {
+   "id": "pg18-oauth-validator-libraries",
+   "name": "Server variable oauth_validator_libraries from PostgreSQL 18",
+   "description": "The server variable oauth_validator_libraries exists from PostgreSQL 18: reading it (current_setting, SHOW) fails on the older server with unrecognized configuration parameter, or gives NULL with missing_ok.",
+   "origin": "upgrade",
+   "pairs": {
+    "postgres>postgres": 1
+   },
+   "features": [
+    "server variable",
+    "current_setting"
+   ],
+   "rule": "pg_new_in_target",
+   "match": {
+    "source_error": [
+     "unrecognized configuration parameter \"(?:oauth_validator_libraries)\""
+    ],
+    "source_null_text": [
+     "current_setting\\s*\\(\\s*'(?:oauth_validator_libraries)'\\s*,\\s*(?:true|'t'|'true')\\s*\\)"
+    ]
+   },
+   "versions": {
+    "changed_in": 18,
+    "release_note": "https://www.postgresql.org/docs/release/18.0/",
+    "section": "E.7.3.1.6. Server Configuration",
+    "item": "Add support for the OAuth authentication method"
+   },
+   "reproduced": "current_setting('oauth_validator_libraries'): 42704 unrecognized configuration parameter \"oauth_validator_libraries\" on 16.16 and 17.12; '' (empty) on 18.7. current_setting('oauth_validator_libraries', true): NULL on 16.16 and 17.12, '' (empty) on 18.7. Reproduced again in the audit of the fix round (psql on 16.16, 17.12 and 18.7).",
+   "example": {
+    "text": "BEGIN RETURN current_setting('oauth_validator_libraries'); END",
+    "source": {
+     "error": "UndefinedObject: unrecognized configuration parameter \"oauth_validator_libraries\""
+    },
+    "target": ""
+   }
+  }
+ ],
+ "tried_not_listed": [
+  {
+   "item": "17: Restrict ago to only appear at the end in interval values (second part: prevent empty interval units from appearing multiple times)",
+   "why": "not reproduced: '1 2', '1 day 2 3', '1 2 3' and '1:00 2' fail alike on 16.16 and 18.7, '1 2 hour' is read alike"
+  },
+  {
+   "item": "17: Change functions to use a safe search_path during maintenance operations",
+   "why": "reproduced (a materialized view over a SQL function that names a table without its schema is made on 16.16 and fails on 18.7), but not recognisable from an entry's evidence: the tool reads materialized views and never refreshes them, so the change shows only when the schema is loaded or refreshed"
+  },
+  {
+   "item": "17: Allow plpgsql %TYPE specification to reference composite column",
+   "why": "not reproduced: the declaration tried (a field of a composite column with %TYPE) fails alike on 16.16, 17.12 and 18.7"
+  },
+  {
+   "item": "17: Allow pg_stat_reset_shared() (with no arguments) and pg_stat_reset_shared(NULL) to reset all shared statistics",
+   "why": "reproduced (function pg_stat_reset_shared() does not exist on 16.16, returns on 17.12), but such a routine is never called on a PostgreSQL source (the default deny: it resets the server's statistics)"
+  },
+  {
+   "item": "17: JSON(... RETURNING type) (in Add SQL/JSON constructor functions JSON(), JSON_SCALAR(), and JSON_SERIALIZE())",
+   "why": "not reproduced: json('{\"a\":1}' RETURNING jsonb) fails with a syntax error on 16.16, 17.12 and 18.7"
+  },
+  {
+   "item": "17: Allow GROUP BY columns to be internally ordered to match ORDER BY; 18: Ignore GROUP BY columns that are functionally dependent on other columns; and the other optimizer items",
+   "why": "plans only: no query tried returned other rows; an order without ORDER BY is not a result. Their server variables are listed (enable_group_by_reordering, enable_self_join_elimination, enable_distinct_reordering)"
+  },
+  {
+   "item": "18: Improve Unicode full case mapping and conversion",
+   "why": "not reproduced as a change of a result: under pg_c_utf8 upper('ß') and initcap('ǆa') agree on 17.12 and 18.7, and the full mapping comes with pg_unicode_fast, new in 18 (pg18-pg-unicode-fast)"
+  },
+  {
+   "item": "18: Change full text search to use the default collation provider of the cluster",
+   "why": "not reproducible here: the servers' default collation provider is libc, for which nothing changes"
+  },
+  {
+   "item": "18: Execute AFTER triggers as the role that was active when trigger events were queued",
+   "why": "reproduced with a deferred constraint trigger and SET LOCAL ROLE before SET CONSTRAINTS ALL IMMEDIATE (current_user r_b on 16.16, r_a on 18.7), but not recognisable: the tool's calls never change role and are rolled back before any deferred trigger fires"
+  },
+  {
+   "item": "18: Disallow unlogged partitioned tables; Prevent COPY FROM from treating \\. as an end-of-file marker; Change VACUUM and ANALYZE to process the inheritance children of a parent",
+   "why": "DDL, COPY from a file and maintenance commands: never run by the tool on a PostgreSQL source (its transactions are read only, COPY is denied)"
+  },
+  {
+   "item": "17 and 18: libpq, psql, server applications, source code and additional modules (extensions)",
+   "why": "not what a view read, a function or procedure call or a trigger's statement returns; extensions are not installed on the servers tried"
+  }
+ ]
+}

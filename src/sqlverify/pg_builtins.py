@@ -1,0 +1,285 @@
+"""Code a routine or a view reaches outside the application on a PostgreSQL source (upgrade mode): PostgreSQL-supplied
+routines (schema pg_catalog), routines of extensions and of schemas that are not read, foreign tables, and the
+statements that act outside the transaction. Default deny, in the style of `builtins` for Oracle: a routine or a view
+is called or read only when everything it reaches is either the application's own readable code or on the lists
+below of PostgreSQL-supplied routines known to change no data, to act nowhere outside the transaction and to leave
+nothing behind its rollback.
+
+Why: on a PostgreSQL source every call and every view read runs in a transaction declared READ ONLY and rolled back,
+so the server itself refuses a write to a table. A read-only transaction still lets a routine take a value from a
+sequence (nextval, setval), send a notification (NOTIFY, pg_notify), take a session-level advisory lock, sleep, set a
+setting for the whole session, and call routines that act outside the transaction (pg_terminate_backend,
+pg_cancel_backend, dblink, a foreign table of postgres_fdw, COPY ... PROGRAM, files and large objects of the
+server). A routine or view whose text, or the text of an application routine it reaches (to any depth), holds any of
+these, or calls a routine that is not on the lists, is left out and listed with the reason. It is never called.
+
+The reasons that `sources.direct_reasons` already gives on every PostgreSQL side (a sequence; dblink, files of the
+server, session-level advisory locks, actions on other sessions: `sources.OUTSIDE`) are not repeated here.
+
+A call is a name followed by "(" in the text (comments removed, string literals emptied). A name that is a routine
+of the schemas read is the application's own code (`sources.closure` follows it). A name that the source's catalog
+holds as a routine of pg_catalog must be on PURE (or pass the test of CONDITIONAL); a routine of an extension or of a
+schema that is not read is left out (its code is not read); a name that is no routine anywhere (a keyword, a type's
+modifier, an alias) is not a call. Operators and the casts PostgreSQL applies by itself call built-in routines too:
+those of pg_catalog are taken as harmless; a user-defined operator or cast is a known limit (README, Known limits).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .sources import CHANGE, OUTSIDE, _closing, clean, split_args
+
+# PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
+# leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
+PURE: dict[str, set[str]] = {
+    "text": {"ascii", "bit_length", "btrim", "char_length", "character_length", "chr", "concat", "concat_ws",
+             "convert", "convert_from", "convert_to", "decode", "encode", "format", "initcap", "left", "length",
+             "lower", "lpad", "ltrim", "md5", "normalize", "octet_length", "overlay", "parse_ident", "position",
+             "quote_ident", "quote_literal", "quote_nullable", "regexp_count", "regexp_instr", "regexp_like",
+             "regexp_match", "regexp_matches", "regexp_replace", "regexp_split_to_array", "regexp_split_to_table",
+             "regexp_substr", "repeat", "replace", "reverse", "right", "rpad", "rtrim", "split_part", "starts_with",
+             "string_to_array", "string_to_table", "strpos", "substr", "substring", "to_ascii", "to_hex", "translate",
+             "unistr", "upper", "casefold", "like_escape", "similar_escape", "similar_to_escape", "textlen",
+             "textcat", "texteq", "sha224", "sha256", "sha384", "sha512", "crc32", "crc32c", "to_bin", "to_oct",
+             "get_byte", "set_byte", "get_bit", "set_bit", "bit_count", "reverse", "hashtext", "hashtextextended"},
+    "numbers": {"abs", "acos", "acosd", "acosh", "asin", "asind", "asinh", "atan", "atan2", "atan2d", "atand",
+                "atanh", "cbrt", "ceil", "ceiling", "cos", "cosd", "cosh", "cot", "cotd", "degrees", "div", "erf",
+                "erfc", "exp", "factorial", "floor", "gamma", "lgamma", "gcd", "lcm", "ln", "log", "log10",
+                "min_scale", "mod", "pi", "power", "pow", "radians", "round", "scale", "sign", "sin", "sind", "sinh",
+                "sqrt", "tan", "tand", "tanh", "trim_scale", "trunc", "width_bucket", "random", "random_normal",
+                "numeric_inc", "int4pl", "int8pl", "float8pl"},
+    "formatting": {"to_char", "to_date", "to_number", "to_timestamp"},
+    "dates and times": {"age", "clock_timestamp", "date_add",
+                        "date_bin", "date_part", "date_subtract", "date_trunc", "extract", "isfinite",
+                        "justify_days", "justify_hours", "justify_interval", "make_date", "make_interval", "make_time", "make_timestamp", "make_timestamptz", "now",
+                        "statement_timestamp", "timeofday", "timezone", "transaction_timestamp", "overlaps"},
+    "conditions and comparison": {"num_nonnulls", "num_nulls"},
+    "arrays": {"array_agg", "array_append", "array_cat", "array_dims", "array_fill", "array_length", "array_lower",
+               "array_ndims", "array_position", "array_positions", "array_prepend", "array_remove", "array_replace",
+               "array_reverse", "array_sample", "array_shuffle", "array_sort", "array_to_string", "array_upper",
+               "cardinality", "trim_array", "unnest", "generate_subscripts", "array_to_json"},
+    "json": {"json_agg", "json_agg_strict", "json_array_elements", "json_array_elements_text", "json_array_length",
+             "json_build_array", "json_build_object", "json_each", "json_each_text", "json_extract_path",
+             "json_extract_path_text", "json_object", "json_object_agg", "json_object_keys", "json_populate_record",
+             "json_populate_recordset", "json_strip_nulls", "json_to_record",
+             "json_to_recordset", "json_typeof", "jsonb_agg", "jsonb_agg_strict", "jsonb_array_elements",
+             "jsonb_array_elements_text", "jsonb_array_length", "jsonb_build_array", "jsonb_build_object",
+             "jsonb_concat", "jsonb_contained", "jsonb_contains", "jsonb_delete", "jsonb_delete_path", "jsonb_each",
+             "jsonb_each_text", "jsonb_exists", "jsonb_extract_path", "jsonb_extract_path_text", "jsonb_insert",
+             "jsonb_object", "jsonb_object_agg", "jsonb_object_keys", "jsonb_path_exists", "jsonb_path_match",
+             "jsonb_path_query", "jsonb_path_query_array", "jsonb_path_query_first", "jsonb_populate_record",
+             "jsonb_populate_recordset", "jsonb_pretty", "jsonb_set", "jsonb_set_lax", "jsonb_strip_nulls",
+             "jsonb_to_record", "jsonb_to_recordset", "jsonb_typeof", "row_to_json", "to_json", "to_jsonb"},
+    "aggregates": {"avg", "bit_and", "bit_or", "bit_xor", "bool_and", "bool_or", "count", "every", "max", "min",
+                   "string_agg", "sum", "corr", "covar_pop", "covar_samp", "regr_avgx", "regr_avgy", "regr_count",
+                   "regr_intercept", "regr_r2", "regr_slope", "regr_sxx", "regr_sxy", "regr_syy", "stddev",
+                   "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp", "mode", "percentile_cont",
+                   "percentile_disc", "any_value", "range_agg", "range_intersect_agg", "xmlagg"},
+    "window functions": {"row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead",
+                         "first_value", "last_value", "nth_value"},
+    "sets": {"generate_series"},
+    "ranges": {"lower", "upper", "isempty", "lower_inc", "upper_inc", "lower_inf", "upper_inf", "range_merge",
+               "int4range", "int8range", "numrange", "tsrange", "tstzrange", "daterange", "multirange"},
+    "identifiers and random values": {"gen_random_uuid", "uuidv4", "uuidv7", "uuid_extract_timestamp",
+                                      "uuid_extract_version"},
+    "session (read only)": {"current_database", "current_schema", "current_schemas", "current_user", "session_user",
+                            "current_setting", "version", "pg_typeof", "format_type",
+                            "pg_backend_pid", "inet_client_addr", "inet_server_addr", "pg_collation_for",
+                            "current_query"},
+    "full-text search": {"to_tsvector", "to_tsquery", "plainto_tsquery", "phraseto_tsquery", "websearch_to_tsquery",
+                         "ts_rank", "ts_rank_cd", "ts_headline", "setweight", "strip", "numnode", "querytree",
+                         "tsvector_to_array", "array_to_tsvector", "ts_delete", "ts_filter", "length"},
+    "xml": {"xmlcomment", "xpath", "xpath_exists", "xml_is_well_formed", "xml_is_well_formed_document",
+            "xml_is_well_formed_content", "xmltext"},
+    "network addresses": {"abbrev", "broadcast", "family", "host", "hostmask", "masklen", "netmask", "network",
+                          "set_masklen", "inet_merge", "inet_same_family"},
+    "bytes and bits": {"sha224", "sha256", "sha384", "sha512", "md5", "encode", "decode", "substring", "length"},
+    # the routines named after a built-in type: casts and the conversion of a value to the type
+    "casts": {"bool", "bpchar", "bytea", "char", "cidr", "date", "float4", "float8", "int2",
+              "int4", "int8", "interval", "macaddr", "macaddr8", "money", "name",
+              "numeric", "oid", "text", "time", "timestamp", "timestamptz", "timetz", "varchar", "bit",
+              "varbit", "xml", "regclass"},
+    # questions to the catalog and the server's own data that read and change nothing (the routines of the
+    # documented changes of PostgreSQL 17 and 18 among them: data/upgrade_causes.json)
+    "inquiries (read only)": {"has_table_privilege", "has_column_privilege", "has_any_column_privilege",
+                              "has_schema_privilege", "has_function_privilege", "has_database_privilege",
+                              "has_sequence_privilege", "has_type_privilege", "has_language_privilege",
+                              "has_largeobject_privilege", "pg_has_role", "pg_get_acl", "is_normalized",
+                              "unicode_assigned", "unicode_version", "icu_unicode_version", "to_regtype",
+                              "to_regtypemod", "to_regclass", "pg_basetype", "pg_walfile_name",
+                              "pg_walfile_name_offset", "pg_column_toast_chunk_id"},
+    # locks held to the end of the transaction, released by its rollback
+    "transaction-level locks": {"pg_advisory_xact_lock", "pg_advisory_xact_lock_shared",
+                                "pg_try_advisory_xact_lock", "pg_try_advisory_xact_lock_shared"},
+}
+PURE_NAMES: frozenset[str] = frozenset(n for names in PURE.values() for n in names)
+
+# allowed under a condition the call's text must meet (else left out with the reason)
+SLEEP_MAX_S = 1
+CONDITIONAL = {
+    "pg_sleep": "sleeps: allowed with a number of at most %d second written in the call" % SLEEP_MAX_S,
+    "set_config": "sets a setting: allowed only with is_local written true (the setting ends with the transaction)",
+}
+
+# PostgreSQL-supplied routines off the lists whose reason is worth naming (any other is "not on the list")
+NAMED: dict[str, str] = {}
+for _n in ("pg_notify",):
+    NAMED[_n] = "sends a notification (pg_notify), which acts outside the call"
+for _n in ("pg_sleep_for", "pg_sleep_until"):
+    NAMED[_n] = "sleeps (%s): a wait not bounded by a number of at most %d second" % (_n, SLEEP_MAX_S)
+for _n in ("pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "pg_ls_logdir", "pg_ls_waldir",
+           "pg_ls_tmpdir", "pg_ls_archive_statusdir", "pg_ls_logicalmapdir", "pg_ls_logicalsnapdir",
+           "pg_ls_replslotdir", "pg_current_logfile"):
+    NAMED[_n] = "reads the files of the server (%s), which act outside the call" % _n
+for _n in ("lo_create", "lo_creat", "lo_unlink", "lo_open", "lo_close", "lo_put", "lo_get", "lo_from_bytea",
+           "lo_truncate", "lo_truncate64", "lowrite", "loread", "lo_lseek", "lo_lseek64", "lo_tell", "lo_tell64"):
+    NAMED[_n] = "a large object (%s), stored outside the tables read" % _n
+for _n in ("txid_current", "pg_current_xact_id"):
+    NAMED[_n] = "assigns a transaction id (%s), which a read-only transaction refuses" % _n
+for _n in ("setseed",):
+    NAMED[_n] = "sets the session's random seed (setseed), which the rollback does not undo"
+for _n in ("pg_stat_reset", "pg_stat_reset_shared", "pg_stat_reset_single_table_counters",
+           "pg_stat_reset_single_function_counters", "pg_stat_reset_slru", "pg_stat_reset_replication_slot",
+           "pg_stat_reset_subscription_stats", "pg_stat_clear_snapshot"):
+    NAMED[_n] = "resets the server's statistics (%s), which the rollback does not undo" % _n
+
+# names `sources.direct_reasons` already reports on every PostgreSQL side (a sequence, sources.OUTSIDE)
+_KNOWN_PATTERNS = [p for name, p in CHANGE if name == "a sequence"] + [p for _, p in OUTSIDE["postgres"]]
+
+
+def _known(name: str) -> bool:
+    return any(re.search(p, name + "(") for p in _KNOWN_PATTERNS)
+
+
+_CALL = re.compile(r'(?<![\w$.])(?:([a-z_][a-z0-9_$]*|"[^"]+")\s*\.\s*)?([a-z_][a-z0-9_$]*|"[^"]+")\s*\(')
+_NOTIFY = re.compile(r"(?<![\w$])notify\s+[a-z_\"]")
+_COPY = re.compile(r"(?<![\w$])copy\s+(?:[\w\".]+(?:\s*\([^)]*\))?\s+(?:from|to)\b|\()")
+_LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
+_SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
+                          r"reset\s+[a-z_\"]|discard\s+[a-z]|load\s+'')")
+STATEMENT_REASONS = {
+    "notify": "sends a notification (NOTIFY), which acts outside the call",
+    "copy": "COPY (to or from a file or a program of the server), which acts outside the call",
+    "session": "sets the session's configuration (SET without LOCAL, RESET, DISCARD or LOAD), which outlives the call",
+}
+
+
+def _unq(name: str) -> str:
+    return name[1:-1] if name.startswith('"') else name
+
+
+def count_allowed() -> int:
+    """The number of PostgreSQL-supplied routine names on the lists (PURE), the conditional ones apart."""
+    return len(PURE_NAMES)
+
+
+class Resolver:
+    """What a PostgreSQL text reaches outside the application. cat: the source's catalog (`PostgresEngine.catalog`
+    in upgrade mode fills `outside_routines` and `foreign_tables`)."""
+
+    def __init__(self, cat: Any):
+        self.read = {s.lower() for s in (cat.schemas or [])}
+        self.app = {f.name.lower() for f in cat.functions}
+        self.outside: dict[str, list[tuple[str, str]]] = getattr(cat, "outside_routines", None) or {}
+        self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
+
+    def reasons(self, text: str) -> list[str]:
+        c = clean(text, "postgres")
+        out: list[str] = []
+        if _NOTIFY.search(c):
+            out.append(STATEMENT_REASONS["notify"])
+        if _COPY.search(c):
+            out.append(STATEMENT_REASONS["copy"])
+        for st in c.split(";"):
+            st = _LEAD.sub("", st.strip())
+            if _SESSION_SET.match(st):
+                out.append(STATEMENT_REASONS["session"])
+                break
+        for m in _CALL.finditer(c):
+            qual, name = _unq(m.group(1) or ""), _unq(m.group(2))
+            why = self._call(qual, name, c, m.end())
+            if why:
+                out.append(why)
+        for w in sorted(set(re.findall(r"[a-z_][a-z0-9_$]*(?:\s*\.\s*[a-z_][a-z0-9_$]*)?", c))):
+            key = re.sub(r"\s+", "", w)
+            hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
+            if hit:
+                out.append("reads or writes the foreign table %s, which reaches another server" % hit)
+        seen: set = set()
+        return [x for x in out if not (x in seen or seen.add(x))]
+
+    def _call(self, qual: str, name: str, c: str, after: int) -> str:
+        if _known(name):
+            return ""
+        if qual and qual != "pg_catalog":
+            if qual in self.read:
+                return ""  # the application's own code (followed by sources.closure), or a table's column list
+            hits = [x for x in self.outside.get(name, []) if x[0] == qual]
+            if hits:
+                return self._outside(name, hits)
+            return ""  # a record's field, an alias: not a routine
+        if not qual and name in self.app:
+            return ""
+        if name in CONDITIONAL:
+            return self._conditional(name, c, after)
+        if name in PURE_NAMES:
+            return ""
+        hits = self.outside.get(name, [])
+        if qual == "pg_catalog":
+            hits = [x for x in hits if x[0] == "pg_catalog"] or [("pg_catalog", "")]
+        if not hits:
+            return ""  # no routine of that name anywhere: a keyword, a type's modifier, an alias
+        return self._outside(name, hits)
+
+    def _outside(self, name: str, hits: list[tuple[str, str]]) -> str:
+        if name in NAMED:
+            return NAMED[name]
+        cat = [h for h in hits if h[0] == "pg_catalog" and not h[1]]
+        if cat:
+            return "calls %s, a PostgreSQL-supplied routine that is not on the list of routines known to change no " \
+                   "data and to act nowhere outside the call" % name
+        ext = [h for h in hits if h[1]]
+        if ext:
+            return "calls %s of the extension %s, whose code is not read" % (name, ext[0][1])
+        return "calls %s.%s, code of a schema that is not read" % (hits[0][0], name)
+
+    def _conditional(self, name: str, c: str, after: int) -> str:
+        args = split_args(c[after:_closing(c, after)])
+        if name == "pg_sleep":
+            try:
+                if len(args) == 1 and float(args[0]) <= SLEEP_MAX_S:
+                    return ""
+            except ValueError:
+                pass
+            return "sleeps (pg_sleep) for more than %d second or for a time not written as a number" % SLEEP_MAX_S
+        if name == "set_config":
+            if len(args) == 3 and args[2].strip() == "true":
+                return ""
+            return "sets a setting for the whole session (set_config with is_local not written true), which " \
+                   "outlives the call"
+        return ""
+
+
+def unit_reasons(cat: Any) -> dict[str, list[str]]:
+    """Unit key (`sources.Units`: the lower-case name, `schema.name` when two schemas hold the name) -> the reasons of
+    its own text (`sources.closure` adds those of the units it calls)."""
+    from .sources import Units
+    res = Resolver(cat)
+    return {n: res.reasons(src) for n, src in Units(cat, "postgres").texts.items()}
+
+
+def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]]) -> list[str]:
+    """Why a view of a PostgreSQL source must not be read: its own text (`sources.direct_reasons` and the lists
+    above), and the application routines it calls (`sources.Units.calls`: in call position), with their reasons, to
+    any depth (unit_closure)."""
+    from .sources import Units, direct_reasons
+    out = ["%s" % r for r in direct_reasons(text, "postgres")]
+    out += Resolver(cat).reasons(text)
+    for w in sorted(Units(cat, "postgres").calls(text)):
+        if unit_closure.get(w):
+            out.append("calls %s (%s)" % (w, "; ".join(sorted(set(unit_closure[w])))[:200]))
+    return out
+
+
+__all__ = ["PURE", "PURE_NAMES", "CONDITIONAL", "NAMED", "Resolver", "unit_reasons", "view_reasons", "count_allowed"]

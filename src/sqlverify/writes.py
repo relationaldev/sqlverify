@@ -1,9 +1,9 @@
 """Reading routine texts for the comparison by effects (phase 3): which tables a text writes, what in it must never
 be called inside a rolled-back transaction, and which columns it feeds from a clock, a random value or a sequence.
 
-All rules read a text with its comments removed and its string literals emptied (`sources.clean`), on each engine
-separately. They decide before any call; a rule read from a text can be wrong, which is why every call is also
-guarded while it runs (`capture`).
+All rules read a text with its comments removed and its string literals emptied (`sources.clean`, as the engine's
+text: a dollar-quoted literal on PostgreSQL only), on each engine separately. They decide before any call; a rule
+read from a text can be wrong, which is why every call is also guarded while it runs (`capture`).
 
 Never called (`forbidden`): a text that holds COMMIT; ROLLBACK (ROLLBACK TO a savepoint stays inside the
 transaction and is allowed); an autonomous transaction; DDL (CREATE, ALTER, DROP, TRUNCATE, GRANT, REVOKE, RENAME,
@@ -62,7 +62,7 @@ EFFECTS_ALLOWED = {"dbms_lob": {"write", "writeappend", "append", "copy", "erase
 def forbidden(text: str, engine: str) -> list[str]:
     """What in a text makes a routine never called (see the module text), each once, in the order of FORBIDDEN."""
     c = re.sub(r"^\s*create\s+(or\s+(replace|alter)\s+)?(editionable\s+)?(function|procedure|trigger)\b", " ",
-               clean(text), count=1)
+               clean(text, engine), count=1)
     out = [label for label, pat in FORBIDDEN if re.search(pat, c)]
     if engine == "postgres":
         out += ["%s, which acts outside the transaction" % label for label, pat in OUTSIDE["postgres"] + PG_EXTRA
@@ -82,7 +82,7 @@ def dynamic_reason(text: str, engine: str) -> str:
     """Why dynamic SQL makes a routine never called, exactly: when every dynamic statement of the text is a fixed
     literal, that text (shortened) and why it is still left out; when one is built at run time (a variable, a
     concatenation, DBMS_SQL), that what it runs cannot be read."""
-    c = clean(text)
+    c = clean(text, engine)
     n_dyn = len(re.findall(DYNAMIC.get(engine, DYNAMIC["oracle"]), c))
     fixed = [m.group(1) for m in re.finditer(_FIXED_DYNAMIC.get(engine, "(?!)"), strip_comments(text or ""))]
     if fixed and len(fixed) >= n_dyn and "dbms_sql" not in c:
@@ -98,10 +98,10 @@ def _name(raw: str) -> str:
     return raw.replace('"', "").strip().lower()
 
 
-def written(text: str) -> list[str]:
+def written(text: str, engine: str = "") -> list[str]:
     """The names a text writes (INSERT, UPDATE, DELETE, MERGE), lower case, as written (schema.table, table,
-    table@link), each once in the order found."""
-    c = clean(text)
+    table@link), each once in the order found. engine: the engine whose text it is (`sources.clean`)."""
+    c = clean(text, engine)
     out: list[str] = []
 
     def add(raw: str) -> None:
@@ -124,6 +124,34 @@ def written(text: str) -> list[str]:
     return out
 
 
+def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
+    """The names a text writes, each with the event of the statement that writes it (INSERT, UPDATE, DELETE; a MERGE
+    each of the three), as `written` reads them, each pair once in the order found."""
+    c = clean(text, engine)
+    out: list[tuple[str, str]] = []
+
+    def add(raw: str, *events: str) -> None:
+        n = _name(raw)
+        if n and n.split(".")[-1].split("@")[0] not in _KEYWORDS:
+            for ev in events:
+                if (n, ev) not in out:
+                    out.append((n, ev))
+    for m in re.finditer(r"\binsert\s+into\s+(%s)" % _NAME, c):
+        add(m.group(1), "INSERT")
+    for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
+        end = re.search(r"\bselect\b", c[m.end():])
+        part = c[m.end(): m.end() + (end.start() if end else len(c))]
+        for m2 in re.finditer(r"\binto\s+(%s)" % _NAME, part):
+            add(m2.group(1), "INSERT")
+    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
+        add(m.group(1), "UPDATE")
+    for m in re.finditer(r"(?<![\w.$#])delete\s+(?:from\s+)?(?:only\s+)?(%s)" % _NAME, c):
+        add(m.group(1), "DELETE")
+    for m in re.finditer(r"\bmerge\s+into\s+(%s)" % _NAME, c):
+        add(m.group(1), "INSERT", "UPDATE", "DELETE")
+    return out
+
+
 # the session's identity: the two sides are reached by two different logins, so a value of these differs by the
 # connection, not by the code (a trigger that stamps the user who changed a row)
 SESSION = frozenset(("user", "uid", "sys_context", "ora_login_user", "current_user", "session_user", "current_role",
@@ -137,12 +165,13 @@ def _clocky(expr: str, session: bool = False) -> bool:
 
 
 def fed_by_nature(text: str, trigger_table: str = "", out_params: list[str] | None = None,
-                  session: bool = False) -> dict[str, set]:
+                  session: bool = False, engine: str = "") -> dict[str, set]:
     """{written name (as `written` gives it) or '' for the trigger's own table: {columns}, "": {OUT parameters}}
     fed from a clock, a random value or a sequence's next value by this text (see the module text). Column and
     parameter names lower case. trigger_table: the table key name of a trigger whose text this is (its NEW columns
-    are reported under that name). session: the session's login (`SESSION`) counts too (the triggers)."""
-    c = clean(text)
+    are reported under that name). session: the session's login (`SESSION`) counts too (the triggers). engine: the
+    engine whose text it is (`sources.clean`)."""
+    c = clean(text, engine)
     out: dict[str, set] = {}
     for m in re.finditer(r"\binsert\s+into\s+(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s*\(" % _NAME, c):
         close = _closing(c, m.end())
@@ -190,10 +219,10 @@ def fed_by_nature(text: str, trigger_table: str = "", out_params: list[str] | No
     return out
 
 
-def default_by_nature(expr: str, session: bool = False) -> bool:
+def default_by_nature(expr: str, session: bool = False, engine: str = "") -> bool:
     """A column default (lower-case expression) that gives a clock's value, a random value or a sequence's next
     value (and with session, the session's login)."""
-    return _clocky(clean(expr or ""), session)
+    return _clocky(clean(expr or "", engine), session)
 
 
-__all__ = ["forbidden", "written", "fed_by_nature", "default_by_nature", "EFFECTS_ALLOWED"]
+__all__ = ["forbidden", "written", "written_events", "fed_by_nature", "default_by_nature", "EFFECTS_ALLOWED"]

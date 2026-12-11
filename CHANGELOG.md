@@ -1,15 +1,200 @@
 # Changelog
 
+## 0.4.0 (2026-12-11): upgrades, PostgreSQL to PostgreSQL
+
+A PostgreSQL source with a PostgreSQL target is an upgrade comparison: one major version against another, the same
+code and rows on both (README: Upgrades: PostgreSQL to PostgreSQL). Checked on PostgreSQL 16.16, 17.12 and 18.7. For
+Oracle, Db2 and SQL Server sources no option or default changes; what changes for them is listed under Added and
+Fixed below (a list of procedures and triggers without the two options, unusual values as a further source of
+calls, the statement time limit of a PostgreSQL target, the reading of statement words, the names of a PostgreSQL
+target's own types).
+
+How this version was checked, with its failures, is in `docs/HOW_IT_WAS_CHECKED.md`: the first build failed two of
+the five planted marks (named causes, 4 of 48; accounting without the options, 55 of 70), met from the second build
+on, the causes mark only after the classes of the failures were disclosed to the builder; on the real estate two
+reported differences were false, a later build ran writes on the target without the options (rolled back; two
+sequences moved), and a later one ran an Oracle trigger's statements that only the commit guard stopped. The build
+released was measured by the lead and not checked independently.
+
+### Added
+
+- **Upgrade mode.** `--source postgresql://...` with a PostgreSQL target compares everything 0.3.0 compares: views,
+  functions by value and by rows, and with `--compare-effects` and `--source-is-a-copy` procedures, data-changing
+  functions and triggers by their effects. Functions pair by schema, name and argument types, overload by overload
+  (`f(integer)`, `f(text)`); the mapping file applies; package naming does not. A trigger function is never called
+  alone.
+- **Both sides read only without the two options.** In an upgrade run without `--compare-effects` and
+  `--source-is-a-copy`, every call, view read, catalog read and table read, on the source and on the target, runs in
+  a transaction declared `READ ONLY` and rolled back, the two reads made when connecting too; both sessions have
+  `default_transaction_read_only = on`; only the tool's own `SET` and `RESET` run outside a transaction. Nothing that
+  may change data is called on either side: a function is called only when the reading of its name (every overload,
+  every routine it reaches, to any depth) gives no reason on either side. A call or read a server refuses for that
+  reason (SQLSTATE 25006) is not a difference: the object is left out, `writes data: the source refused a write in
+  the call's read-only transaction (...)` (or `the target refused`), no further call of it is made on either side,
+  and it is never retried without `READ ONLY`. With `--copy-rows` the target's tables are written first and its
+  session is read only again right after. With the two options the target runs as between engines.
+- **Default deny on a PostgreSQL source** (`src/sqlverify/pg_builtins.py`): a function or view whose text, or the
+  text of an application routine it reaches, holds what a read-only transaction does not stop (a sequence, `NOTIFY`
+  and `pg_notify`, session-level advisory locks, actions on other sessions, `dblink`, a foreign table, `COPY` to a
+  file or program, files and large objects of the server, `pg_sleep` for more than 1 second, `set_config` with
+  is_local not true, `SET` without `LOCAL`), or calls a routine of `pg_catalog` not on a list of 418 known to be
+  harmless, or a routine of an extension or of a schema not read, is left out with the reason, never called. The
+  same list applies with the two options, sequences apart.
+- **The guard on a PostgreSQL source.** PostgreSQL refuses `COMMIT` and `ROLLBACK` inside a procedure called in the
+  transaction the tool opened (SQLSTATE 2D000); on a PostgreSQL source such a refusal stops the run at once with exit
+  code 2, naming the routine and the side, as the guard does on Oracle.
+- **The report's head** names an upgrade comparison and both major versions (`report.md`; `upgrade` in
+  `report.json`, with `source_major`, `target_major`, `source_version_num` and `target_version_num`).
+- **Named causes of upgrades** (`docs/UPGRADE_CAUSES.md`, generated with `docs/CAUSES.md` by
+  `scripts/gen_causes_doc.py` from `src/sqlverify/data/upgrade_causes.json`): 115 documented changes taken from the
+  whole release notes of PostgreSQL 17.0 and 18.0 (46 of 17, 69 of 18), each reproduced on 16.16, 17.12 and 18.7 and
+  named only across its version: changes of behaviour (a result, an error, a SQLSTATE, a default, a column of a
+  system view) and things new in the newer version (a built-in routine or signature, a cast, a format pattern, a
+  jsonpath method, a syntax, a server variable), which an upgrade report shows as an error on the source only. Each
+  cause cites the release-note item as written there (`release_note` in `report.json`, a line under the cause in
+  `report.md`); each rule was tested offline on its own shape and on a near shape it must not name, for every kind of
+  entry, and each cause's example names that cause alone at every pair of 16, 17 and 18. Two causes that match the
+  same piece of evidence (one failing call with one error, one pair of values) are neither named. The rules for the
+  WAL file name (one file apart, the server's own current WAL position not read), the level of memory contexts (the
+  column read), NOT NULL rows of `pg_constraint` (a count) and GROUPING SETS results (only where a NULL differs) are
+  narrowed to their change. The changes tried and not listed are listed there too. A cause is named only when the
+  evidence shows it: on the planted test application 12 of 50 checks carried none (README: Known limits).
+- **Errors on both sides with different SQLSTATEs** (upgrade mode only): a call, view read or trigger statement that
+  fails on both sides with different SQLSTATEs is a difference, with both errors as evidence (the messages are not
+  compared); two errors with the same SQLSTATE still count as agreement, and an error of class 08, 53 or 57 (a lost
+  connection, resources, a statement time limit) on either side never makes one.
+- **Procedures and triggers listed without the two options** (every source engine): every standalone procedure, by
+  the name a run with the options gives it, and, on Oracle and PostgreSQL, every table's triggers by table and event,
+  appear in `left_out` with a reason that names `--compare-effects` and `--source-is-a-copy`. No verdict changes. When
+  the triggers' catalog cannot be read, they are not listed and `could_not` says why.
+- **Writes through an automatically updatable view** (PostgreSQL): a routine that writes through a view with no
+  `INSTEAD OF` trigger and no rule, reading exactly one relation, is compared by its effects on that relation's
+  table, no longer left out as `the tool cannot tell which rows it changes`.
+- **Unusual values** (`src/sqlverify/unusual.py`, origin *an unusual value for what the text does with it*): negative
+  intervals for an `interval` parameter (PostgreSQL source), documented format patterns for a text the routine passes
+  as the format of `to_number`, `to_char`, `to_date` or `to_timestamp`, and texts with characters of Unicode 16.0 and
+  15.1 for a text passed to `normalize`, `upper`, `lower`, a regular expression and the like (any engine). A source of
+  its own, at most 12 calls a routine, after every other source; no other source's bound or order changes.
+- **Arrays and enums as values** (PostgreSQL source): an array parameter takes arrays of one, two and three elements
+  (keys of the data first for an array of integers; then values its element type gets; JSON documents for `json` and
+  `jsonb`), at most 6 calls a routine; an enum parameter takes each label of its type and NULL, at most 12. Both
+  sources come after every other and take no call from them. A routine whose every call failed on both sides with an
+  error its own code raised (`RAISE EXCEPTION`) says `no call passed the routine's own validation`.
+- **A function with a `VARIADIC` parameter** is compared, its array passed after `VARIADIC`.
+- **Functions that change data and return rows** (upgrade mode, with the two options): a function that changes data
+  and returns `SETOF ...` or `TABLE(...)` is compared by its effects and by its rows (at most 100,000 of a call), as
+  one returning `void` or with OUT parameters is by its effects and OUT values. Without the options such a function,
+  whatever it returns, is listed as `changes data: ...; compared by its effects only with --compare-effects and
+  --source-is-a-copy, which were not given`; nothing is called.
+- **Left out and said so** (upgrade mode): an aggregate (`CREATE AGGREGATE`) or a window function is listed as left
+  out with its reason (`an aggregate (CREATE AGGREGATE): computed over rows, never called with values alone; this
+  version does not compare aggregates`; `a window function: ...`), never compared; a routine that reads PostgreSQL's
+  catalog is left out as `not comparable: reads PostgreSQL's own catalog, which two servers do not hold alike (...)`;
+  the constructors `CREATE TYPE ... AS RANGE` makes (`floatrange(...)`, the multirange constructors) as `made by the
+  server for the range type ...: not code of the application; not compared`; a trigger function that no trigger of
+  the compared schemas uses as `a trigger function that no trigger of the compared schemas uses: never called alone
+  and compared through no trigger, so it is not compared` (read from `pg_trigger`), and an event trigger's function
+  says that event triggers are not compared.
+- **The reason that governs.** A function returning `void` (or rows, or OUT values) that runs DDL, takes a
+  session-level advisory lock or runs dynamic SQL gets that reason, the same with and without the options (`never
+  called: ... DDL ...`, `not called on a PostgreSQL source (default deny): source: a session-level advisory lock ...`,
+  `dynamic SQL: ...`), not `does not return a single value`. `hashtext` and `hashtextextended` are on the list of
+  harmless routines: a routine that takes an advisory lock is named for the lock, and one that takes a
+  transaction-level lock is called and its record says so.
+- **A routine's own settings** (PostgreSQL `SET` clause, `proconfig`) are read with the catalog and read by the cause
+  rules (a function's own `SET TimeZone`).
+- **Tests.** `tests/test_upgrade_offline.py`; `tests/test_upgrade_live.py` (PostgreSQL 16 against 18, skipped unless
+  `SQLVERIFY_TEST_PG_OLD` and `SQLVERIFY_TEST_PG_NEW` are set; CONTRIBUTING.md).
+
+### Fixed
+
+- `--statement-timeout` is applied to every PostgreSQL session, source or target, whatever the other engine: a
+  PostgreSQL target of an Oracle, SQL Server or Db2 run kept the limit of 120 seconds it was opened with.
+- A result column of a type of the database itself (an enum, a composite, a range, an array of these, a type of an
+  extension such as `citext`) was named by its object identifier, which differs between two servers, so a view or
+  function over such a type was `SHAPE` on equal values (`types that cannot hold the same value: rating (18540 /
+  19824)`). The PostgreSQL engine now names such a type by its schema-qualified name (`upg.rating`), read from
+  `pg_type` once per type, and compares it by that name; an enum also by its labels in order: two enums of one name
+  whose labels differ are a difference said as such (`enum types whose labels differ: r (the enum type upg.rating has
+  other labels: source 'low', 'mid', 'high'; target 'low', 'mid', 'high', 'top')`), for views, function results and
+  the rows a routine returns or changes. A domain's column is reported by the server as its base type. The same
+  naming applies to a PostgreSQL target of an Oracle, Db2 or SQL Server run, where such a type stays of no family
+  shared with the source's types.
+- A name qualified with `pg_catalog` (`OPERATOR(pg_catalog.||)`, `pg_catalog.upper`, `pg_catalog.text`) was read as
+  reading the catalog, and the function left out as `not comparable: reads the engine's own catalog ...: source:
+  pg_catalog`. Only a relation of the catalog (`pg_class`, ..., a view of `information_schema`, named with its view:
+  `information_schema.columns`) or a function that reads one (`pg_get_viewdef`, ...) is such a reason now, on every
+  PostgreSQL side.
+- **Statement words read as calls.** The reading of which units a text calls took every word of a text that was the
+  name of a unit as a call of it: in a schema with routines named `delete`, `create`, `send`, `read` or `archive`,
+  `DELETE FROM t` and `CREATE TABLE ...` in another routine were calls of `delete(...)` and `"create"(...)`, and a
+  name inside a `CREATE TRIGGER ... EXECUTE FUNCTION f()` string was a call of `f`. Now a call is read where the name
+  stands in call position (`sources.Units`): on PostgreSQL followed by `(` and not a word of the grammar there (a
+  reserved keyword or one that cannot name a function, written unquoted: `VALUES (`, `IN (`, `EXISTS (`,
+  `COALESCE(`; a name the statement creates, drops or fills; a cast; an alias's columns), a routine of one composite
+  parameter called as `x.f` counting too; on Oracle, SQL Server and Db2, where a routine may be called without
+  parentheses, every word that names a unit as before, except a word of the grammar in its place (`DELETE FROM`,
+  `CREATE TABLE`). On PostgreSQL two schemas read that hold routines of one name now keep them apart
+  (`schema.name`), a qualified call reaching that schema's, an unqualified one those of its search path (Oracle
+  packages and their PostgreSQL targets still merge them). The same reading serves functions, routines compared by
+  their effects, triggers and the views of a PostgreSQL source. On the four estates of 0.3.0 no verdict changed.
+- **Dollar-quoted strings** (PostgreSQL text only). The reading of a text did not know PostgreSQL's dollar quotes: a
+  quote inside `$q$it's$q$` opened a literal that swallowed the rest of the text, so a write, an `EXECUTE` or a
+  denied call after it went unseen. In PostgreSQL text a dollar-quoted string (any tag) is now a literal emptied like
+  any other, whatever it holds; the body of a `CREATE FUNCTION` or a `DO` block written in one is read as code. Other
+  engines have no dollar quotes: in Oracle text `$$name` is an inquiry directive, and every branch of conditional
+  compilation is read as code, as in 0.3.0.
+- **Rows held identically** counted a partitioned table's rows twice (the parent's read holds its partitions');
+  a partition's or an inheriting table's rows are now counted once, in their parent's count (`pg_inherits`).
+- **The tables a trigger entry writes** listed, for an `INSERT`, the tables only an `ON DELETE` or `ON UPDATE` action
+  of a foreign key reaches. An entry now lists per event what that event can reach (README: Triggers, The tables an
+  entry writes); what decides that an entry is never run is read as before.
+- `README.md`: the installation and the options table said that `--version` prints `sqlverify 0.2.0`; they give the
+  current version.
+
+Faults found in this version before its release, each with a test (`docs/HOW_IT_WAS_CHECKED.md`):
+
+- Found by the planted marks on the first build: 3 named causes only, two of which did not attach where they
+  applied (now the 115 above); procedures and triggers not listed by name without the options; a procedure that
+  writes by `MERGE` through an updatable view left out; the two reads made when connecting to a PostgreSQL source
+  ran outside a transaction.
+- The time-zone-abbreviation cause also reads a function's own `SET TimeZone`, and the RESTRICT cause also names a
+  call that returns on the older server (the routine catches `foreign_key_violation`) and fails with 23001 on the
+  newer; every upgrade cause reads views, functions, procedures and trigger statements alike.
+- Found by the lead on the upgrade libraries estate: two views reported `SHAPE` on equal values (a type of the
+  database named by its identifier, above); a function left out as reading the catalog for a name qualified with
+  `pg_catalog` (above); an aggregate that appeared nowhere in the report; 29 functions that change data and return
+  rows left out with the options as `does not return a single value`.
+- Found by the lead on the same estate, the build after: without the two options a function that writes was called
+  on both sides when the reading of its own text missed the write, which happened for an overload that calls another
+  overload of its name (a `SETOF bigint` function that inserts by dynamic SQL, a `boolean` one that reaches a `DROP
+  TABLE` by dynamic SQL). The source refused the write, but the target, not read only then, ran the `INSERT`,
+  `UPDATE` or `DROP TABLE` and took values from its sequences before the rollback. Fixed as described under Added
+  (both sides read only; the reading takes in every overload of a name, with the options too, so such a function is
+  never called there either: `dynamic SQL: ...`). Tested live on schema `upg_ro` of
+  `tests/fixtures/pg_upgrade.sql` with `log_statement = 'all'` on both servers.
+- Found by the independent check: a function whose only write is a static `DELETE` was left out as `never called:
+  ... dynamic SQL ... (unit DELETE)`, and `CREATE` read as a call of a routine named `create` (statement words,
+  above); a trigger function no trigger uses was said to be compared through its triggers; arrays got only NULL or
+  empty arrays (12 batch functions and one more `CANNOT TELL`); a partitioned table's rows counted twice; an insert
+  entry's `tables_written`; routines returning `void` handled in two ways; lock routines named for `hashtext`.
+- Found by the lead reading every changed entry of the no-regression run: the reading of dollar quotes, first applied
+  to every engine's text, emptied an Oracle trigger's conditional compilation (`$if $$flag $then ... $$flag`) as one
+  quoted string and hid its call of a package that commits in an autonomous transaction; with the two options the
+  trigger's statements were run, and the commit guard refused the `COMMIT` (ORA-00034; nothing changed, no sequence
+  moved). Dollar quotes are now read in PostgreSQL text only; a live test holds the case
+  (`tests/test_triggers_live.py`).
+
 ## 0.3.0 (2026-12-10): procedures, data-changing functions and triggers by their effects
 
-Procedures, functions that change data and triggers are compared by what they do, behind one door: both
-`--compare-effects` and `--source-is-a-copy`. Without them nothing that changes data is called, on either side, and a
+Procedures, functions that change data and triggers are compared by what they do, only when both
+`--compare-effects` and `--source-is-a-copy` are given. Without them nothing that changes data is called, on either side, and a
 run reports what 0.2.0 reported, except for the changes listed under Changed. The version stays 0.2.0 until a release.
 
 ### Added
 
-- **The door.** `--compare-effects` asks for the comparison by effects; `--source-is-a-copy` states that the source is
-  a copy that may be written to. Both are needed: one without the other (or `--effects-max-rows`, or `--objects
+- **Two options, both required.** `--compare-effects` asks for the comparison by effects; `--source-is-a-copy`
+  states that the source is a copy that may be written to. Both are needed: one without the other (or `--effects-max-rows`, or `--objects
   procedures`, without both) stops the run with exit code 2 before anything connects. With them `--objects` takes
   `procedures` and `triggers` too, and both are in its default. The README's statement that the tool never writes to
   the source is rewritten at its top.
@@ -157,7 +342,7 @@ run reports what 0.2.0 reported, except for the changes listed under Changed. Th
   reason: three independent checks broke entries reported with them (6 of 10, then 8 of 21, then 10 of 16), each time
   with classes of values the tool had not tried. The tool knows only that no difference was found in what it tried;
   "same effects" claimed more. `NO ERROR ON ONE SIDE IN n CALLS` is unchanged.
-- **More objects without the door**: a function that SQL cannot call (an OUT parameter, a cursor) and a table function
+- **More objects without the two options**: a function that SQL cannot call (an OUT parameter, a cursor) and a table function
   were left out in 0.2.0 and are now compared, by their outputs or rows.
 - **More values per call**: the values at declared lengths, sizes and scales, the long decimals and the numbers at the
   edges of the number types above also go to functions compared by value, as derived calls (at most 60 a source), so

@@ -29,13 +29,23 @@ Which routines (`select`), each either compared or left out with one reason:
   - a routine that writes a table of more than `--effects-max-rows` rows is left out (its rows are not read);
   - a routine that reads or writes a table whose rows are not the same on both sides is left out (as in phase 1);
   - without the door: procedures and functions that change data are not called (and standalone procedures are not
-    listed, as before this phase).
+    listed, as before this phase);
+  - upgrade mode (PostgreSQL on both sides): a function that changes data and returns rows (SETOF, TABLE) is compared
+    by its effects and its rows (elsewhere such a table function is left out); a function that changes data and was
+    left out by phase 1 for the shape of what it returns gets the reason that governs instead when another applies
+    (dynamic SQL, the default deny: `functions.change_reason`), and without the door the reason names the two
+    options. A routine's own name reaches every overload of that name, whose texts are read too (`Reacher`). Without
+    the door nothing that may change data is called on either side: on top of this phase's reading, phase 1's reading
+    of the name (every overload, every unit named, to any depth, the default deny on the source:
+    `functions.closures`) must give no reason (`functions.no_door_reason`); and the target runs read only, as the
+    source does (`runner`).
 
 Arguments come from `functions.build_tuples` (the data, the literals of the texts, fixed values by type), over the IN
 and IN OUT parameters, and a parameter that no column name matches takes the values of the columns the routine's own
 texts compare it with (`functions.compared_columns`); a routine compared by its effects gets at most MAX_EFFECT_CALLS
 calls from the data and the tool's fixed values, shared in turns among their sources, and each derived source's own
-calls on top, at most functions.MAX_PER_SOURCE each (`choose_tuples`; MAX_ROUTINE_CALLS in all); the others every
+calls on top, at most functions.MAX_PER_SOURCE each, and the unusual values (`unusual`, at most unusual.MAX_UNUSUAL)
+(`choose_tuples`; MAX_ROUTINE_CALLS_ALL in all); the others every
 tuple a function would get. The calls are made in turns over those sources (`functions.in_turns`); after TIMEOUTS_TO_STOP of a routine's runs
 ran out of time no further run of it is made (`timeouts`): its calls left get the outcome `timeouts.NOT_MADE`.
 
@@ -63,20 +73,21 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import clock, fingerprint, functions, lengths, timeouts, tolerance, writes
+from . import clock, fingerprint, functions, lengths, timeouts, tolerance, unusual, writes
 from .builtins import resolver_for
 from .capture import Captured, Capturer, TableSpec
-from .compare import compare_results, normalize, row_key
+from .compare import compare_results, enum_labels_differ, normalize, not_comparable_text, row_key
 from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
 from .match import pair
 from .naming import _find, split_name
-from .sources import catalogs_named, direct_reasons, stem_names, strip_comments, words
+from .sources import Units, catalogs_named, direct_reasons, stem_names, strip_comments
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
 
 MAX_EFFECT_CALLS = 40  # calls of a routine compared by its effects, from the data and the tool's fixed values
 MAX_ROUTINE_CALLS = MAX_EFFECT_CALLS + functions.MAX_DERIVED  # 100: with the derived sources' own calls on top
+MAX_ROUTINE_CALLS_ALL = MAX_ROUTINE_CALLS + unusual.MAX_UNUSUAL  # 112: and the unusual values' own (`unusual`)
 PASS_GAP_S = 1.1  # seconds between the two passes (a clock of whole seconds moves)
 MAX_SHOWN = 5  # differences shown per call
 EFFECTS, OUTPUTS, ROWS = "effects", "outputs", "rows"
@@ -138,21 +149,36 @@ class Reacher:
     """The texts one side's routine reaches, the tables they can write, what in them is never called, and the
     columns they feed by nature."""
 
-    def __init__(self, eng: Engine, cat: Catalog, reach: Any = None):
+    def __init__(self, eng: Engine, cat: Catalog, reach: Any = None, overloads: bool = False):
         self.eng, self.cat, self.reach = eng, cat, reach
+        # upgrade mode: a routine's own name reaches every routine of that name (its overloads), whose texts are read
+        # too (`texts`); elsewhere the own name is its own text only, as before
+        self.overloads = overloads
         self.session_by_nature = False  # the session's login counts as a value by nature (the triggers: `triggers`)
-        self.resolver = resolver_for(cat, allow=writes.EFFECTS_ALLOWED) if eng.engine == "oracle" else None
+        self.resolver: Any = resolver_for(cat, allow=writes.EFFECTS_ALLOWED) if eng.engine == "oracle" else None
+        if eng.engine == "postgres" and getattr(eng, "read_only", False) and \
+                not getattr(eng, "read_only_target", False):  # a PostgreSQL source (upgrade mode)
+            from .pg_builtins import Resolver as PgResolver
+            self.resolver = PgResolver(cat)
+        # the units of this side and which a text calls (`sources.Units`: a name in call position)
+        self.units = Units(cat, eng.engine)
+        self._own = ""  # the key of the routine whose texts are read (`texts`)
         self.triggers: dict[tuple, list] = collections.defaultdict(list)
         for t in cat.triggers:
             if t.enabled:
                 self.triggers[t.table].append(t)
 
-    def texts(self, own: str, start: tuple | None = None, name: str = "") -> list[tuple[str, str]]:
-        """Own text, then (for a package routine) the package texts it reaches, then every unit named, to any
+    def texts(self, own: str, start: tuple | None = None, name: str = "", schema: str = "") -> list[tuple[str, str]]:
+        """Own text, then (for a package routine) the package texts it reaches, then every unit called, to any
         depth (a standalone routine's own unit once, as its own text)."""
         out: list[tuple[str, str]] = [("its own text", own)]
+        self._own = self.units.key_of(name, schema) if name else ""
         if name and start is None:
-            out.append(("unit " + name.upper(), ""))
+            # the own unit once, as its own text; in upgrade mode a PostgreSQL unit holds every routine of the name
+            # in its schema (`sources.Units`): when that is more than the own text, the overloads it calls are read
+            k = self._own
+            unit = self.units.texts.get(k, "") if self.overloads else ""
+            out.append(("unit " + k.upper(), unit if unit.strip() != (own or "").strip() else ""))
         if start is not None and self.reach is not None:
             order, _ = self.reach.reach(start)
             for n in order[1:]:
@@ -164,11 +190,13 @@ class Reacher:
         seen = {lab for lab, _ in out}
         i = 0
         while i < len(out):
-            for w in sorted(words(out[i][1]) & set(self.cat.units)):
+            lab0 = out[i][0]
+            k = self._own if lab0 == "its own text" else lab0[5:].lower() if lab0.startswith("unit ") else ""
+            for w in sorted(self.units.calls(out[i][1], k)):
                 lab = "unit " + w.upper()
                 if lab not in seen:
                     seen.add(lab)
-                    out.append((lab, self.cat.units[w]))
+                    out.append((lab, self.units.texts[w]))
             i += 1
         return out
 
@@ -204,9 +232,10 @@ class Reacher:
         """{"texts", "tables" (keys), "forbidden" [reasons], "unknown" [reasons], "changes" bool, "nature"}. fires:
         {table key: [Trigger]}, the triggers that the writes of the own text fire on those tables (a statement of
         one event: `triggers`); every other write fires every enabled trigger of its table."""
-        texts = self.texts(own, start, name)
+        texts = self.texts(own, start, name, own_schema)
         tables: list[tuple] = []
         forbidden, unknown, catalogs = [], [], []
+        via: list[str] = []  # writes through automatically updatable views, resolved to their tables (PostgreSQL)
         nature: dict = collections.defaultdict(set)
         changes = False
         done_trig: set = set()
@@ -226,9 +255,9 @@ class Reacher:
                 changes = True
             catalogs += ["%s (%s)" % (x, label) for x in catalogs_named(t, self.eng.engine)]
             fed = writes.fed_by_nature(t, trig_table, out_params if label == "its own text" else None,
-                                       self.session_by_nature)
+                                       self.session_by_nature, self.eng.engine)
             new_tables: list[tuple] = []
-            for nm in writes.written(t):
+            for nm in writes.written(t, self.eng.engine):
                 what, k = self.resolve(nm, own_schema)
                 if what == "table":
                     new_tables.append(k)
@@ -236,7 +265,12 @@ class Reacher:
                         nature[k].add(col)
                 elif what == "view":
                     trig = [x for x in self.triggers.get(k, []) if x.timing == "INSTEAD OF"]
-                    if not trig:
+                    base = self.base_of_view(k) if not trig else None
+                    if base is not None:  # PostgreSQL: an automatically updatable view, resolved to its table
+                        new_tables.append(base)
+                        via.append("writes through the view %s.%s, an automatically updatable view of the table "
+                                   "%s.%s: compared by its effects on that table (%s)" % (k + base + (label,)))
+                    elif not trig:
                         unknown.append("writes through the view %s.%s, which has no INSTEAD OF trigger: the tables "
                                        "it changes are not read (%s)" % (k[0].upper(), k[1].upper(), label))
                     for x in trig:
@@ -271,14 +305,95 @@ class Reacher:
                         frontier.append(child)
         if tables:
             changes = True
+        if fires is not None:
+            # a statement of one event (`triggers`): the tables written are those that event can reach (`event_tables`);
+            # the reading above, over every trigger of every table reached, still decides what is never run
+            reach = self.event_tables(own, own_schema, fires)
+            tables = [k for k in tables if k in reach] + [k for k in reach if k not in tables]
         for k in tables:  # columns given by a default of a clock, a random value or a sequence, or an identity
             facts = self.cat.facts.get(k)
             if facts:
                 nature[k] |= set(facts.identity)
-                nature[k] |= {c for c, e in facts.defaults.items() if writes.default_by_nature(e,
-                                                                                                self.session_by_nature)}
+                nature[k] |= {c for c, e in facts.defaults.items()
+                              if writes.default_by_nature(e, self.session_by_nature, self.eng.engine)}
         return {"texts": texts, "tables": tables, "forbidden": _uniq(forbidden), "unknown": _uniq(unknown),
-                "changes": changes, "nature": dict(nature), "catalogs": _uniq(catalogs)}
+                "changes": changes, "nature": dict(nature), "catalogs": _uniq(catalogs), "via_views": _uniq(via)}
+
+    def event_tables(self, own: str, own_schema: str, fires: dict) -> list[tuple]:
+        """The tables a statement of one event (its text `own`; fires: {its table: the triggers that fire on it}) can
+        write, in the order reached: the tables its text writes, and, for each table written by an event (INSERT,
+        UPDATE, DELETE), the tables the triggers firing on that event write (and the units their texts call), and the
+        tables a foreign key with an action changes: on DELETE by ON DELETE CASCADE (a delete) or SET NULL or SET
+        DEFAULT (an update), on UPDATE by an ON UPDATE action (an update); an INSERT changes no referring row."""
+        evs: dict[tuple, set] = collections.defaultdict(set)
+        order: list[tuple] = []
+        texts = self._closure([("its own text", own)])
+        done: set = set()
+
+        def reach(k: tuple, ev: str, own_text: bool) -> None:
+            if ev in evs[k]:
+                return
+            evs[k].add(ev)
+            if k not in order:
+                order.append(k)
+            fired = fires[k] if own_text and k in fires else \
+                [x for x in self.triggers.get(k, []) if ev in _events(x)]
+            for x in fired:
+                lab = "trigger %s.%s on %s.%s" % (x.schema, x.name, k[0], k[1])
+                if lab not in done:
+                    done.add(lab)
+                    texts.append((lab, x.text))
+            facts = self.cat.facts.get(k)
+            for child, dl, up in (facts.referred_by if facts else []):
+                if ev == "DELETE" and dl == "CASCADE":
+                    reach(child, "DELETE", False)
+                elif ev == "DELETE" and dl in ("SET NULL", "SET DEFAULT"):
+                    reach(child, "UPDATE", False)
+                if ev == "UPDATE" and up in ("CASCADE", "SET NULL", "SET DEFAULT"):
+                    reach(child, "UPDATE", False)
+        i = 0
+        while i < len(texts):
+            label, t = texts[i]
+            i += 1
+            for nm, ev in writes.written_events(t, self.eng.engine):
+                what, k = self.resolve(nm, own_schema)
+                if what == "view":
+                    trig = [x for x in self.triggers.get(k, []) if x.timing == "INSTEAD OF" and ev in _events(x)]
+                    for x in trig:
+                        lab = "trigger %s.%s on %s.%s" % (x.schema, x.name, k[0], k[1])
+                        if lab not in done:
+                            done.add(lab)
+                            texts.append((lab, x.text))
+                    base = self.base_of_view(k) if not trig else None
+                    if base is not None:
+                        reach(base, ev, False)
+                elif what == "table":
+                    reach(k, ev, label == "its own text")
+            texts[:] = self._closure(texts)
+        return order
+
+    def base_of_view(self, k: tuple) -> tuple | None:
+        """PostgreSQL: the table a write through the view k lands in, when k is an automatically updatable view
+        (`PostgresEngine.effects_catalog`: cat.updatable_views), followed through such views to a table of the
+        schemas read; None when it cannot be resolved (another engine, a view of more than one relation, a view on
+        the way with an INSTEAD OF trigger, no table at the end)."""
+        if self.eng.engine != "postgres":
+            return None
+        ups = getattr(self.cat, "updatable_views", None) or {}
+        seen = set()
+        while k in ups and k not in seen:
+            seen.add(k)
+            k = ups[k]
+            if k in self.cat.tables:
+                return k
+            if any(x.timing == "INSTEAD OF" for x in self.triggers.get(k, [])):
+                return None
+        return None
+
+
+def _events(t: Any) -> list[str]:
+    """The events a trigger fires on (INSERT, UPDATE, DELETE), as `triggers.events_of` reads them."""
+    return [e.strip().upper() for e in re.split(r"\s+OR\s+|,", t.events or "") if e.strip()]
 
 
 # PostgreSQL's form of package state: a custom setting (set_config('pkg.var', ...), SET [SESSION | LOCAL] pkg.var)
@@ -587,12 +702,26 @@ def _source_rows(fn: Function, engine: str, pipelined: bool, sql_types: set) -> 
     return r in ("TABLE", "VARRAY") or (r.split(" ")[0] in sql_types)
 
 
+SHAPE_REASON = "does not return a single value"  # phase 1's reason by the shape of what a function returns
+
+
 def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, fleft: dict, fpairing: Any,
            psel: Any, door: bool, schema_map: dict, mapping: Any, reach: Any = None) -> Plan:
     """Every routine this phase can compare, or the reason it is left out (see the module text)."""
     plan = Plan()
-    sr = Reacher(src, scat, reach)
-    tr = Reacher(tgt, tcat_all)
+    upgrade = functions.is_upgrade(src, tgt)
+    sr = Reacher(src, scat, reach, overloads=upgrade)
+    tr = Reacher(tgt, tcat_all, overloads=upgrade)
+    # upgrade mode without the door: phase 1's reading of the texts by name (every overload, every unit named, to any
+    # depth; the default deny on the source) decides, on top of this phase's own, what may be called (`no_door_gate`)
+    s_cl, t_cl = functions.closures(src, tgt, scat, tcat) if upgrade and not door else ({}, {})
+
+    def no_door_gate(sf: Function, tf: Function) -> str:
+        """Upgrade mode without the door: '' when nothing the routine's texts reach may change data, run DDL or
+        dynamic SQL, or falls under the default deny; else the reason it is called on neither side."""
+        if not upgrade or door:
+            return ""
+        return functions.no_door_reason(s_cl.get(sr.units.key(sf), []), t_cl.get(tr.units.key(tf), []))
     sql_types = set(getattr(scat, "sql_types", set()) or set())
 
     def candidate(name: str, kind_: str, sf: Function, tf: Function, package: str = "", paired_by: str = "",
@@ -619,10 +748,21 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Cat
             if old_reason:
                 return
             return out("not valid on the source (does not compile there)")
+        if src.engine == "postgres" and (sf.returns or "").lower() in ("trigger", "event_trigger"):
+            # a PostgreSQL source (upgrade mode): a trigger function cannot be called alone
+            return out(functions.trigger_function_reason(sf, scat))
         if not (getattr(src, "supports_effects", False) and getattr(tgt, "supports_effects", False)):
             if old_reason:
                 return
             return out(REASON_NOT_SUPPORTED)
+        # upgrade mode: a function left out by phase 1 for the shape of what it returns gets the reason that governs
+        # instead, with and without the door, when its texts give one (dynamic SQL, the default deny, DDL, a change of
+        # data, a read of the catalog): the shape is the reason only when nothing else is
+        by_shape = upgrade and old_reason.startswith(SHAPE_REASON)
+        governing = getattr(sf, "change_reason", "") if by_shape else ""
+        if governing and not governing.startswith("changes data"):
+            # dynamic SQL alone, or the default deny, governs, as for a function of one value
+            return out(governing)
         s_cursor = [p for p in sp if p.mode == "OUT" and _cursor(p.type)] + ([1] if _cursor(s_side.returns) else [])
         rows = s_side.rows and t_side.rows
         if (s_side.rows or t_side.rows) and not rows and not (t_side.rows and len(s_cursor) == 1) and \
@@ -636,31 +776,46 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Cat
         bad = ["source: " + x for x in info_s["forbidden"]] + ["target: " + x for x in info_t["forbidden"]]
         cats = ["source: " + x for x in info_s["catalogs"]] + ["target: " + x for x in info_t["catalogs"]]
         if cats and not bad:
-            if old_reason:
+            if old_reason and not by_shape:
                 return
-            return out("not comparable: reads the engine's own catalog, which the two engines do not hold alike: " +
-                       "; ".join(cats)[:600])
+            return out(functions.catalog_reason("; ".join(cats)[:600], functions.is_upgrade(src, tgt)))
         if bad:
-            if not door and old_reason:
+            if not door and old_reason and not by_shape:
                 return  # left out as before, with the reason of phase 1
             return out("never called: it could end or leave the transaction, run dynamic SQL, or act outside the "
                        "database: " + "; ".join(bad)[:900])
         changes = info_s["changes"] or info_t["changes"]
         mode = ROWS if rows else EFFECTS if (changes or kind_ == "procedure") else OUTPUTS
         if rows and changes:
-            if old_reason:
+            if upgrade:  # a PostgreSQL function that returns rows and changes data: by its effects and its rows
+                mode = EFFECTS
+            elif old_reason:
                 return
-            return out("a table function that changes data: not compared")
-        if mode == EFFECTS and not door:
-            return  # without the door: not called, and listed as before this phase (if at all)
+            else:
+                return out("a table function that changes data: not compared")
         unknown = ["source: " + x for x in info_s["unknown"]] + ["target: " + x for x in info_t["unknown"]]
+        if mode == EFFECTS and not door:
+            if upgrade and old_reason and not unknown:
+                # upgrade mode: a function that changes data is compared by its effects with the door; say so
+                why = old_reason if old_reason.startswith("changes data") else governing or "changes data"
+                return out("%s; compared by its effects only with --compare-effects and --source-is-a-copy, which "
+                           "were not given" % why)
+            return  # without the door: not called, and listed as before this phase (if at all)
+        gate = no_door_gate(sf, tf)
+        if gate:  # upgrade mode without the door: what the texts may do is never called, on either side
+            return out(gate)
         if mode == EFFECTS and unknown:
             return out("the tool cannot tell which rows it changes: " + "; ".join(unknown)[:600])
         s_side.texts, t_side.texts = info_s["texts"], info_t["texts"]
+        via = ["source: " + x for x in info_s.get("via_views", [])] + ["target: " + x for x in info_t.get("via_views",
+                                                                                                         [])]
         s_side.tables = [_spec(scat, k) for k in info_s["tables"]] if mode == EFFECTS else []
         t_side.tables = [_spec(tcat_all, k) for k in info_t["tables"]] if mode == EFFECTS else []
         s_side.nature, t_side.nature = info_s["nature"], info_t["nature"]
         rp = RPair(name, kind_, mode, s_side, t_side, package=package, paired_by=paired_by, state=list(state))
+        rp.notes += via
+        if upgrade and functions.takes_xact_lock([t for _, t in info_s["texts"] + info_t["texts"]]):
+            rp.notes.append(functions.XACT_LOCK_NOTE)
         written = {"source": state_written(src.engine, info_s["texts"], scat, package, list(state)),
                    "target": state_written(tgt.engine, info_t["texts"], tcat_all)}
         if written["source"] or written["target"]:
@@ -711,6 +866,16 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Cat
         if f.kind in ("function", "procedure"):
             tfun[f.key].append(f)
     for m, (sk, tk) in sorted(fpairing.pairs.items()):
+        if upgrade:  # paired by argument types, overload by overload, under the names phase 1 gave them
+            for a in sfun.get(sk, []):
+                b = [f for f in tfun.get(tk, []) if f.kind == "function" and
+                     functions._arg_types(f) == functions._arg_types(a)]
+                for label in (m, "%s(%s)" % (m, ", ".join(functions._arg_types(a)))):
+                    why = fleft.get(label, "")
+                    if why.startswith(lift) and len(b) == 1:
+                        candidate(label, "function", a, b[0], old_reason=why)
+                        break
+            continue
         why = fleft.get(m, "")
         if not why.startswith(lift) or not sfun.get(sk):
             continue
@@ -979,8 +1144,9 @@ def choose_tuples(tuples: list[dict], mode: str) -> list[dict]:
     tool's fixed values (those build_tuples made before the derived sources, with the constants the texts compare a
     parameter with), at most MAX_EFFECT_CALLS, taken in turns over the sources of their values (`functions.in_turns`),
     each in the order build_tuples made it; and every tuple of the derived sources (`functions.DERIVED_SOURCES`, each
-    at most `functions.MAX_PER_SOURCE`, already bounded by build_tuples), which take no call from the others. At most
-    MAX_EFFECT_CALLS + functions.MAX_DERIVED calls (MAX_ROUTINE_CALLS). The tuples chosen keep build_tuples' order;
+    at most `functions.MAX_PER_SOURCE`, already bounded by build_tuples) and of the unusual values (`unusual`, at most
+    unusual.MAX_UNUSUAL), which take no call from the others. At most MAX_EFFECT_CALLS + functions.MAX_DERIVED calls
+    (MAX_ROUTINE_CALLS) and the unusual values on top (MAX_ROUTINE_CALLS_ALL). The tuples chosen keep build_tuples' order;
     tuples not made because an argument does not fit are kept, to be listed, and count against nothing."""
     if mode != EFFECTS:
         return tuples
@@ -1028,6 +1194,8 @@ def compare_routine(run: Run, rp: RPair, tuples: dict, rules: Any) -> dict:
                     if pass_ == 2:
                         stop.repeats_not_made += 1
                     continue
+                if functions.refused(run.src, run.tgt):  # a read-only side refused a write: no further call on
+                    continue  # either side; the runner leaves the routine out ("writes data")
                 runs[(c["tid"], side, pass_)] = run.call(rp, side, c["values"], "%s %s(%s)" % (
                     rp.kind, rp.name, _values_label(c["values"])))
                 stop.see(runs[(c["tid"], side, pass_)].outcome)
@@ -1291,7 +1459,9 @@ def _compare_runs(rp: RPair, a: Captured, b: Captured, run: Run, aside: dict, ru
         d = {"what": "OUT value" if label != "return" else "the returned value", "name": label,
              "source": x.get("value"), "target": y.get("value")}
         if sv == "not_comparable":
-            d["what"] += " (of types that cannot hold the same value)"
+            d["what"] += " (of enum types whose labels differ: %s)" % not_comparable_text(
+                label, x.get("type"), y.get("type")) if enum_labels_differ(x.get("type"), y.get("type")) else \
+                " (of types that cannot hold the same value)"
         strict.append(d)
         r = tolerance.call_rule(dict(x, kind="value"), dict(y, kind="value"), rules) if rules is not None and \
             rules.active and sv == "differs" else ""
@@ -1355,6 +1525,12 @@ def _rows_diff(ca: list, ra: list, cb: list, rb: list, rules: Any, base: dict) -
     if not ra and not rb:
         return [], [], {}
     cmp = compare_results(ca, ra, cb, rb)
+    labels = [x for x in cmp.not_comparable if enum_labels_differ(x[1], x[2])]
+    if labels:  # two enums of one name with other labels (PostgreSQL on both sides): a difference of its own
+        d = dict(base, columns=[c[0] for c in ca], rows=[len(ra), len(rb)], differing_columns=[x[0] for x in labels],
+                 only_source=[], only_target=[],
+                 shape="enum types whose labels differ: %s" % ", ".join(not_comparable_text(*x) for x in labels))
+        return [d], [d], {}
     if cmp.values_equal and len(ca) == len(cb):
         return [], [], {}
     names = [c[0] for c in ca]
@@ -1414,6 +1590,12 @@ def _judge_call(rp: RPair, c: dict, runs: dict, aside: dict, run: Run, rules: An
         c["outcome"] = "limit"
     elif ks == "error" and kt == "error":
         c["outcome"] = "error_both"
+        why = functions.sqlstates_differ(getattr(run, "src", None), getattr(run, "tgt", None), s1.outcome.get("error", ""), t1.outcome.get("error", ""))
+        if why:  # upgrade mode: both failed, with different SQLSTATEs (the messages are not compared)
+            c["outcome"] = "differs"
+            c["differences"] = [{"what": "a different SQLSTATE", "name": why,
+                                 "source": str(s1.outcome.get("error", ""))[:300],
+                                 "target": str(t1.outcome.get("error", ""))[:300]}]
     elif ks == "error":
         c["outcome"] = "error_source"
     elif kt == "error":

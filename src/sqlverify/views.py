@@ -25,9 +25,8 @@ import time
 from typing import Any
 
 from . import clock, fingerprint, tolerance
-from .compare import REL_TOL, Comparison, compare_results, multiset_diff, normalize, pair_rows, row_key, rows_only, \
-    type_family, \
-    values_equal
+from .compare import REL_TOL, Comparison, compare_results, enum_labels_differ, multiset_diff, normalize, \
+    not_comparable_text, pair_rows, row_key, rows_only, type_family, values_equal
 from .engines.base import Column, Engine, Result, View
 from .verdicts import CANNOT, DIFFERENT, DIFFERS, ERROR1, SAME, SHAPE, UNDEFINED, text
 
@@ -239,6 +238,12 @@ def _compare_view(src: Engine, tgt: Engine, sv: View, tv: View, volatile: bool, 
             "%s: %s" % (side, r.limit) for side, r in (("source", s), ("target", t)) if r.limit), t0)
     if s.error and t.error:
         rec["errors"] = {"source": s.error, "target": t.error}
+        from .functions import sqlstates_differ
+        why = sqlstates_differ(src, tgt, s.error, t.error)
+        if why:  # upgrade mode: both failed, with different SQLSTATEs (the messages are not compared)
+            rec["ways"].append({"way": "a different SQLSTATE", "sqlstates": why})
+            return _final(rec, DIFFERENT, "both sides raised an error, with different SQLSTATEs (%s): the source: "
+                          "%s; the target: %s" % (why, s.error[:200], t.error[:200]), t0)
         return _final(rec, CANNOT, "both sides raised an error", t0)
     if s.error or t.error:
         side = "source" if s.error else "target"
@@ -418,9 +423,14 @@ def _ways(cmp: Comparison) -> list[dict]:
         ways.append({"way": "column count", "detail": "columns: source %d, target %d" % cmp.columns})
     elif not cmp.names_equal:
         ways.append({"way": "column names", "detail": "column names differ"})
-    if cmp.not_comparable:
+    labels = [x for x in cmp.not_comparable if enum_labels_differ(x[1], x[2])]
+    other = [x for x in cmp.not_comparable if x not in labels]
+    if other:
         ways.append({"way": "type change", "detail": "types that cannot hold the same value: %s" % ", ".join(
-            "%s (%s / %s)" % x for x in cmp.not_comparable)})
+            "%s (%s / %s)" % x for x in other)})
+    if labels:
+        ways.append({"way": "type change", "detail": "enum types whose labels differ: %s" % ", ".join(
+            not_comparable_text(*x) for x in labels)})
     if not cmp.values_equal and cmp.columns[0] == cmp.columns[1]:
         if cmp.differing_columns:
             ways.append({"way": "changed value", "detail": "values differ in %s" % ", ".join(

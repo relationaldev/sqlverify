@@ -176,6 +176,17 @@ BEGIN
 END $$;
 CREATE TRIGGER tg_auto_bu BEFORE UPDATE ON tg_auto_t FOR EACH ROW EXECUTE FUNCTION tg_auto_bu();
 
+-- tg_cc_prefs: the port writes its log row in the same transaction (no package, no autonomous transaction)
+CREATE TABLE tg_cc_logs (id numeric(10), text varchar(200));
+CREATE TABLE tg_cc_prefs (pref_name varchar(30) PRIMARY KEY, pref_value varchar(30));
+INSERT INTO tg_cc_prefs VALUES ('LEVEL', 'DEBUG'), ('PROTECT', 'Y');
+CREATE FUNCTION tg_cc_biu() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO tg_cc_logs VALUES (1, NEW.pref_name);
+  RETURN NEW;
+END $$;
+CREATE TRIGGER tg_cc_biu BEFORE INSERT OR UPDATE ON tg_cc_prefs FOR EACH ROW EXECUTE FUNCTION tg_cc_biu();
+
 CREATE VIEW tg_acc_v AS SELECT id, name FROM tg_accounts;
 
 -- procedures ported as set-returning functions: a cursor becomes the rows, OUT parameters the columns of the row
