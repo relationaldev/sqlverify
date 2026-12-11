@@ -76,7 +76,7 @@ pip install "sqlverify[postgres,oracle,mssql]"
 sqlverify --version
 ```
 
-The last line prints `sqlverify 0.3.0`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
+The last line prints `sqlverify 0.4.0`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
 only the drivers you need: `[postgres,mssql]` is enough for the quickstart below, `[postgres,oracle]` for the two
 examples, and `db2` adds ibm_db. In a new shell, activate the environment again with
 `. ~/sqlverify-venv/bin/activate`.
@@ -416,7 +416,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--effects-max-rows 100000` | with the two options: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
-| `--version` | prints `sqlverify 0.3.0` and stops |
+| `--version` | prints `sqlverify 0.4.0` and stops |
 
 The options of the model mode are listed in Model mode below.
 
