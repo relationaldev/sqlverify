@@ -2,6 +2,12 @@
 
 [![tests](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml/badge.svg)](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml)
 
+> **Known issues in 0.4.0 (2026-12-14).** A review after the release found cases in which sqlverify can change
+> a database it was told only to read, and cases in which it reports agreement, or a clean sign-off, that is not
+> there. Until the fix release: run it against a copy of the source, not against production, and read the list
+> of objects left out before you rely on "Clean for sign-off". The full list, with what to do meanwhile:
+> [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
+
 When an application moves from one database engine to another, its views and stored functions are rewritten, by
 hand or by a conversion tool, and are then trusted because they compile and the screens look right. They can still
 return other values than before: Oracle reads an empty string as NULL, keeps more digits in a division and counts

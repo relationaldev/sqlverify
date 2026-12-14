@@ -1,0 +1,66 @@
+# Known issues in 0.4.0
+
+Found on 2026-12-14 by code review after the release. Every item below was then reproduced with the code of
+0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16 and 18). Earlier releases were not checked;
+assume they are affected. A fix release is in work.
+
+## It can change a database it was told only to read
+
+With default options:
+
+- **Views of an Oracle source are read without checking what they call.** If a view calls a function that
+  commits on its own (`PRAGMA AUTONOMOUS_TRANSACTION`), takes the next value of a sequence, or reaches outside
+  the database, that happens on the source each time the view is read. The report does not say so.
+- **The check that keeps routines that write from being called can misread their text.** After Oracle's
+  alternative quoting (`q'[...]'`), a PostgreSQL escape string (`E'...'`), a quoted name that holds a quote, or
+  `/*` inside a string, the rest of the routine is not seen. A routine that writes or commits further down can
+  then be called on the source.
+- **One Oracle call path has no commit barrier:** a function whose text result is longer than 4000 bytes is
+  called a second time from a PL/SQL block without it.
+- **Locks are not treated as writes.** A routine that runs `LOCK TABLE` is called and holds its lock for up to
+  the call timeout, call after call. So is `SELECT ... FOR UPDATE` on the path of the item above.
+- **Views of a PostgreSQL target:** when a view differs it is read again outside a rolled-back transaction. A
+  view that calls a function that writes then leaves rows on the target. A sequence moves on any read.
+- **On a PostgreSQL server with `standard_conforming_strings` off**, a text value read from a table can end the
+  statement the tool builds and be run as a statement of its own, on the target and on the source.
+
+Until the fix release: run sqlverify against a copy of the source, not against production. Do not rely on the
+privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
+run it against a server with `standard_conforming_strings` off.
+
+## It can report agreement, or a clean sign-off, that is not there
+
+- **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
+  routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
+  does not make a run unclean. Read the list of objects left out and the rows section before you sign off.
+- **One call that is not repeatable hides a function's other differences.** If a single call returns another
+  value on its second read (a clock, for instance), every differing value of that function is dropped and the
+  verdict is UNDEFINED ON THIS DATA, exit code 0.
+- **A time limit reached on one side only is not counted as a difference**, and the calls not made after the
+  stop are not named in the verdict. Calls that fail on both sides count as agreeing calls, also when every
+  call fails.
+- **Parameters the tool has no values for are passed NULL in every call**, and the verdict still reads NO
+  DIFFERENCE IN n CALLS: Oracle RAW, INTERVAL, XMLTYPE and object types; PostgreSQL bytea, time, inet, ranges
+  and composite types. The same words are printed when every call returned NULL, or one constant.
+- **Procedures compared by their effects:** the key of an updated or deleted row is not compared when it is an
+  identity column. Updating another row with the same other values shows no difference.
+- **Oracle TIMESTAMP WITH TIME ZONE is compared at the wrong instant.** A value that lost its offset in the
+  migration can read SAME, and a correct one DIFFERENT.
+- **An acceptance entry for named columns also accepts differences in other columns** of the same view. A
+  mapping-file entry can be overwritten by a pair of the same name and vanish from the report. Two names that
+  differ only by case are taken for one.
+- **A PostgreSQL schema that holds only functions is not read by default.** Name your schemas in the URL.
+- **A view whose number of columns differs between the sides, and that also has a value that changes between
+  reads, ends UNDEFINED ON THIS DATA** with exit code 0, not SHAPE.
+- **`--call-timeout 0` means no time limit**, without a message; the stop after three time limits then never
+  comes.
+
+## Secrets and files
+
+- A password in the connection URL is accepted, although the README says it is never taken from there; and a
+  mistyped URL is printed whole, password included. Give passwords through the environment variables only.
+- The reports hold row values and call arguments (the README says so), and every file is written readable by
+  all users of the machine. Set `umask 077` before a run, and keep the output folder private.
+- The row fingerprints in `report.json` can be reversed by guessing for rows of few, guessable values.
+- With the options that allow routines that write to be run on a copy: a password inside quoted dynamic SQL
+  (`ALTER USER ... IDENTIFIED BY ...`) is quoted into the report.
