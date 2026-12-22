@@ -24,6 +24,15 @@ With default options:
 - **On a PostgreSQL server with `standard_conforming_strings` off**, a text value read from a table can end the
   statement the tool builds and be run as a statement of its own, on the target and on the source.
 
+- **A PostgreSQL function that reaches compiled code is called** (added 2026-12-22; reproduced from Oracle AI
+  Database 26ai Free to PostgreSQL 17.12). This is how the functions of most extensions are written, such as those that
+  send a request to another service or write a file outside the database. The tool cannot read what such code does, calls
+  the function all the same, many times, and can report NO DIFFERENCE. A rollback does not undo what happened
+  outside the database, and a copy of the database does not prevent it. With `--compare-effects` and
+  `--source-is-a-copy` the same holds for procedures. Until the fix release: before a run, look for functions
+  that use such an extension, and leave them out with `--exclude`, or remove the extension's access to the outside from the
+  server you run against.
+
 Until the fix release: run sqlverify against a copy of the source, not against production. Do not rely on the
 privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
 run it against a server with `standard_conforming_strings` off.
