@@ -1,8 +1,8 @@
 # Known issues in 0.4.0
 
 Found on 2026-12-14 by code review after the release. Every item below was then reproduced with the code of
-0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16 and 18). Earlier releases were not checked;
-assume they are affected. A fix release is in work.
+0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16 and 18); items added later carry their date.
+Earlier releases were not checked; assume they are affected. A fix release is in work.
 
 ## It can change a database it was told only to read
 
@@ -33,7 +33,24 @@ With default options:
   that use such an extension, and leave them out with `--exclude`, or remove the extension's access to the outside from the
   server you run against.
 
-Until the fix release: run sqlverify against a copy of the source, not against production. Do not rely on the
+- **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
+  table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it
+  is in a schema the URL does not name, and nothing puts them back. The report does not say so. A partition's trigger
+  that is set to `ENABLE ALWAYS` also fires during the copy. Do not use `--copy-rows` on a target that has such
+  tables, or that holds rows you need.
+- **Oracle's `OPEN cursor FOR variable` is not recognized as dynamic SQL** (added 2026-12-22; reproduced on Oracle AI
+  Database 26ai Free). A function that runs a statement held in a variable this way is called, whatever the
+  statement does. The barrier against commits does not always hold: in one test a function committed an update to
+  an application table on every call, and the run ended with NO DIFFERENCE and exit code 0.
+- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone, an
+  escape string continued on the next line, a name longer than 63 bytes, a name with a character such as a
+  no-break space or the euro sign. The function or view is then run although it calls code that writes.
+- **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
+  that the URL names is run when it has the name of a built-in the tool uses.
+
+Until the fix release: run sqlverify only on servers that are copies, source and target both, never on production
+or on a target that is already in use; and on copies that cannot reach anything outside (no database links or foreign
+servers to live systems, no outgoing network). Do not rely on the
 privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
 run it against a server with `standard_conforming_strings` off.
 

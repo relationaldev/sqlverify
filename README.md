@@ -4,7 +4,8 @@
 
 > **Known issues in 0.4.0 (2026-12-14).** A review after the release found cases in which sqlverify can change
 > a database it was told only to read, and cases in which it reports agreement, or a clean sign-off, that is not
-> there. Until the fix release: run it against a copy of the source, not against production, and read the list
+> there. More were found on 2026-12-22, one of them in `--copy-rows`, which can empty a table you did not name.
+> Until the fix release: run it only on copies, source and target both, never on production, and read the list
 > of objects left out before you rely on "Clean for sign-off". The full list, with what to do meanwhile:
 > [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
 
