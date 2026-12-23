@@ -56,6 +56,15 @@ run it against a server with `standard_conforming_strings` off.
 
 ## It can report agreement, or a clean sign-off, that is not there
 
+- **Added 2026-12-23: a column whose two types cannot hold the same value counts as equal in changed rows, in rows
+  written by triggers and in the rows of cursors.** For example a text column that became an enum, or an integer that
+  became a boolean. A procedure that sets a status to `CLOSED` on the source and to `CANCELLED` on the target, or a
+  trigger that logs `1` on one side and `false` on the other, is reported as `NO DIFFERENCE`, and the report does not
+  say that the column was not compared. Reproduced between PostgreSQL servers; an Oracle source goes through the same
+  comparison and was not run for this entry. A column that is text on both sides is compared: the same procedure is
+  then reported as different. Until the fix release: for every procedure, trigger or function that returns a cursor,
+  check by hand the columns whose type changed to an enum, a boolean or another kind of type.
+
 - **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
   routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
   does not make a run unclean. Read the list of objects left out and the rows section before you sign off.

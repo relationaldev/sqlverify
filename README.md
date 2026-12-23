@@ -5,6 +5,8 @@
 > **Known issues in 0.4.0 (2026-12-14).** A review after the release found cases in which sqlverify can change
 > a database it was told only to read, and cases in which it reports agreement, or a clean sign-off, that is not
 > there. More were found on 2026-12-22, one of them in `--copy-rows`, which can empty a table you did not name.
+> On 2026-12-23: a column whose type changed (text to enum, integer to boolean) can differ in what a procedure or
+> trigger writes, and the report says `NO DIFFERENCE`.
 > Until the fix release: run it only on copies, source and target both, never on production, and read the list
 > of objects left out before you rely on "Clean for sign-off". The full list, with what to do meanwhile:
 > [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
