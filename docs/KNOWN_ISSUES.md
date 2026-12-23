@@ -65,6 +65,15 @@ run it against a server with `standard_conforming_strings` off.
   then reported as different. Until the fix release: for every procedure, trigger or function that returns a cursor,
   check by hand the columns whose type changed to an enum, a boolean or another kind of type.
 
+- **Added 2026-12-23: with `--compare-effects`, a change written in an unusual form is not seen, and the report says that
+  no call changed a row.** The tool reads from the text of a procedure which tables it writes, and misses
+  `UPDATE t * SET`, `UPDATE ONLY (t) SET`, `UPDATE t "an alias" SET` (an alias with a space), `MERGE INTO ONLY t`,
+  `UPDATE app . t SET` (spaces round the dot) and names written as `U&"..."`. A procedure that writes one value on the
+  source and another on the target is then reported as `NO ERROR ON ONE SIDE IN n CALLS`. Reproduced with 0.4.0 between
+  PostgreSQL servers. By reading the code, not run: Oracle's `UPDATE t PARTITION (p)`, `UPDATE (SELECT ...)` and
+  `UPDATE TABLE(...)` are missed in the same way. Until the fix release: where a report says that no call of a
+  procedure changed a row, and the procedure is meant to change some, check it by hand.
+
 - **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
   routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
   does not make a run unclean. Read the list of objects left out and the rows section before you sign off.
