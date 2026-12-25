@@ -7,6 +7,8 @@
 > there. More were found on 2026-12-22, one of them in `--copy-rows`, which can empty a table you did not name.
 > On 2026-12-23: a column whose type changed (text to enum, integer to boolean) can differ in what a procedure or
 > trigger writes, and the report says `NO DIFFERENCE`.
+> On 2026-12-25: never give `--copy-rows` two URLs that lead to the same database. It empties the
+> tables, copies nothing back, and the report can say "Clean for sign-off".
 > Until the fix release: run it only on copies, source and target both, never on production, and read the list
 > of objects left out before you rely on "Clean for sign-off". The full list, with what to do meanwhile:
 > [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).

@@ -38,6 +38,12 @@ With default options:
   is in a schema the URL does not name, and nothing puts them back. The report does not say so. A partition's trigger
   that is set to `ENABLE ALWAYS` also fires during the copy. Do not use `--copy-rows` on a target that has such
   tables, or that holds rows you need.
+- **`--copy-rows` empties your tables when both URLs lead to the same database** (added 2026-12-25; reproduced on
+  PostgreSQL 18). The target's tables are emptied before the source's rows are read. When `--source` and `--target`
+  lead to one database (the same URL twice, a second port, another name for the same host), no row is left to copy:
+  in the test, a table of 5 rows had 0 rows afterwards, and the report said "Clean for sign-off",
+  exit code 0. Before you use `--copy-rows`, make sure that the two URLs lead to two different databases, and keep a
+  backup of both.
 - **Oracle's `OPEN cursor FOR variable` is not recognized as dynamic SQL** (added 2026-12-22; reproduced on Oracle AI
   Database 26ai Free). A function that runs a statement held in a variable this way is called, whatever the
   statement does. The barrier against commits does not always hold: in one test a function committed an update to
