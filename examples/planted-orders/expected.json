@@ -5,7 +5,7 @@
  "target": "PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1); database collation en_US.utf8",
  "databases": {
   "pg_schema_per_package": {
-   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_schema_per_package",
+   "summary_line": "sqlverify: Not clean for sign-off; 13 objects were left out and are not covered: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_schema_per_package",
    "objects": [
     {
      "kind": "function",
@@ -550,7 +550,7 @@
    }
   },
   "pg_dollar": {
-   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_dollar",
+   "summary_line": "sqlverify: Not clean for sign-off; 13 objects were left out and are not covered: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_dollar",
    "objects": [
     {
      "kind": "function",
@@ -1095,7 +1095,7 @@
    }
   },
   "pg_renamed": {
-   "summary_line": "sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_renamed",
+   "summary_line": "sqlverify: Not clean for sign-off; 13 objects were left out and are not covered: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in pg_renamed",
    "objects": [
     {
      "kind": "function",

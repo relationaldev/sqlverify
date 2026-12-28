@@ -6,9 +6,10 @@
 `--target-is-a-copy`.** Without them nothing is compared and the exit code is 2 (the next section).
 
 A small release: faults through which 0.4.0 could write to a database it was told only to read, show a password, or
-call a run clean without ground. Options must be written in full; `report.json` keeps its keys and gains one,
-`catalogs_only`, in a run that read the catalogs only. More functions than before are left out, each with the reason.
-Update, and run it on copies only: the security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
+call a run clean without ground. Options must be written in full; `report.json` keeps its keys and gains
+`settings.copies` (whether both were stated to be copies) and, in a run that read the catalogs only, `catalogs_only`.
+More functions than before are left out, each with the reason. Update, and run it on copies only: the security notice
+and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
 
 ### Changed: nothing runs before both databases are stated to be copies
 
