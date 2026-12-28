@@ -90,11 +90,17 @@ class Supplied:
     routines: dict = field(default_factory=dict)  # Oracle-supplied package (lower) -> its routine names (lower)
 
 
+# Oracle-supplied object types none of whose methods changes data or acts outside the call; any other type of Oracle's
+# with methods is not known (DBURITYPE reads a view through a text, HTTPURITYPE sends a request)
+PURE_TYPES = frozenset((
+    "xmltype anydata anytype anydataset sdo_geometry json_element_t json_object_t json_array_t json_scalar_t "
+    "json_key_list xmlgenformattype").split())
 # what a unit may depend on without running code through it (a table's rows, a stored result, a name)
 _NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT")
 # code whose text no catalog view of the tool shows
 _NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "JAVA RESOURCE", "ASSEMBLY",
              "MLE MODULE", "MLE ENVIRONMENT")
+_CODE = ("FUNCTION", "PROCEDURE", "PACKAGE", "TYPE")  # code that a unit's text may name, followed (`Unread.uses`)
 _UNKNOWN = "what it does is unknown"
 
 
@@ -121,6 +127,10 @@ class Unread:
         if typ == "TABLE" and owner in self.read and (owner, name) not in self.objects:
             return "reads the table %s, which this account cannot see: whether its rows are the same on both sides, " \
                    "and what its columns run, is unknown" % shown
+        if typ == "TYPE" and owner in self.maintained and self.methods.get((owner, name)) and \
+                name.lower() not in PURE_TYPES:
+            return "uses %s, an Oracle-supplied object type that is not on the list of those known to change no data: " \
+                   "%s" % (shown, _UNKNOWN)
         if owner in self.maintained or typ in _NO_CODE:
             return ""
         if typ == "SYNONYM":
@@ -216,6 +226,10 @@ class Unread:
         column)."""
         out: list[str] = []
         said = {p for s in call_sites(text) for p in s.parts}
+        if not said & {"nextval", "currval"}:
+            out += ["a sequence (%s.%s, which its text does not show it use)" % k for k in sorted(
+                {r[:2] for t in types for u in self.units_named().get((name, t), []) for r in self.refs.get(u, [])
+                 if r[2] == "SEQUENCE"})]
         for t in types:
             for k in self.units_named().get((name, t), []) if t != "TYPE" else []:
                 what = "the body of the %s" % t[:-5].lower() if t.endswith(" BODY") else "the %s" % t.lower()
@@ -225,6 +239,24 @@ class Unread:
                     w = self.why(*ref) if ref[1].lower() not in said else ""
                     out += [w] if w and w not in out else []
         return out
+
+    def uses(self) -> dict[str, set]:
+        """Lower-case name of a unit -> the names of the routines, packages and types it uses, by ALL_DEPENDENCIES: what
+        its text calls, however it is written there."""
+        out: dict[str, set] = {}
+        for (own, name, typ), refs in self.refs.items():
+            if typ in _UNIT_TYPES:
+                got = {r[1].lower() for r in refs if r[2] in _CODE and not r[3] and r[0] in self.read}
+                out.setdefault(name.lower(), set()).update(got)
+        return out
+
+    def unsaid(self, name: str, types: tuple, text: str, synonyms: dict) -> list[str]:
+        """The routines, packages and types of the schemas read that the units of a name use and their text does not
+        name (a type's method called on a column); synonyms: lower-case name -> the name it leads to."""
+        said = {p for s in call_sites(text) for p in s.parts}
+        said |= {synonyms[p] for p in said if p in synonyms}
+        return sorted({r[1].lower() for t in types for k in self.units_named().get((name, t), [])
+                       for r in self.refs.get(k, []) if r[2] in _CODE and not r[3] and r[0] in self.read} - said)
 
     def units_named(self) -> dict[tuple, list]:
         if not self._named:

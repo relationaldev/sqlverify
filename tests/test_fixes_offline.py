@@ -172,7 +172,7 @@ def test_d2_boolean_is_compared_when_sql_passes_it_and_left_out_with_the_version
     scat.functions = [_fn("B", [("p", "BOOLEAN")], "BOOLEAN")]
     scat.units = {"b": "x"}
     tcat.functions = [_pg("app", "b", ["boolean"], "boolean")]
-    tcat.units = {"b": "x"}
+    tcat.units = {"b": "select $1"}
     e, left, _ = functions.select(_Eng("oracle", note), _Eng("postgres"), scat, tcat)
     assert not e and "19.21" in left["b"]
     e, left, _ = functions.select(_Eng("oracle", None), _Eng("postgres"), scat, tcat)

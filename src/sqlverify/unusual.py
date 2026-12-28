@@ -61,9 +61,9 @@ UNICODE_TEXTS = [
     ("a\U000105c9b", "a text with U+105C9 between ASCII letters"),
 ]
 
-_FORMAT_CALL = r"\bto_(?:number|char|date|timestamp)\s*\(\s*[^;]*?,\s*(?:[a-z_][a-z0-9_$]*\s*\.\s*)?%s\s*[,)]"
+_FORMAT_CALL = r"\bto_(?:number|char|date|timestamp)\s*\(\s*[^;]*?,\s*(?:[^\W\d][\w$]*\s*\.\s*)?%s\s*[,)]"
 _UNICODE_CALL = (r"\b(?:normalize|is_normalized|upper|lower|initcap|casefold|unicode_assigned|nls_upper|nls_lower|"
-                 r"regexp_\w+)\s*\(\s*(?:[a-z_][a-z0-9_$]*\s*\.\s*)?%s\b|(?<![\w$.])%s\s*(?:!?~\*?|similar\s+to\b|"
+                 r"regexp_\w+)\s*\(\s*(?:[^\W\d][\w$]*\s*\.\s*)?%s\b|(?<![\w$.])%s\s*(?:!?~\*?|similar\s+to\b|"
                  r"(?:not\s+)?similar\b|is\s+(?:nf[ckd]+\s+)?normalized\b)")
 
 

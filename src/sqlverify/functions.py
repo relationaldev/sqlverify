@@ -433,7 +433,19 @@ def closures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog) -> tuple[di
     for n, rs in reads_views(scat, src.engine).items():
         extra = extra or {}
         extra[n] = extra.get(n, []) + rs
-    return closure(scat, src.engine, extra), closure(tcat, tgt.engine, reads_views(tcat, tgt.engine))
+    t_extra = target_reasons(tcat, tgt.engine)
+    return closure(scat, src.engine, extra), closure(tcat, tgt.engine, t_extra)
+
+
+def target_reasons(tcat: Catalog, engine: str) -> dict[str, list[str]]:
+    """Per unit of a PostgreSQL target (`sources.Units`): what it reaches that is not read (`pg_builtins.Resolver`, the
+    target's rule), and the views it reads that run code that must not run. Nothing for another engine."""
+    if engine != "postgres":
+        return {}
+    out = pg_unit_reasons(tcat, target=True)
+    for n, rs in reads_views(tcat, engine).items():
+        out[n] = out.get(n, []) + rs
+    return out
 
 
 NO_DOOR_TAIL = "compared by its effects only with --compare-effects and --source-is-a-copy, which were not given"
@@ -515,6 +527,7 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, schema_map: d
     # PostgreSQL to PostgreSQL (upgrade mode): PostgreSQL-supplied code not on the lists, extensions, schemas not
     # read, foreign tables and what a read-only transaction does not stop (`pg_builtins`), on the source only
     upgrade = is_upgrade(src, tgt)
+    part, tcat = tcat, tcat.whole or tcat  # the routines called may stand in the schemas named after packages
     scl, tcl = closures(src, tgt, scat, tcat)
     # the constants of the packages read, which a standalone function may name as PACKAGE.NAME (`literal_text`)
     qualified = package_constants(scat.packages)[1] if src.engine == "oracle" and scat.packages else {}
@@ -525,7 +538,7 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, schema_map: d
         left_out[m] = "not on the target"
     for m in p.ambiguous:
         left_out[m] = "the name occurs in more than one schema"
-    _aggregates(scat, tcat, left_out, set(p.pairs))
+    _aggregates(scat, part, left_out, set(p.pairs))
     todo: list[tuple[str, Function, Function, int]] = []
     for m, (sk, tk) in sorted(p.pairs.items()):
         sl, tl = sfun[sk], tfun[tk]
@@ -940,8 +953,8 @@ def compared_columns(texts: list[str], names: list[str], k_of: list[str], cols: 
         tabs = [t for t in sorted(cols) if t[1] in ws]
         for i, nm in enumerate(names):
             n = re.escape(nm.lower())
-            pexpr = r"(?:[a-z_][\w$#.]*\s*\(\s*)?(?<![\w$#.:])%s(?![\w$#])(?:\s*(?:,[^()]*)?\))?(?:\s*::\s*[a-z_ ]+)?" % n
-            cexpr = r"(?:[a-z_][\w$#.]*\s*\(\s*)?(?:[a-z_][\w$#]*\.)?\"?(?P<col>[a-z_][\w$#]*)\"?" \
+            pexpr = r"(?:[^\W\d][\w$#.]*\s*\(\s*)?(?<![\w$#.:])%s(?![\w$#])(?:\s*(?:,[^()]*)?\))?(?:\s*::\s*[a-z_ ]+)?" % n
+            cexpr = r"(?:[^\W\d][\w$#.]*\s*\(\s*)?(?:[^\W\d][\w$#]*\.)?\"?(?P<col>[^\W\d][\w$#]*)\"?" \
                     r"(?:\s*(?:,[^()]*)?\))?(?:\s*::\s*[a-z_ ]+)?"
             found = []
             for pat in (r"%s\s*%s\s*%s" % (cexpr, op, pexpr), r"%s\s*%s\s*%s" % (pexpr, op, cexpr)):

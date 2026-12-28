@@ -31,7 +31,7 @@ MAX_SIZES = 6  # declared sizes read per routine (the texts' and the written col
 SHORT_FROM = 64  # a text of one repeated character longer than this is shown as 'a' x N
 _DECL = re.compile(r"(?i)\b(nvarchar2|varchar2|varchar|nchar|char|string|character\s+varying|character)\s*\(\s*(\d+)"
                    r"\s*(byte|char)?\s*\)")
-_TYPE_REF = re.compile(r"(?i)\b(?:[a-z_][\w$#]*\.)?([a-z_][\w$#]*)\.([a-z_][\w$#]*)%type\b")
+_TYPE_REF = re.compile(r"(?i)\b(?:[^\W\d][\w$#]*\.)?([^\W\d][\w$#]*)\.([^\W\d][\w$#]*)%type\b")
 
 
 def _semantics(kind_: str, unit: str | None) -> str:

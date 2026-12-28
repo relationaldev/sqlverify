@@ -45,11 +45,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .engines.base import Catalog, Function, Package
-from .functions import ORA_SCALAR, FnPair, _single_value, change_reason
+from .functions import ORA_SCALAR, FnPair, _single_value, change_reason, target_reasons
 from .kinds import kind
 from .naming import CONVENTIONS, Mapping, convention_name, split_name
 from .builtins import Resolver, resolver_for, unit_reasons
-from .pg_builtins import reads_views
 from .plsql import BodyModel, Routine, Site, SpecModel, assigned, call_sites, calls_in, package_constants, \
     parse_body, parse_spec, tokens, without_defaults, wrapped
 from .sources import catalog_closure, catalogs_named, closure, direct_reasons, synonyms_of, words
@@ -154,6 +153,7 @@ class Reach:
         self.outside: Resolver = resolver_for(scat, other_schemas, views=views)
         self.unit_change = closure(scat, "oracle", extra=unit_reasons(scat, other_schemas, self.outside))
         self.unit_catalog = catalog_closure(scat, "oracle")
+        self.synonyms = synonyms_of(scat)
         self.cache: dict = {}
         self.facts: dict = {}  # node -> (data-change reasons, catalogs, words, variables read, variables set)
 
@@ -240,8 +240,29 @@ class Reach:
             for e in self._resolve(site, cur):
                 if e not in out:
                     out.append(e)
+        for e in self._unsaid(node):
+            if e not in out:
+                out.append(e)
         self.cache[node] = out
         return out
+
+    def _unsaid(self, node: tuple) -> list:
+        """What the catalog says a package or a view uses and its text does not name (`Unread.unsaid`): of a package,
+        which of its routines uses it is not known, so each does."""
+        if self.scat.unread is None or node[0] == "unit":
+            return []
+        if node[1] is None:
+            names = self.scat.unread.unsaid(node[2], ("VIEW",), node[3], self.synonyms)
+        else:
+            ck = ("unsaid", node[1])
+            if ck not in self.cache:
+                pk = self.models[node[1]].pkg
+                self.cache[ck] = self.scat.unread.unsaid(node[1][1], ("PACKAGE", "PACKAGE BODY"), pk.spec + "\n" + pk.body,
+                                                         self.synonyms)
+            names = self.cache[ck]
+        out: list = [("unit", n) for n in names if n in self.units]
+        return out + [x for n in names for k in self.by_name.get(n, []) if k != node[1]
+                      for x in [("init", k)] + [("r", k, y) for y in sorted(self.routine_names(k))]]
 
     def _pkg_call(self, key: tuple, rest: tuple) -> list:
         out: list = [("init", key)]
@@ -679,7 +700,7 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
         if f.kind in ("function", "procedure") and f.key not in claimed_groups:
             tindex[f.key].append(f)
     tviews: dict[str, list] = collections.defaultdict(list)
-    for k, rs in reads_views(tcat, tgt_engine).items():
+    for k, rs in target_reasons(tcat, tgt_engine).items():
         tviews[k.split(".")[-1]] += rs  # here a unit holds the routines of one name in every schema
     tcl, tcc = closure(tcat.units, tgt_engine, tviews), catalog_closure(tcat.units, tgt_engine)
 

@@ -420,7 +420,7 @@ def _events(t: Any) -> list[str]:
 
 # PostgreSQL's form of package state: a custom setting (set_config('pkg.var', ...), SET [SESSION | LOCAL] pkg.var)
 _PG_SETTING = re.compile(r"(?is)\bset_config\s*\(\s*'([^']+)'|\bset\s+(?:session\s+|local\s+)?"
-                         r"([a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*)\s*(?:=|\bto\b)")
+                         r"([^\W\d][\w$]*\.[^\W\d][\w$]*)\s*(?:=|\bto\b)")
 
 
 def state_written(engine: str, texts: list, cat: Catalog, own_package: str = "", state: list = ()) -> list[str]:

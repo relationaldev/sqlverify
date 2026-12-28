@@ -310,7 +310,7 @@ def _row_aliases(text: str) -> list[str]:
     names = ["new", "old"]
     m = re.search(r"\breferencing\b(.*?)(?:\bfor\s+each\b|\bwhen\b|\bbegin\b|\bdeclare\b|$)", text, re.S)
     if m:
-        for a in re.findall(r"\b(?:new|old)\s+(?:as\s+)?([a-z_][\w$#]*)", m.group(1)):
+        for a in re.findall(r"\b(?:new|old)\s+(?:as\s+)?([^\W\d][\w$#]*)", m.group(1)):
             if a not in names and a not in ("table", "as", "row"):
                 names.append(a)
     return names
@@ -333,7 +333,7 @@ def row_columns(trigs: list, event: str, columns: list[str]) -> list[str]:
             continue
         text = _clean(t)
         al = "|".join(re.escape(a) for a in _row_aliases(text))
-        found |= set(re.findall(r'(?<![\w$#]):?(?:%s)\s*\.\s*"?([a-z_][\w$#]*)' % al, text))
+        found |= set(re.findall(r'(?<![\w$#]):?(?:%s)\s*\.\s*"?([^\W\d][\w$#]*)' % al, text))
         found |= {c.lower() for c in (getattr(t, "columns", None) or [])}
     return [c for c in columns if c in found]
 

@@ -47,7 +47,7 @@ SPECIAL = frozenset(("now", "today", "tomorrow", "yesterday"))  # PostgreSQL's s
 NOTE = "its values depend on the clock or on chance (its text, or a routine or view it reaches, names a clock or a " \
        "random value): between two runs only what is stable is compared (which side fails or returns NULL), never its values"
 _DB2 = re.compile(r"\bcurrent\s+(date|time|timestamp)\b")
-_WORD = re.compile(r"[a-z_][a-z0-9_$#]*")
+_WORD = re.compile(r"[^\W\d][\w$#]*")
 
 
 def _words(text: str, engine: str = "") -> set[str]:

@@ -203,14 +203,15 @@ def _cause_table(src: Engine, tgt: Engine) -> tuple[str, list]:
 def _subset(cat: Catalog, schemas: list[str]) -> Catalog:
     """A PostgreSQL catalog restricted to some of its schemas (units and sources made as the adapter makes them)."""
     keep = {x.lower() for x in schemas}
-    out = Catalog(schemas=list(schemas))
+    out = Catalog(schemas=list(schemas), outside_routines=cat.outside_routines, steady_routines=cat.steady_routines,
+                  foreign_tables=cat.foreign_tables, whole=cat)
     out.tables = {k: v for k, v in cat.tables.items() if k[0] in keep}
     out.views = {k: v for k, v in cat.views.items() if k[0] in keep}
     out.functions = [f for f in cat.functions if f.schema.lower() in keep]
     out.view_deps = {k: v for k, v in cat.view_deps.items() if k[0] in keep}
     out.func_deps = {k: v for k, v in cat.func_deps.items() if k[0] in keep}
     for f in out.functions:
-        out.units[f.name.lower()] = out.units.get(f.name.lower(), "") + "\n" + (f.source or "")
+        out.units[f.name.lower()] = out.units.get(f.name.lower(), "") + "\n;\n" + (f.source or "")
         out.sources.append((f.name.lower(), "FUNCTION", f.source or ""))
     return out
 

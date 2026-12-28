@@ -184,6 +184,12 @@ class Catalog:
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
     unread: Any = None  # Oracle: builtins.Unread, what the code depends on and the account cannot read
+    # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,
+    # extension)], None when they are not known; (schema, name) of those declared to change nothing
+    outside_routines: dict | None = None
+    steady_routines: set = field(default_factory=set)
+    foreign_tables: dict = field(default_factory=dict)
+    whole: Any = None  # the catalog this one is a part of (the target's schemas without those named after packages)
     # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
     triggers: list = field(default_factory=list)  # [Trigger]
     facts: dict = field(default_factory=dict)  # table key -> TableFacts

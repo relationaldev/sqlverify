@@ -119,8 +119,7 @@ class PostgresEngine(Engine):
         (side "target", the same code path): default_transaction_read_only on, and every statement the tool sends
         outside the door (a call, a view read, a catalog read, a table's rows) runs in a transaction declared READ
         ONLY (SET TRANSACTION READ ONLY) and rolled back: the server refuses a write (SQLSTATE 25006, recorded in
-        `refusals`). The tool's own session settings (SET, RESET) run as they are. Only a source reads the routines
-        outside the application (`_outside`, `pg_builtins`)."""
+        `refusals`). The tool's own session settings (SET, RESET) run as they are."""
         self.read_only = True
         self.read_only_target = side == "target"
         self.refusals: list[str] = []
@@ -449,8 +448,21 @@ class PostgresEngine(Engine):
                                    mode_name.get(modes[i], "IN") if modes else "IN")
                              for i, t in enumerate(list(alltypes or []))]
             cat.functions.append(fn)
-            cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n" + (src or "")
+            cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n;\n" + (src or "")
             cat.sources.append((name.lower(), "FUNCTION", src or ""))
+        # the functions an aggregate calls (but PostgreSQL's own that are declared to change nothing), as calls
+        aggregates = {f.overload: f for f in cat.functions if f.kind == "aggregate"}
+        if aggregates:
+            r = self.run("""SELECT a.aggfnoid::oid::int, string_agg(quote_ident(n.nspname) || '.' || quote_ident(p.proname)
+                    || '()', ', ') FILTER (WHERE n.nspname <> 'pg_catalog' OR p.provolatile = 'v')
+                FROM pg_aggregate a CROSS JOIN LATERAL unnest(ARRAY[a.aggtransfn::oid, a.aggfinalfn::oid,
+                    a.aggcombinefn::oid, a.aggserialfn::oid, a.aggdeserialfn::oid, a.aggmtransfn::oid,
+                    a.aggminvtransfn::oid, a.aggmfinalfn::oid]) u(f) JOIN pg_proc p ON p.oid = u.f
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE a.aggfnoid::oid::int IN (%s) GROUP BY 1""" % ", ".join(sorted(aggregates)))
+            _need(r)
+            for oid, calls in r.rows:
+                aggregates[str(oid)].support = calls or ""  # type: ignore[attr-defined]
         # the tables that hold their rows in another table of the schemas read too (a partition, a table that INHERITS):
         # a read of the parent holds the child's rows (the count of the rows held identically counts them once)
         r = self.run("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
@@ -469,23 +481,25 @@ class PostgresEngine(Engine):
         if r.ok:
             cat.trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "t"}  # type: ignore
             cat.event_trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "e"}  # type: ignore
-        if getattr(self, "read_only", False) and not getattr(self, "read_only_target", False):
-            self._outside(cat, sin)
+        self._outside(cat, sin)
         return cat
 
     def _outside(self, cat: Catalog, sin: str) -> None:
-        """A PostgreSQL source (upgrade mode, `pg_builtins`): the routines outside the application (pg_catalog,
-        extensions, schemas not read) by name, and the foreign tables of the database."""
-        r = self.run("""SELECT DISTINCT p.proname, n.nspname, COALESCE(e.extname, '')
+        """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
+        by name, those of PostgreSQL and of an extension whose every overload is declared to change nothing (IMMUTABLE
+        or STABLE), and the foreign tables of the database."""
+        r = self.run("""SELECT p.proname, n.nspname, COALESCE(e.extname, ''), bool_and(p.provolatile <> 'v')
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
-            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL ORDER BY 1, 2""" % sin)
+            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % sin)
         _need(r)
         outside: dict[str, list[tuple[str, str]]] = {}
-        for name, sch, ext in r.rows:
+        for name, sch, ext, steady in r.rows:
             outside.setdefault(name.lower(), []).append((sch.lower(), ext or ""))
-        cat.outside_routines = outside  # type: ignore[attr-defined]
+            if steady and (ext or sch == "pg_catalog"):
+                cat.steady_routines.add((sch.lower(), name.lower()))
+        cat.outside_routines = outside
         r = self.run("""SELECT n.nspname, c.relname, s.srvname FROM pg_foreign_table ft JOIN pg_class c
             ON c.oid = ft.ftrelid JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_foreign_server s ON s.oid = ft.ftserver ORDER BY 1, 2""")
@@ -495,7 +509,7 @@ class PostgresEngine(Engine):
             shown = "%s.%s (server %s)" % (sch, name, srv)
             foreign["%s.%s" % (sch.lower(), name.lower())] = shown
             foreign.setdefault(name.lower(), shown)
-        cat.foreign_tables = foreign  # type: ignore[attr-defined]
+        cat.foreign_tables = foreign
 
     # ---- reading
     def plan_variants(self) -> list[tuple[str, list[str], str, list[str]]]:

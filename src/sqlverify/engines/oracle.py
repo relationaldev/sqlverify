@@ -1140,7 +1140,9 @@ def plsql_block(eng: Any, fn: Function, params: list, values: list, returns: str
     decl, after, args, outs = [], [], [], []
     for i, (p, v) in enumerate(zip(params, values)):
         mode = (p.mode or "IN").upper()
-        arg_name = p.name.upper() if re.fullmatch(r"[a-z][a-z0-9_$#]*", p.name or "") else eng.quote(p.name or "")
+        plain = re.fullmatch(r"[^\W\d][\w$#]*", p.name or "")  # a name that needs no quotes (größe too: as written)
+        arg_name = (p.name.upper() if p.name.isascii() else p.name) if plain and p.name[0] != "_" else \
+            eng.quote(p.name or "")
         if mode == "IN":
             if v is None:
                 lit = "NULL"  # by name, a NULL names one overload; PL/SQL takes no CAST(NULL AS VARCHAR2(n))

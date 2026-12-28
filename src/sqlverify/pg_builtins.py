@@ -19,8 +19,14 @@ server, session-level advisory locks, actions on other sessions: `sources.OUTSID
 A call is a name followed by "(" in the text (comments removed, string literals emptied). A name that is a routine
 of the schemas read is the application's own code (`sources.closure` follows it). A name that the source's catalog
 holds as a routine of pg_catalog must be on PURE (or pass the test of CONDITIONAL); a routine of an extension or of a
-schema that is not read is left out (its code is not read); a name that is no routine anywhere (a keyword, a type's
-modifier, an alias) is not a call. Operators and the casts PostgreSQL applies by itself call built-in routines too:
+schema that is not read is left out (its code is not read); a word of the grammar, a type's modifier, an alias, a
+cursor is not a call; a name that is none of these and that the catalog does not show is left out as well, with that
+name: the reader does not understand the place.
+
+A PostgreSQL target (`Resolver(cat, target=True)`), whatever the source: a routine of a schema that is not read is left
+out in the same way, so is one of PostgreSQL's or of an extension unless it is on PURE or declared to change nothing
+(IMMUTABLE or STABLE); what a rolled-back transaction undoes (a setting, a notification, a large object) is allowed
+there. Operators and the casts PostgreSQL applies by itself call built-in routines too:
 those of pg_catalog are taken as harmless; a user-defined operator or cast is a known limit (README, Known limits).
 """
 from __future__ import annotations
@@ -28,7 +34,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import CHANGE, COPY, OUTSIDE, _closing, clean, split_args
+from .sources import CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, _PG_CALL, Units, _closing, _unq, clean, split_args
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -152,8 +158,51 @@ def _known(name: str) -> bool:
     return any(re.search(p, name + "(") for p in _KNOWN_PATTERNS)
 
 
-_CALL = re.compile(r'(?<![\w$.])(?:([a-z_][a-z0-9_$]*|"[^"]+")\s*\.\s*)?([a-z_][a-z0-9_$]*|"[^"]+")\s*\(')
+# the words of PostgreSQL's grammar (pg_get_keywords(), PostgreSQL 18, every category) and of PL/pgSQL: before a "(", a
+# name among them that is no routine of the database is grammar, not a call
+KEYWORDS = frozenset((
+    "abort absent absolute access action add admin after aggregate all also alter always analyse analyze and any array "
+    "as asc asensitive assertion assignment asymmetric at atomic attach attribute authorization backward before begin "
+    "between bigint binary bit boolean both breadth by cache call called cascade cascaded case cast catalog chain char "
+    "character characteristics check checkpoint class close cluster coalesce collate collation column columns comment "
+    "comments commit committed compression concurrently conditional configuration conflict connection constraint "
+    "constraints content continue conversion copy cost create cross csv cube current current_catalog current_date "
+    "current_role current_schema current_time current_timestamp current_user cursor cycle data database day deallocate "
+    "dec decimal declare default defaults deferrable deferred definer delete delimiter delimiters depends depth desc "
+    "detach dictionary disable discard distinct do document domain double drop each else empty enable encoding "
+    "encrypted end enforced enum error escape event except exclude excluding exclusive execute exists explain "
+    "expression extension external extract false family fetch filter finalize first float following for force foreign "
+    "format forward freeze from full function functions generated global grant granted greatest group grouping groups "
+    "handler having header hold hour identity if ilike immediate immutable implicit import in include including "
+    "increment indent index indexes inherit inherits initially inline inner inout input insensitive insert instead int "
+    "integer intersect interval into invoker is isnull isolation join json json_array json_arrayagg json_exists "
+    "json_object json_objectagg json_query json_scalar json_serialize json_table json_value keep key keys label "
+    "language large last lateral leading leakproof least left level like limit list listen load local localtime "
+    "localtimestamp location lock locked logged mapping match matched materialized maxvalue merge merge_action method "
+    "minute minvalue mode month move name names national natural nchar nested new next nfc nfd nfkc nfkd no none "
+    "normalize normalized not nothing notify notnull nowait null nullif nulls numeric object objects of off offset oids "
+    "old omit on only operator option options or order ordinality others out outer over overlaps overlay overriding "
+    "owned owner parallel parameter parser partial partition passing password path period placing plan plans policy "
+    "position preceding precision prepare prepared preserve primary prior privileges procedural procedure procedures "
+    "program publication quote quotes range read real reassign recursive ref references referencing refresh reindex "
+    "relative release rename repeatable replace replica reset respect restart restrict return returning returns revoke "
+    "right role rollback rollup routine routines row rows rule savepoint scalar schema schemas scroll search second "
+    "security select sequence sequences serializable server session session_user set setof sets share show similar "
+    "simple skip smallint snapshot some source split sql stable standalone start statement statistics stdin stdout "
+    "storage stored strict string strip subscription substring support symmetric sysid system system_user table tables "
+    "tablesample tablespace target temp template temporary text then ties time timestamp to trailing transaction "
+    "transform treat trigger trim true truncate trusted type types uescape unbounded uncommitted unconditional "
+    "unencrypted union unique unknown unlisten unlogged until update user using vacuum valid validate validator value "
+    "values varchar variadic varying verbose version view views virtual volatile when where whitespace window with "
+    "within without work wrapper write xml xmlattributes xmlconcat xmlelement xmlexists xmlforest xmlnamespaces "
+    "xmlparse xmlpi xmlroot xmlserialize xmltable year yes zone "
+    # PL/pgSQL
+    "alias assert constant datatype debug detail diagnostics elseif elsif errcode exception exit foreach get hash hint "
+    "info log loop message notice open perform query raise reverse rowtype slice sqlstate stacked warning while").split())
+_BEFORE = re.compile(r'("|\)|(?:[\w$]|[^\x00-\x7f])+)\s*$')
 _NOTIFY = re.compile(r"(?<![\w$])notify\s+[a-z_\"]")
+# what a rolled-back transaction does not undo, among the PostgreSQL-supplied routines with a reason of their own
+_NOT_UNDONE = re.compile(r"pg_stat_|setseed")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
                           r"reset\s+[a-z_\"]|discard\s+[a-z]|load\s+'')")
@@ -164,43 +213,43 @@ STATEMENT_REASONS = {
 }
 
 
-def _unq(name: str) -> str:
-    return name[1:-1] if name.startswith('"') else name
-
-
 def count_allowed() -> int:
     """The number of PostgreSQL-supplied routine names on the lists (PURE), the conditional ones apart."""
     return len(PURE_NAMES)
 
 
 class Resolver:
-    """What a PostgreSQL text reaches outside the application. cat: the source's catalog (`PostgresEngine.catalog`
-    in upgrade mode fills `outside_routines` and `foreign_tables`)."""
+    """What a PostgreSQL text reaches outside the application. cat: the catalog of its side (`PostgresEngine.catalog`
+    fills `outside_routines`, `steady_routines` and `foreign_tables`). target: a PostgreSQL target, or any side whose
+    calls run in a transaction that may write (see the module text)."""
 
-    def __init__(self, cat: Any):
+    def __init__(self, cat: Any, target: bool = False):
+        self.target = target
         self.read = {s.lower() for s in (cat.schemas or [])}
         self.app = {f.name.lower() for f in cat.functions}
+        self.known = getattr(cat, "outside_routines", None) is not None
         self.outside: dict[str, list[tuple[str, str]]] = getattr(cat, "outside_routines", None) or {}
+        self.steady: set = getattr(cat, "steady_routines", None) or set()
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
 
     def reasons(self, text: str) -> list[str]:
         c = clean(text, "postgres")
         out: list[str] = []
-        if _NOTIFY.search(c):
+        if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
-        if re.search(COPY, c):
+        if re.search(COPY, c) and not self.target:  # on a target `sources.OUTSIDE` says it
             out.append(STATEMENT_REASONS["copy"])
-        for st in c.split(";"):
+        for st in c.split(";") if not self.target else []:
             st = _LEAD.sub("", st.strip())
             if _SESSION_SET.match(st):
                 out.append(STATEMENT_REASONS["session"])
                 break
-        for m in _CALL.finditer(c):
-            qual, name = _unq(m.group(1) or ""), _unq(m.group(2))
-            why = self._call(qual, name, c, m.end())
+        for m in _PG_CALL.finditer(c):
+            qual, name = _unq(m.group(2) or m.group(1) or ""), _unq(m.group(3))
+            why = self._call(qual, name, c, m)
             if why:
                 out.append(why)
-        for w in sorted(set(re.findall(r"[a-z_][a-z0-9_$]*(?:\s*\.\s*[a-z_][a-z0-9_$]*)?", c))):
+        for w in sorted(set(re.findall(r"%s(?:\s*\.\s*%s)?" % (IDENT, IDENT), c))) if not self.target else []:
             key = re.sub(r"\s+", "", w)
             hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
             if hit:
@@ -208,7 +257,8 @@ class Resolver:
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
-    def _call(self, qual: str, name: str, c: str, after: int) -> str:
+    def _call(self, qual: str, name: str, c: str, m: re.Match) -> str:
+        after = m.end()
         if _known(name):
             return ""
         if qual and qual != "pg_catalog":
@@ -217,21 +267,52 @@ class Resolver:
             hits = [x for x in self.outside.get(name, []) if x[0] == qual]
             if hits:
                 return self._outside(name, hits)
-            return ""  # a record's field, an alias: not a routine
+            return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
             return ""
+        own = [x for x in self.outside.get(name, []) if x == ("public", "")]
+        if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
+            return self._outside(name, own)
         if name in CONDITIONAL:
-            return self._conditional(name, c, after)
+            return "" if self.target else self._conditional(name, c, after)
         if name in PURE_NAMES:
             return ""
         hits = self.outside.get(name, [])
         if qual == "pg_catalog":
             hits = [x for x in hits if x[0] == "pg_catalog"] or [("pg_catalog", "")]
         if not hits:
-            return ""  # no routine of that name anywhere: a keyword, a type's modifier, an alias
+            return self._unplaced(qual, name, c, m)
         return self._outside(name, hits)
 
+    def _unplaced(self, qual: str, name: str, c: str, m: re.Match) -> str:
+        """A name before a "(" that is no routine of the database: '' for a word of the grammar, a table's or an alias's
+        column list, a type's modifier, a common table expression, a cursor; else the reason it is not read."""
+        raw = m.group(3)
+        if not self.known or not raw.startswith('"') and name in KEYWORDS:
+            return ""
+        if not Units._pg_call_here(c, m.start(), name):
+            return ""
+        before = _BEFORE.search(c[max(0, m.start() - 200):m.start()])
+        if before and (before.group(1) in ('"', ")") or before.group(1) not in KEYWORDS):
+            return ""  # an alias (f(x) t(a, b)) or a declaration's type (v vector(3))
+        if re.match(r"\s*as\b\s*(?:(?:not\s+)?materialized\s*)?\(", c[_closing(c, m.end()) + 1:]):
+            return ""  # WITH q(a) AS (
+        if re.search(r"(?<![\w$])%s\s+(?:no\s+scroll\s+|scroll\s+)?cursor\b" % re.escape(raw), c):
+            return ""
+        return "calls %s%s, which is no routine of the database that the catalog shows and no word this version knows: " \
+               "%s" % (qual + "." if qual else "", name, NOT_READ)
+
     def _outside(self, name: str, hits: list[tuple[str, str]]) -> str:
+        if self.target:
+            if name in NAMED and not _NOT_UNDONE.match(name):
+                return ""
+            hits = [h for h in hits if (h[0], name) not in self.steady]
+            if not hits:
+                return ""
+        why = self._off_the_lists(name, hits)
+        return why + ": " + NOT_READ if self.target else why
+
+    def _off_the_lists(self, name: str, hits: list[tuple[str, str]]) -> str:
         if name in NAMED:
             return NAMED[name]
         cat = [h for h in hits if h[0] == "pg_catalog" and not h[1]]
@@ -260,11 +341,10 @@ class Resolver:
         return ""
 
 
-def unit_reasons(cat: Any) -> dict[str, list[str]]:
+def unit_reasons(cat: Any, target: bool = False) -> dict[str, list[str]]:
     """Unit key (`sources.Units`: the lower-case name, `schema.name` when two schemas hold the name) -> the reasons of
     its own text (`sources.closure` adds those of the units it calls)."""
-    from .sources import Units
-    res = Resolver(cat)
+    res = Resolver(cat, target)
     return {n: res.reasons(src) for n, src in Units(cat, "postgres").texts.items()}
 
 
@@ -272,7 +352,7 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]]) -> lis
     """Why a view of a PostgreSQL source must not be read: its own text (`sources.direct_reasons` and the lists
     above), and the application routines it calls (`sources.Units.calls`: in call position), with their reasons, to
     any depth (unit_closure)."""
-    from .sources import Units, direct_reasons
+    from .sources import direct_reasons
     out = ["%s" % r for r in direct_reasons(text, "postgres")]
     out += [r for r in Resolver(cat).reasons(text) if r not in out]
     for w in sorted(Units(cat, "postgres").calls(text)):
@@ -282,13 +362,13 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]]) -> lis
 
 
 # what a transaction that is rolled back does not undo, or what cannot be read
-_STAYS = re.compile(r"a sequence|dynamic SQL|outside the call")
+_STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 
 def views_that_run(cat: Any) -> dict[str, str]:
-    """The views (lower-case name) whose reading moves a sequence, acts outside the call or runs dynamic SQL, through a
-    routine they call, to any depth and through other views, with the reason."""
-    from .sources import Units, direct_reasons, words
+    """The views (lower-case name) whose reading moves a sequence, acts outside the call, runs dynamic SQL or reaches
+    code that is not read, through a routine they call, to any depth and through other views, with the reason."""
+    from .sources import direct_reasons, words
     views: dict[str, str] = {}
     for k, v in cat.views.items():
         if getattr(v, "kind", "view") == "view":
@@ -299,7 +379,9 @@ def views_that_run(cat: Any) -> dict[str, str]:
     texts = {**{"view " + n: t for n, t in views.items()}, **units.texts}
     calls = {n: units.calls(t, n) + ["view " + w for w in sorted(words(t, "postgres") & set(views))]
              for n, t in texts.items()}
-    own = {n: sorted({x for x in direct_reasons(t, "postgres") if _STAYS.search(x)}) for n, t in texts.items()}
+    res = Resolver(cat, target=True)
+    own = {n: sorted({x for x in direct_reasons(t, "postgres") + res.reasons(t) + [units.not_read.get(n, "")]
+                      if _STAYS.search(x)}) for n, t in texts.items()}
     out: dict[str, str] = {}
     for v in sorted(views):
         order = ["view " + v]
@@ -314,7 +396,7 @@ def views_that_run(cat: Any) -> dict[str, str]:
 def reads_views(cat: Any, engine: str) -> dict[str, list[str]]:
     """Per unit of a PostgreSQL catalog (`sources.Units`): the views it names whose reading runs code that must not run
     (`views_that_run`); nothing for the other engines (an Oracle text: `builtins.Resolver`)."""
-    from .sources import Units, words
+    from .sources import words
     bad = views_that_run(cat) if engine == "postgres" else {}
     if not bad:
         return {}

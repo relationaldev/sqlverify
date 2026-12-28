@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_$#]*")
+_WORD = re.compile(r"[^\W\d][\w$#]*")  # the letters of any language: prüf_log is an ordinary name
 _Q_CLOSE = {"[": "]", "(": ")", "{": "}", "<": ">"}
 
 
@@ -82,7 +82,7 @@ def tokens(text: str) -> list[Tok]:
             continue
         if ch == "$" and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] == "$"):
             # conditional compilation ($IF ... $THEN ... $END, $$PLSQL_UNIT): a sign, never a block's END
-            m = re.compile(r"\$\$?[A-Za-z_][A-Za-z0-9_$#]*").match(s, i)
+            m = re.compile(r"\$\$?[^\W\d][\w$#]*").match(s, i)
             if m:
                 out.append(Tok(m.group(0).lower(), i, m.end(), "p"))
                 i = m.end()
@@ -350,7 +350,7 @@ def without_defaults(text: str) -> str:
 def wrapped(text: str) -> bool:
     """True for a text Oracle stores wrapped (obfuscated): it cannot be read."""
     return bool(re.search(r"(?im)^\s*(?:create\s+(?:or\s+replace\s+)?(?:(?:editionable|noneditionable)\s+)?)?"
-                         r"(?:package(?:\s+body)?|function|procedure|type(?:\s+body)?|trigger)\s+[\w$#\".]+\s+"
+                         r"(?:package(?:\s+body)?|function|procedure|type(?:\s+body)?|trigger)\s+(?:\"[^\"]+\"|[\w$#.])+\s+"
                          r"wrapped\b", text or ""))
 
 
