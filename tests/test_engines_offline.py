@@ -80,3 +80,68 @@ def test_ordinary_values_are_still_named_in_the_messages(capsys: pytest.CaptureF
     assert "unrecognized arguments: --sorce" in capsys.readouterr().err
     with pytest.raises(ValueError, match="unknown engine 'mysql'"):
         parse("mysql://u@h/d", "NONE")
+
+
+@pytest.mark.parametrize("given", [
+    ["--source-password", "%s"], ["--source-password=%s"], ["--target-password", "%s"], ["-p%s"], ["-p", "%s"], ["-v%s"],
+    ["--%s"], ["--source-password-env", "%s"], ["--target-password-env=%s"], ["--package-naming", "%s"],
+    ["--call-timeout", "%s"], ["--copy-rows=%s"], ["%s"], ["--source", "postgresql://u@%s@127.0.0.1:1/d"],
+    ["--source", "postgresql://postgres@%s@127.0.0.1:1/d?schema=a"], ["--only", "u@%s@h"], ["--out", "u@%s@h"],
+    ["--source", "postgresql://u;%s@127.0.0.1:1/d"], ["--source", "postgresql://127.0.0.1:1/d", "--source-password", "%s"],
+    ["--source", "postgresql://127.0.0.1:1/d", "--source-password-env", "%s"]])
+@pytest.mark.parametrize("secret", ["hunterx", "Zq9SecretX7", "it's\\me"])
+def test_a_password_typed_in_the_wrong_place_is_not_shown(given: list, secret: str, tmp_path: pathlib.Path,
+                                                          monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    from sqlverify import cli
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "run", lambda *a: (_ for _ in ()).throw(RuntimeError("refused")))
+    base = {"--source": "postgresql://u@127.0.0.1:1/d", "--target": "postgresql://u@127.0.0.1:1/e", "--out": "out"}
+    given = [x % secret if "%s" in x else x for x in given]
+    argv = [x for k, v in base.items() if k not in given for x in (k, v)] + given
+    try:
+        code = cli.main(argv)
+    except SystemExit as e:
+        code = e.code
+    shown = capsys.readouterr()
+    assert code == (0 if given == ["-vhunterx"] else 2)  # -v -h: the help
+    assert secret not in shown.out + shown.err, shown.err
+    assert not [p for p in tmp_path.rglob("*") if secret in str(p)]
+
+
+def test_an_option_is_written_in_full_and_a_variable_is_named_when_it_is_set(monkeypatch: pytest.MonkeyPatch,
+                                                                             capsys: pytest.CaptureFixture) -> None:
+    from sqlverify import cli
+    base = ["--source", "postgresql://u@h/d", "--target", "postgresql://u@h/d", "--out", "o"]
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(base + ["--copy"])
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(base + ["--source-password", "x"])
+    err = capsys.readouterr().err
+    assert "--source-password (no option; --source-password-env is one), argument number 8" in err
+    assert cli.build_parser().parse_args(base + ["--copy-rows"]).copy_rows
+    monkeypatch.setenv("MY_VARIABLE", "x")
+    for name, shown in (("SQLVERIFY_SOURCE_PASSWORD", True), ("MY_VARIABLE", True), ("NOT_SET_ANYWHERE", False)):
+        with pytest.raises(ValueError, match="names no user") as e:
+            parse("postgresql://h/d", name)
+        assert (name in str(e.value)) == shown
+    assert parse("postgresql://a%40b@h/d", "NONE").user == "a@b"  # written as it must be
+    assert parse("postgresql://u:p@ss@h/d", "NONE").password == "p@ss"
+
+
+@pytest.mark.parametrize("password,message,want", [
+    ("postgres", 'PostgreSQL: connection failed for user "postgres" at postgres:postgres@h',
+     'PostgreSQL: connection failed for user "postgres" at postgres:(password not shown)@h'),
+    ("app", 'user "app" of application app: password=app', 'user "app" of application app: password=(password not shown)'),
+    ("failed", "connection failed: scott/failed@h", "connection failed: scott/(password not shown)@h"),
+    ("Zq9SecretX7", "bad Zq9SecretX7, password='Zq9SecretX7' xZq9SecretX7x",
+     "bad (password not shown), password='(password not shown)' x(password not shown)x"),
+    ("hunterx", "bad hunterx, hunterxes", "bad (password not shown), hunterxes"),
+    ("a b$c", "bad a b$c.", "bad (password not shown)."), ("x", "xx x: password: x", "xx x: password: (password not shown)"),
+])
+def test_a_password_is_cut_out_where_it_stands(password: str, message: str, want: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlverify import cli
+    monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", password)
+    monkeypatch.delenv("SQLVERIFY_TARGET_PASSWORD", raising=False)
+    a = cli.build_parser().parse_args(["--source", "postgresql://app@h:1/d", "--target", "postgresql://postgres@h:1/e",
+                                       "--out", "o"])
+    assert cli.without_passwords(message, a) == want

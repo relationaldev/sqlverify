@@ -75,8 +75,8 @@ _MESSAGE_WORDS = frozenset((
 
 def without_passwords(text: str, a: argparse.Namespace) -> str:
     """A message or a trace with the run's passwords taken out, whoever wrote it (a driver, a library). A password is
-    cut out where a password stands (USER:PASSWORD@, USER/PASSWORD@, password=...) and wherever else it stands as a
-    word of its own; but not there when it is also the name of the user, host, database or schema, or an ordinary word
+    cut out where a password stands (USER:PASSWORD@, USER/PASSWORD@, password=...) and wherever else it stands (one of
+    letters only: as a word of its own); but not there when it is also the name of the user, host, database or schema, or an ordinary word
     of a message: taking that out would garble the message and tell what the password is."""
     known = {os.environ.get(x, "") for x in (a.source_password_env, a.target_password_env)}
     names = set(_MESSAGE_WORDS)
@@ -91,7 +91,7 @@ def without_passwords(text: str, a: argparse.Namespace) -> str:
         text = re.sub(r"(?i)((?:password|passwd|pwd)\s*[=:]\s*['\"]?)%s(?!\w)" % x, r"\1(password not shown)", text)
         text = re.sub(r"(?<=[:/])%s(?=@)" % x, "(password not shown)", text)
         if len(p) > 2 and p.lower() not in names:
-            text = re.sub(r"(?<!\w)%s(?!\w)" % x if p.isalnum() else x, "(password not shown)", text)
+            text = re.sub(r"(?<!\w)%s(?!\w)" % x if p.isalpha() else x, "(password not shown)", text)
     return text
 
 

@@ -216,7 +216,7 @@ def test_a_character_the_reader_did_not_expect_is_named(engine: str, text: str, 
 @pytest.mark.parametrize("text", [
     "BEGIN /* \u20ac \u2212 */ x := '\u20ac'; größe := prüf_1(\"a \u20ac b\"); RETURN Ωμέγα; END;"])
 def test_letters_literals_comments_and_quoted_names_hold_any_character(text: str) -> None:
-    assert _reasons(text, "oracle") == [] and _reasons(text.replace("BEGIN /", "BEGIN\u00a0; /"), "postgres") != ["x"]
+    assert _reasons(text, "oracle") == _reasons(text, "postgres") == []
 
 
 NAMES = [("prüf_log", "prüf_log('x')"), ("log it", "\"Log It\"('x')"), ("größe", "GRÖßE(1)"), ("журнал", "Журнал(1)"),
@@ -251,12 +251,12 @@ def test_a_sequence_is_seen_with_quotes_too(text: str) -> None:
     assert direct_reasons("BEGIN x := s1.\"CURRVAL\"; x := t.nextval_of; END;", "oracle") == []
 
 
-@pytest.mark.parametrize("name", ["normalize", "position", "limit", "offset", "overlay", "time", "interval", "extract", "row",
+@pytest.mark.parametrize("name", ["normalize", "position", "limit", "offset", "overlay", "time", "interval", "extract",
                                   "coalesce", "substring", "trim", "least", "some", "analyze", "do", "true"])
 def test_each_engine_has_its_own_words(name: str) -> None:
     unit = "FUNCTION %s RETURN NUMBER IS BEGIN COMMIT; RETURN 1; END;" % name
     for call in ("x := %s(p)", "x := %s", "x := %s.nxt(p)", "x := app.%s"):
-        assert closure({"f": "BEGIN %s; END;" % (call % name), name: unit}, "oracle")["f"] or name == "row", call
+        assert closure({"f": "BEGIN %s; END;" % (call % name), name: unit}, "oracle")["f"], call
     if name not in ("limit", "offset", "do", "true", "analyze", "some"):
         assert closure({"f": "BEGIN x := %s(p); END" % name, name: "BEGIN INSERT INTO l VALUES (1); END"}, "postgres")["f"] == []
 

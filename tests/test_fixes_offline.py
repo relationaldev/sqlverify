@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from sqlverify import builtins, cli, functions, packages, plsql, report, sources
+from sqlverify import builtins, cli, functions, packages, pg_builtins, plsql, report, sources
 from sqlverify.endpoint import check_time_zone
 from sqlverify.engines.base import Catalog, Function, Package, Param, Result
 from sqlverify.engines.oracle import OracleEngine
@@ -485,3 +485,123 @@ def test_a_table_whose_column_runs_what_must_not_run_is_not_read() -> None:
     got = rows.verify_tables(eng, eng, cat, tcat, pair(cat.tables, tcat.tables, ["app"], ["app"]))
     assert got["t_w"].status == "read failed" and "autonomous transaction" in got["t_w"].note
     assert got["t_h"].status == "identical" and set(eng.read) == {"t_h"}
+
+
+# ---------------------------------------------------------------- 0.4.1: what ALL_DEPENDENCIES says a unit uses
+
+COMMITS = "PROCEDURE %s(p VARCHAR2) IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO l VALUES (p); COMMIT; END;"
+
+
+@pytest.mark.parametrize("name,call", [("PRÜF_LOG", "prüf_log('x')"), ("Log It", "\"Log It\"('x')"),
+                                       ("NORMALIZE", "normalize('x')"), ("OFFSET", "offset('x')"),
+                                       ("HIDDEN_ONE", "a_way_no_reader_knows")])
+def test_what_the_catalog_says_is_used_is_followed(name: str, call: str) -> None:
+    f = "FUNCTION f(p NUMBER) RETURN NUMBER IS BEGIN %s; RETURN p; END;" % call
+    units = {"F": f, name: COMMITS % name, "G": "FUNCTION g(p NUMBER) RETURN NUMBER IS BEGIN RETURN p; END;"}
+    refs = {("F", "FUNCTION"): [(name, "PROCEDURE")], (name, "FUNCTION"): [], ("G", "FUNCTION"): [],
+            ("V_F", "VIEW"): [("F", "FUNCTION")], ("V_N", "VIEW"): [(name, "PROCEDURE")], ("V_G", "VIEW"): [("G", "FUNCTION")]}
+    cat = _seen(units, refs, {n: ["FUNCTION"] for n in units}, own=True, views={
+        "V_F": "SELECT f(1) a FROM dual", "V_N": "SELECT %s a FROM dual" % call, "V_G": "SELECT g(1) a FROM dual"})
+    assert any("COMMIT" in r for r in _reasons_of(cat, "f")) and _reasons_of(cat, "g") == []
+    assert set(packages.views_that_run(cat)) == {"v_f", "v_n"}
+
+
+@pytest.mark.parametrize("used", ["pk_ü.rate(p)", "\"Pk 1\".rate(p)", "position.rate(p)"])
+def test_a_package_of_any_name_is_followed_routine_by_routine(used: str) -> None:
+    name = used.split(".")[0].strip('"')
+    name = name if '"' in used else name.upper()
+    q = '"%s"' % name
+    p = Package("APP", name, "PACKAGE %s AS FUNCTION rate(p NUMBER) RETURN NUMBER; FUNCTION ok(p NUMBER) RETURN NUMBER; END;" % q,
+                "PACKAGE BODY %s AS FUNCTION rate(p NUMBER) RETURN NUMBER IS BEGIN prüf; RETURN p; END; FUNCTION ok(p "
+                "NUMBER) RETURN NUMBER IS BEGIN RETURN p; END; END;" % q, "VALID", "VALID")
+    p.routines += [_fn("RATE", [("p", "NUMBER")], "NUMBER", name), _fn("OK", [("p", "NUMBER")], "NUMBER", name)]
+    cat = _cat(p, units={"prüf": COMMITS % "prüf", "f": "FUNCTION f RETURN NUMBER IS BEGIN RETURN %s; END;" % used})
+    reach = packages.Reach(cat, {k: packages.model(x) for k, x in cat.packages.items()}, set())
+    key = ("app", name.lower())
+    assert any("COMMIT" in r for r in reach.judge(("own", key, "rate", reach.models[key].texts["rate"][0]))["change"])
+    assert reach.judge(("own", key, "ok", reach.models[key].texts["ok"][0]))["change"] == []
+    view = reach.reach(("own", None, "v", "select %s from dual" % used))[0]
+    assert ("r", key, "rate") in view and ("unit", "prüf") in view and ("r", key, "ok") not in view
+
+
+def test_a_type_method_called_on_a_column_is_followed_in_views_and_packages() -> None:
+    body = "TYPE BODY t_p AS MEMBER FUNCTION norm RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN COMMIT; RETURN 1; END; END;"
+    for text, bad in ((body, {"v_p"}), (body.replace("PRAGMA AUTONOMOUS_TRANSACTION; BEGIN COMMIT;", "BEGIN"), set())):
+        cat = _seen({"T_P": text}, {("V_P", "VIEW"): [("T_P", "TYPE")]}, {"T_P": ["TYPE", "TYPE BODY"]}, own=True,
+                    views={"V_P": "SELECT o.x.norm() a FROM t o"})
+        cat.unread.texts[("APP", "T_P", "TYPE BODY")] = text
+        assert set(packages.views_that_run(cat)) == bad
+
+
+def test_a_sequence_the_text_does_not_show_and_an_oracle_type_off_the_list() -> None:
+    f = "FUNCTION f(p NUMBER) RETURN NUMBER IS BEGIN x := %s; RETURN p; END;"
+    for call, ref, more, want in (
+            ("s1.odd", ("S1", "SEQUENCE"), {}, "a sequence (APP.S1"), ("s1.currval", ("S1", "SEQUENCE"), {}, ""),
+            ("syn_u('/APP/V')", ("SYN_U", "SYNONYM"), {}, "")):
+        cat = _seen({"F": f % call}, {("F", "FUNCTION"): [ref]}, {"F": ["FUNCTION"]}, own=True, **more)
+        if ref[0] == "SYN_U":  # the catalog names the type behind the synonym too
+            cat.unread.synonyms = {("APP", "SYN_U"): ("SYS", "DBURITYPE", "")}
+            cat.unread.refs[("APP", "F", "FUNCTION")].append(("SYS", "DBURITYPE", "TYPE", ""))
+            cat.unread.methods = {("SYS", "DBURITYPE"): 9, ("SYS", "XMLTYPE"): 40}
+            want = "uses SYS.DBURITYPE, an Oracle-supplied object type"
+        got = _reasons_of(cat, "f")
+        assert any(want in r for r in got) if want else got == [], (call, got)
+    cat.unread.refs[("APP", "F", "FUNCTION")] = [("SYS", "XMLTYPE", "TYPE", ""), ("SYS", "ODCINUMBERLIST", "TYPE", "")]
+    assert _reasons_of(cat, "f") == []
+
+
+# ---------------------------------------------------------------- 0.4.1: the PostgreSQL target, read as the source is
+
+def _tcat(units: dict, views: dict | None = None, **outside: list) -> Catalog:
+    cat = Catalog(schemas=["app"])
+    for n, src in units.items():
+        cat.functions.append(_pg("app", n, ["integer"], "integer"))
+        cat.functions[-1].source = cat.units[n] = src
+    cat.views = {("app", n): type("V", (), {"schema": "app", "name": n, "text": t, "kind": "view"})()
+                 for n, t in (views or {}).items()}
+    cat.outside_routines = {"upper": [("pg_catalog", "")], "count": [("pg_catalog", "")], "pg_notify": [("pg_catalog", "")],
+                            "set_config": [("pg_catalog", "")], "format": [("pg_catalog", "")], "digest": [("ext", "pgcrypto")],
+                            "crypt_new": [("ext", "pgcrypto")], "helper": [("util", "")], "log_it": [("util", "")],
+                            "quiet": [("pg_catalog", "")], "loud": [("pg_catalog", "")], **outside}
+    cat.steady_routines = {("pg_catalog", "upper"), ("ext", "digest"), ("pg_catalog", "quiet")}
+    return cat
+
+
+@pytest.mark.parametrize("call,why", [
+    ("util.log_it('x')", "calls util.log_it, code of a schema that is not read"),
+    ("helper(1)", "calls util.helper, code of a schema that is not read"),
+    ("\"util\" . \"log_it\"('x')", "calls util.log_it"),
+    ("ext.crypt_new('x')", "calls crypt_new of the extension pgcrypto"),
+    ("loud(1)", "calls loud, a PostgreSQL-supplied routine that is not on the list"),
+    ("nächste(1)", "calls nächste, which is no routine of the database"),
+    ("util.nächste(1)", "calls util.nächste, which is no routine of the database"),
+    ("upper('x')", ""), ("ext.digest('x', 'y')", ""), ("quiet(1)", ""), ("pg_notify('a', 'b')", ""),
+    ("set_config('a.b', 'c', false)", ""), ("ok(1)", ""), ("numeric(1)", ""), ("app.t(1)", "")])
+def test_what_the_target_does_not_show_leaves_the_function_out(call: str, why: str) -> None:
+    cat = _tcat({"f": "BEGIN PERFORM %s; RETURN 1; END" % call, "ok": "SELECT 1", "g": "SELECT f(1)"},
+                {"v_f": "SELECT f(1)", "v": "SELECT %s" % call, "v_ok": "SELECT ok(1)"})
+    cl = sources.closure(cat, "postgres", functions.target_reasons(cat, "postgres"))
+    assert cl["ok"] == [] and bool(cl["g"]) == bool(why) and (why in cl["f"][0] if why else cl["f"] == []), cl
+    if why:
+        assert "what it does is unknown" in cl["f"][0]
+    assert set(pg_builtins.views_that_run(cat)) == ({"v_f", "v"} if why else set())
+    from sqlverify import effects  # compared by its effects: the same
+    eng = type("E", (), {"engine": "postgres", "read_only": False})()
+    got = effects.Reacher(eng, cat).read(cat.units["f"], "app", name="f")["forbidden"]
+    assert any(why in r for r in got) if why else got == [], got
+
+
+def test_names_that_are_no_calls_on_the_target() -> None:
+    text = """DECLARE c CURSOR (k int) FOR SELECT 1; v vector(3); BEGIN
+      WITH q(a, b) AS (SELECT 1, 2), z AS MATERIALIZED (SELECT 1) INSERT INTO t (a, b) SELECT a, b FROM q u(a, b);
+      OPEN c(1); x := y::numeric(10, 2); INSERT INTO app.t(a) VALUES (1) ON CONFLICT (a) DO NOTHING;
+      SELECT count(*) FILTER (WHERE a > 1) OVER (PARTITION BY b), CAST(x AS bit varying(5)) FROM ROWS FROM (upper('x')) AS w(a);
+      SELECT a FROM t GROUP BY GROUPING SETS ((a), ()), ROLLUP (b), CUBE (c); END"""
+    assert [r for r in pg_builtins.Resolver(_tcat({}), target=True).reasons(text)] == []
+
+
+def test_the_functions_own_search_path_decides_whose_routine_a_name_is() -> None:
+    cat = _tcat({"f": "SELECT log_it(1)", "log_it": "SELECT 1"})
+    assert sources.closure(cat, "postgres", functions.target_reasons(cat, "postgres"))["f"] == []
+    cat.functions[0].config = ["search_path=util, app"]
+    assert "util.log_it" in sources.closure(cat, "postgres", functions.target_reasons(cat, "postgres"))["f"][0]
