@@ -436,6 +436,65 @@ def test_a_target_function_that_reaches_outside_is_not_called_and_a_view_leaves_
     assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[False]]
 
 
+NOT_READ = {  # function -> (its body on the target, a piece of the reason)
+    "f_util": ("PERFORM sqlverify_u.log_it('x')", "calls sqlverify_u.log_it, code of a schema that is not read"),
+    "f_umlaut": ("PERFORM sqlverify_t.nächste(1)", "a sequence"),
+    "f_blank": ("PERFORM sqlverify_t.\"Log It\"(1)", "a sequence"),
+    "f_nested": ("COPY ((SELECT 1)) TO PROGRAM 'cat > /dev/null'", "COPY"),
+    "f_binary": ("COPY BINARY sqlverify_t.t TO '/tmp/sqlverify_no'", "COPY"),
+    "f_do": ("DO 'BEGIN PERFORM 1; END'", "runs a DO block whose text is not read"),
+    "f_variable": ("DECLARE function text := 'SELECT 1'; BEGIN EXECUTE function; END", "dynamic SQL"),
+    "f_aggregate": ("PERFORM sqlverify_t.agg_w(id) FROM sqlverify_t.t", "a sequence"),
+    "f_internal": ("PERFORM sqlverify_t.abs_c(1)", "is written in the language internal"),
+    "f_xml": ("PERFORM query_to_xml('SELECT 1', true, true, '')", "calls query_to_xml, a PostgreSQL-supplied routine")}
+READ = {"f_ok": "PERFORM sqlverify_t.größe(1), sqlverify_t.\"Is Ok\"(1), upper('a'), sqlverify_t.agg_ok(id) FROM "
+                "sqlverify_t.t",
+        "f_words": "WITH q(a, b) AS (SELECT 1, 2) SELECT a INTO p FROM q u(a, b); p := p::numeric(10, 0)"}
+
+
+@pytest.mark.parametrize("extra", [[], ["--compare-effects", "--source-is-a-copy"]])
+def test_what_is_not_read_on_the_target_is_not_called(pg, other, tmp_path, extra):
+    function = "CREATE OR REPLACE FUNCTION sqlverify_t.%s(p int) RETURNS int LANGUAGE plpgsql AS $x$ BEGIN %s; " \
+               "RETURN 1; END $x$"
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.t (id int primary key)", "INSERT INTO sqlverify_t.t VALUES (1), (2)",
+                   "CREATE SEQUENCE sqlverify_t.s", "CREATE VIEW sqlverify_t.v AS SELECT id, 1 AS x FROM sqlverify_t.t",
+                   "CREATE VIEW sqlverify_t.v_ok AS SELECT id, 1 AS x FROM sqlverify_t.t"] + \
+                [function % (n, "NULL") for n in list(NOT_READ) + list(READ)]:
+            assert eng.run(st).ok, st
+    for st in ["CREATE SCHEMA sqlverify_u", "CREATE TABLE sqlverify_u.l (w text)",
+               "CREATE FUNCTION sqlverify_u.log_it(w text) RETURNS int LANGUAGE sql AS 'INSERT INTO sqlverify_u.l "
+               "VALUES (w); SELECT 1'"] + [function % (n, "PERFORM nextval('sqlverify_t.s')") for n in ("nächste", '"Log It"')] + \
+            [function % (n, "NULL") for n in ("größe", '"Is Ok"')] + [
+                "CREATE FUNCTION sqlverify_t.step(a int, b int) RETURNS int LANGUAGE sql AS "
+                "'SELECT nextval(''sqlverify_t.s'')::int'",
+                "CREATE AGGREGATE sqlverify_t.agg_w(int) (SFUNC = sqlverify_t.step, STYPE = int, INITCOND = '0')",
+                "CREATE AGGREGATE sqlverify_t.agg_ok(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0')",
+                "CREATE FUNCTION sqlverify_t.abs_c(int) RETURNS int LANGUAGE internal AS 'int4abs'",
+                "CREATE OR REPLACE VIEW sqlverify_t.v AS SELECT id, sqlverify_u.log_it('v') AS x FROM sqlverify_t.t",
+                "CREATE OR REPLACE VIEW sqlverify_t.v_ok AS SELECT id, sqlverify_t.größe(1) AS x FROM sqlverify_t.t"] + \
+            [function % (n, st) for n, (st, _) in NOT_READ.items()] + [function % x for x in READ.items()]:
+        r = other.run(st)
+        assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    objs = {o["name"]: o["verdict_text"] for o in res["objects"]}
+    assert set(READ) | {"v_ok"} <= set(objs) and code == 0, (objs, left)
+    for n, (_, why) in NOT_READ.items():
+        assert n not in objs and why in left[n], (n, objs.get(n), left.get(n))
+    assert "calls sqlverify_u.log_it" in left["v"] and "on the target" in left["v"]
+    assert other.run("SELECT count(*) FROM sqlverify_u.l").rows == [[0]]
+    assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[False]]
+
+
+def test_the_words_of_the_grammar_are_those_of_the_server(pg):
+    from sqlverify import pg_builtins, sources
+    words = {w: c for w, c in pg.run("SELECT word, catcode FROM pg_get_keywords()").rows}
+    assert set(words) <= pg_builtins.KEYWORDS, sorted(set(words) - pg_builtins.KEYWORDS)
+    no_function = {w for w, c in words.items() if c in ("R", "C")}
+    assert no_function <= sources.PG_GRAMMAR, sorted(no_function - sources.PG_GRAMMAR)
+
+
 def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_path, capsys):
     for eng in (pg, other):
         assert eng.run("CREATE TABLE sqlverify_t.t (id int primary key)").ok

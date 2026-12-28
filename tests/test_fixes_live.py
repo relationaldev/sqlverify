@@ -224,7 +224,14 @@ HC_TEXTS = [
     "PACKAGE hc_spec AS v NUMBER := hc_w('spec'); END;",
     "TYPE hc_ty AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
     "TYPE BODY hc_ty AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN hc_log('type'); RETURN x; END; END;",
-    "TYPE hc_tab AS TABLE OF NUMBER"]
+    "TYPE hc_tab AS TABLE OF NUMBER", "SEQUENCE hc_s NOCACHE",
+    # names outside ASCII, in quotes, and like a word of another engine's grammar
+    HC_LOG.replace("hc_log", "hc_prüf", 1), HC_LOG.replace("hc_log", '"Hc Log"', 1),
+    HC_LOG.replace("hc_log", "normalize", 1),
+    "PACKAGE hc_ü AS FUNCTION w(p NUMBER) RETURN NUMBER; END;",
+    "PACKAGE BODY hc_ü AS FUNCTION w(p NUMBER) RETURN NUMBER IS BEGIN hc_log('package ü'); RETURN p; END; END;",
+    "FUNCTION hc_größe(p NUMBER) RETURN NUMBER IS BEGIN RETURN p; END;",
+    "VIEW hc_vu AS SELECT id, amt + hc_ü.w(1) amt FROM hc_t", "VIEW hc_vg AS SELECT id, hc_größe(amt) amt FROM hc_t"]
 HC_FUNCTIONS = {
     "hc_helper": "BEGIN hc_log('helper'); RETURN p; END;", "hc_synonym": "BEGIN hc_syn('synonym'); RETURN p; END;",
     "hc_package": "BEGIN RETURN p + hc_init.v; END;", "hc_initialiser": "BEGIN RETURN p + hc_spec.v; END;",
@@ -233,6 +240,11 @@ HC_FUNCTIONS = {
     "hc_cursor": "c SYS_REFCURSOR; r NUMBER; BEGIN OPEN c FOR 'select hc_w(''cursor'') from dual'; FETCH c INTO r; "
                  "CLOSE c; RETURN p; END;",
     "hc_toggle": "BEGIN --/*\n hc_log('toggle'); --*/\n RETURN p; END;",
+    "hc_umlaut": "BEGIN hc_prüf('umlaut'); RETURN p; END;", "hc_quoted": "BEGIN \"Hc Log\"('quoted'); RETURN p; END;",
+    "hc_word": "BEGIN normalize('word'); RETURN p; END;", "hc_upackage": "BEGIN RETURN hc_ü.w(p); END;",
+    "hc_nextval": "r NUMBER; BEGIN r := hc_s.\"NEXTVAL\"; RETURN p; END;",
+    "hc_dburi": "c CLOB; BEGIN c := DBURITYPE('/' || USER || '/HC_V').getclob(); RETURN p; END;",
+    "hc_letters": "BEGIN RETURN HC_GRÖßE(p); END;",
     "hc_plain": "BEGIN RETURN p; END;",
     "hc_reads": "c SYS_REFCURSOR; r NUMBER; t hc_tab := hc_tab(1); BEGIN SELECT MAX(amt) INTO r FROM hc_t; OPEN c FOR "
                 "SELECT amt FROM hc_vok; CLOSE c; RETURN p; END;"}
@@ -242,6 +254,8 @@ HC_CALLED = {"hc_plain", "hc_reads"}
 def _hc_drop() -> None:
     import oracledb
     for typ, name in [("FUNCTION", n) for n in HC_FUNCTIONS] + [
+            ("VIEW", "hc_vu"), ("VIEW", "hc_vg"), ("PACKAGE", "hc_ü"), ("PROCEDURE", "hc_prüf"), ("PROCEDURE", '"Hc Log"'),
+            ("PROCEDURE", "normalize"), ("FUNCTION", "hc_größe"), ("SEQUENCE", "hc_s"),
             ("VIEW", "hc_v"), ("VIEW", "hc_vok"), ("PACKAGE", "hc_init"), ("PACKAGE", "hc_spec"), ("TYPE", "hc_ty"),
             ("TYPE", "hc_tab"), ("SYNONYM", "hc_syn"), ("FUNCTION", "hc_w"), ("PROCEDURE", "hc_log"),
             ("TABLE", "hc_tv"), ("FUNCTION", "hc_d"), ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
@@ -262,13 +276,15 @@ def hidden(estate: str) -> str:
     assert _oracle(["SELECT object_name FROM user_objects WHERE status <> 'VALID' AND object_name LIKE 'HC%'"]) == [[]]
     if READER:
         user = parse(READER, "NONE").user
-        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_tv", "hc_v", "hc_vok")] +
+        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_tv", "hc_v", "hc_vok", "hc_vu", "hc_vg",
+                                                                          "hc_s")] +
                 ["GRANT EXECUTE ON %s TO %s" % (n, user) for n in list(HC_FUNCTIONS) + ["hc_tab"]])
     eng = connect(parse(estate, "SQLVERIFY_TEST_PG_PASSWORD"))
     for st in ["CREATE TABLE app.hc_t (id int PRIMARY KEY, amt numeric(10,2))", "INSERT INTO app.hc_t VALUES (1, 1.5)",
                "CREATE TABLE app.hc_tv (id int PRIMARY KEY, v numeric)", "INSERT INTO app.hc_tv VALUES (1, 1)",
                "CREATE TABLE app.hc_l (who varchar(40))", "CREATE VIEW app.hc_v AS SELECT id, amt FROM app.hc_t",
-               "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t"] + \
+               "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t", "CREATE VIEW app.hc_vu AS SELECT id, amt FROM "
+               "app.hc_t", "CREATE VIEW app.hc_vg AS SELECT id, amt FROM app.hc_t"] + \
             ["CREATE FUNCTION app.%s(p numeric) RETURNS numeric LANGUAGE sql AS 'SELECT p'" % n for n in HC_FUNCTIONS]:
         r = eng.run(st)
         assert r.ok, r.error
@@ -288,9 +304,12 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
                      "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", out])
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
     assert _oracle(["SELECT who FROM hc_l"]) == [[]], "a call or a read wrote on the source"
+    assert _oracle(["SELECT last_number FROM user_sequences WHERE sequence_name = 'HC_S'"]) == [[(1,)]]
     objs = {o["name"]: o["verdict"] for o in res["objects"]}
     left = {x["name"]: x["reason"] for x in res["left_out"]}
-    assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED, (objs, left)
+    seen = {"hc_letters"} if who == "owner" else set()  # the reader does not see the text of HC_GRÖßE
+    assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED | seen, (objs, left)
+    assert "must not run" in left["hc_vu"] and ("hc_vg" in objs) == (who == "owner"), left
     states = {t["table"]: t for t in res["rows"]["tables"]}
     assert states["hc_t"]["status"] == "identical" and "must not run" in states["hc_tv"]["note"]
     assert objs["hc_vok"] == "SAME ON n" and "must not run" in left["hc_v"] and code == 0
