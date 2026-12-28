@@ -5,11 +5,13 @@ Exit code (the last step of a run that could be made):
     0  no object differs (under the rules in force) unless an entry of the acceptance file accepts it;
     1  at least one object differs and is not accepted; with --exit-on-new, at least one object differs, is not
        accepted, and is NEW, CHANGED or APPEARED since the previous report;
-    2  the run could not be made (set by the command line: a usage or file error, a connection that failed).
+    2  the run could not be made (set by the command line: a usage or file error, a connection that failed, one and
+       the same database on both sides), or it was made and compared nothing (its reports are written).
 Without --accept and --exit-on-new this is the exit code of 0.1.0: 1 when an object differs.
 
-The run is clean for sign-off when no object differs that is not accepted, every object paired on both sides was
-run (no --recheck, --only, --exclude, and both views and functions), and no table changed during the function calls.
+The run is clean for sign-off when something was compared, no object differs that is not accepted, every object paired
+on both sides was run (no --recheck, --only, --exclude, and both views and functions), and no table changed during the
+function calls.
 """
 from __future__ import annotations
 
@@ -38,7 +40,7 @@ def finish(res: dict, s: Any) -> None:
     if s.exit_on_new and "since_last_run" in res:
         rows = {(r["kind"], acceptance.norm_name(r["name"])): r for r in res["since_last_run"]["objects"]}
         counted = [o for o in counted if history.counted_since(rows[(o["kind"], acceptance.norm_name(o["name"]))])]
-    res["exit_code"] = 1 if counted else 0
+    res["exit_code"] = 1 if counted else 2 if nothing_compared(res) else 0
     res["exit_code_meaning"] = exit_meaning(res, s, [o for o in differ if not o.get("accepted")], counted)
     if s.acceptance is not None:
         res["summary"]["accepted"] = sum(bool(o.get("accepted")) for o in objs)
@@ -46,10 +48,27 @@ def finish(res: dict, s: Any) -> None:
     res["signoff"] = summary(res, s, differ, counted)
 
 
+def nothing_compared(res: dict) -> str:
+    """Why the run says nothing, when it compared no object ('' otherwise). Tables held identically on both sides, in
+    schemas without any object to compare or to leave out, are something compared."""
+    if res["objects"]:
+        return ""
+    out, not_run = len(res.get("left_out", [])), len(res.get("not_selected", []))
+    if out or not_run:
+        return "nothing was compared: %d objects were left out and %d were not run" % (out, not_run)
+    if any(t.get("status") == "identical" for t in res.get("rows", {}).get("tables", [])):
+        return ""
+    return "nothing was compared: no view, no routine and no table with the same rows was found on both sides in the " \
+           "schemas read (source: %s; target: %s)" % tuple(
+               ", ".join(res[x].get("schemas") or []) or "none" for x in ("source", "target"))
+
+
 def exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
     """What the exit code says, for the options in force: with --exit-on-new, the differences not accepted that it
     does not count are named by their category in Since the last run (never "nothing differs")."""
     code = res["exit_code"]
+    if code == 2:
+        return nothing_compared(res)
     since = res.get("since_last_run")
     if s.exit_on_new and since is not None:
         if code == 1:
@@ -83,7 +102,7 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
             len(res["not_selected"]), ", ".join(sorted({x["why"].split(":")[0] for x in res["not_selected"]}))))
     if not {"views", "functions"} <= set(res["settings"].get("objects", [])):
         partial.append("only %s were compared (--objects)" % ", ".join(res["settings"]["objects"]))
-    why = []
+    why = [nothing_compared(res)] if nothing_compared(res) else []
     if not_accepted:
         why.append("%d objects differ and are not accepted" % len(not_accepted))
     why += partial

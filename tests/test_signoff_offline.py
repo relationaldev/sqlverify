@@ -649,3 +649,24 @@ def test_without_the_new_options_the_exit_code_and_summary_line_are_those_of_bef
 def test_settings_without_new_options_carry_no_rules() -> None:
     s = runner.Settings()
     assert s.rules is None and s.acceptance is None and s.previous is None and s.recheck is None
+
+
+# ---------------------------------------------------------------- 0.4.1: a run that compared nothing
+
+@pytest.mark.parametrize("extra,why", [
+    ({"left_out": [{"kind": "view", "name": "v", "reason": "only on the source"}]}, "1 objects were left out and 0"),
+    ({"not_selected": [{"kind": "view", "name": "v", "why": "--only: x"}]}, "0 objects were left out and 1"),
+    ({"rows": {"tables": []}}, "no view, no routine and no table with the same rows was found"),
+    ({"rows": {"tables": [{"table": "t", "status": "rows differ"}]}}, "no table with the same rows was found"),
+])
+def test_a_run_that_compared_nothing_is_not_clean_and_ends_with_2(extra: dict, why: str) -> None:
+    res = _res([], **extra)
+    signoff.finish(res, _settings())
+    assert res["exit_code"] == 2 and why in res["exit_code_meaning"]
+    assert res["signoff"]["clean"] is False and why in res["signoff"]["why_not_clean"][0]
+
+
+def test_tables_alone_held_identically_are_something_compared() -> None:
+    res = _res([], rows={"tables": [{"table": "t", "status": "identical"}]})
+    signoff.finish(res, _settings())
+    assert res["exit_code"] == 0 and res["signoff"]["clean"] is True
