@@ -225,6 +225,9 @@ HC_TEXTS = [
     "TYPE hc_ty AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
     "TYPE BODY hc_ty AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN hc_log('type'); RETURN x; END; END;",
     "TYPE hc_tab AS TABLE OF NUMBER", "SEQUENCE hc_s NOCACHE",
+    "TYPE hc_tc AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
+    "TYPE BODY hc_tc AS MEMBER FUNCTION g RETURN NUMBER IS n NUMBER := x; BEGIN RETURN n; END; END;",
+    "TABLE hc_ti (id NUMBER)", "INDEX hc_ix ON hc_ti (hc_d(id))",
     # names outside ASCII, in quotes, and like a word of another engine's grammar
     HC_LOG.replace("hc_log", "hc_prüf", 1), HC_LOG.replace("hc_log", '"Hc Log"', 1),
     HC_LOG.replace("hc_log", "normalize", 1),
@@ -236,6 +239,8 @@ HC_FUNCTIONS = {
     "hc_helper": "BEGIN hc_log('helper'); RETURN p; END;", "hc_synonym": "BEGIN hc_syn('synonym'); RETURN p; END;",
     "hc_package": "BEGIN RETURN p + hc_init.v; END;", "hc_initialiser": "BEGIN RETURN p + hc_spec.v; END;",
     "hc_type": "v hc_ty := hc_ty(p); BEGIN RETURN v.g(); END;",
+    "hc_calmtype": "v hc_tc := hc_tc(p); BEGIN RETURN v.g(); END;",
+    "hc_index": "BEGIN INSERT INTO hc_ti VALUES (p); RETURN p; END;",
     "hc_view": "r NUMBER; BEGIN SELECT MAX(amt) INTO r FROM hc_v; RETURN p; END;",
     "hc_cursor": "c SYS_REFCURSOR; r NUMBER; BEGIN OPEN c FOR 'select hc_w(''cursor'') from dual'; FETCH c INTO r; "
                  "CLOSE c; RETURN p; END;",
@@ -258,7 +263,7 @@ def _hc_drop() -> None:
             ("PROCEDURE", "normalize"), ("FUNCTION", "hc_größe"), ("SEQUENCE", "hc_s"),
             ("VIEW", "hc_v"), ("VIEW", "hc_vok"), ("PACKAGE", "hc_init"), ("PACKAGE", "hc_spec"), ("TYPE", "hc_ty"),
             ("TYPE", "hc_tab"), ("SYNONYM", "hc_syn"), ("FUNCTION", "hc_w"), ("PROCEDURE", "hc_log"),
-            ("TABLE", "hc_tv"), ("FUNCTION", "hc_d"), ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
+            ("TYPE", "hc_tc"), ("TABLE", "hc_ti"), ("TABLE", "hc_tv"), ("FUNCTION", "hc_d"), ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
         try:
             _oracle(["DROP %s %s%s" % (typ, name, " PURGE" if typ == "TABLE" else "")])
         except oracledb.DatabaseError:
@@ -280,7 +285,7 @@ def hidden(estate: str) -> str:
                                                                           "hc_s")] +
                 ["GRANT EXECUTE ON %s TO %s" % (n, user) for n in list(HC_FUNCTIONS) + ["hc_tab"]])
     eng = connect(parse(estate, "SQLVERIFY_TEST_PG_PASSWORD"))
-    for st in ["CREATE TABLE app.hc_t (id int PRIMARY KEY, amt numeric(10,2))", "INSERT INTO app.hc_t VALUES (1, 1.5)",
+    for st in ["CREATE TABLE app.hc_ti (id numeric)", "CREATE TABLE app.hc_t (id int PRIMARY KEY, amt numeric(10,2))", "INSERT INTO app.hc_t VALUES (1, 1.5)",
                "CREATE TABLE app.hc_tv (id int PRIMARY KEY, v numeric)", "INSERT INTO app.hc_tv VALUES (1, 1)",
                "CREATE TABLE app.hc_l (who varchar(40))", "CREATE VIEW app.hc_v AS SELECT id, amt FROM app.hc_t",
                "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t", "CREATE VIEW app.hc_vu AS SELECT id, amt FROM "
@@ -307,7 +312,7 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
     assert _oracle(["SELECT last_number FROM user_sequences WHERE sequence_name = 'HC_S'"]) == [[(1,)]]
     objs = {o["name"]: o["verdict"] for o in res["objects"]}
     left = {x["name"]: x["reason"] for x in res["left_out"]}
-    seen = {"hc_letters"} if who == "owner" else set()  # the reader does not see the text of HC_GRÖßE
+    seen = {"hc_letters", "hc_calmtype"} if who == "owner" else set()  # the reader does not see the text of HC_GRÖßE, nor HC_TC's body
     assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED | seen, (objs, left)
     assert "must not run" in left["hc_vu"] and ("hc_vg" in objs) == (who == "owner"), left
     states = {t["table"]: t for t in res["rows"]["tables"]}
@@ -315,3 +320,39 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
     assert objs["hc_vok"] == "SAME ON n" and "must not run" in left["hc_v"] and code == 0
     word = "autonomous transaction" if who == "owner" else "whose text this account cannot see"
     assert word in left["hc_helper"] and "dynamic SQL" in left["hc_cursor"], left
+
+
+def _hc_run(who: str, target: str, out: str, *extra: str) -> tuple[set, dict]:
+    """The hc_ functions compared, and the reason of each one left out."""
+    source, env = (ORA, "SQLVERIFY_TEST_ORA_PASSWORD") if who == "owner" else \
+        (READER.split("?")[0] + "?schema=" + parse(ORA, "NONE").user.upper(), "SQLVERIFY_TEST_ORA_READER_PASSWORD")
+    cli.main(["--source", source, "--target", target, "--source-password-env", env, "--target-password-env",
+              "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", out, *extra])
+    res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
+    return {o["name"] for o in res["objects"]}, {x["name"]: x["reason"] for x in res["left_out"]}
+
+
+@pytest.mark.skipif(not READER, reason="SQLVERIFY_TEST_ORA_READER not set")
+def test_a_body_whose_dependencies_the_account_cannot_see_is_unknown_until_a_grant_shows_them(
+        hidden: str, tmp_path: os.PathLike) -> None:
+    """ALL_DEPENDENCIES lists nothing of a body to an account with EXECUTE and DEBUG on its type."""
+    app, user = parse(ORA, "NONE").user, parse(READER, "NONE").user
+    _oracle(["GRANT EXECUTE, DEBUG ON %s TO %s" % (t, user) for t in ("hc_ty", "hc_tc")])
+    try:
+        objs, left = _hc_run("reader", hidden, os.path.join(str(tmp_path), "a"))
+        assert not objs & {"hc_type", "hc_calmtype"} and "DEBUG ANY PROCEDURE ON SCHEMA" in left["hc_calmtype"], left
+        _oracle(["GRANT DEBUG ANY PROCEDURE ON SCHEMA %s TO %s" % (app, user)])
+        objs, left = _hc_run("reader", hidden, os.path.join(str(tmp_path), "b"))
+        assert "hc_calmtype" in objs and "autonomous transaction" in left["hc_type"], (objs, left)
+    finally:
+        try:
+            _oracle(["REVOKE DEBUG ANY PROCEDURE ON SCHEMA %s FROM %s" % (app, user)])
+        finally:
+            _oracle(["REVOKE EXECUTE, DEBUG ON %s FROM %s" % (t, user) for t in ("hc_ty", "hc_tc")])
+    assert _oracle(["SELECT who FROM hc_l"]) == [[]]
+
+
+def test_a_table_with_an_index_on_a_function_that_writes_is_not_written(hidden: str, tmp_path: os.PathLike) -> None:
+    objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "c"), "--compare-effects", "--source-is-a-copy")
+    assert "hc_index" not in objs and "autonomous transaction" in left["hc_index"], left
+    assert _oracle(["SELECT who FROM hc_l"]) == [[]]

@@ -322,6 +322,13 @@ class Reacher:
                 tables.append(k)
                 if self.eng.engine == "postgres":
                     forbidden += ["%s (%s)" % (x, label) for x in self.resolver.on_write(k)]
+                unread = getattr(self.cat, "unread", None)
+                for ix, expression in unread.indexes.get(k, []) if unread is not None else []:
+                    lab = "index %s on %s.%s" % (ix, *k)
+                    if lab not in done_trig:
+                        done_trig.add(lab)
+                        texts.append((lab, expression))
+                        texts[:] = self._closure(texts)
                 fired = fires[k] if (fires is not None and own_text and k in fires) else self.triggers.get(k, [])
                 for x in fired:
                     lab = "trigger %s.%s on %s" % (x.schema, x.name, "%s.%s" % k)

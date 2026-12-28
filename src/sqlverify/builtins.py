@@ -102,6 +102,7 @@ _NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "J
              "MLE MODULE", "MLE ENVIRONMENT")
 _CODE = ("FUNCTION", "PROCEDURE", "PACKAGE", "TYPE")  # code that a unit's text may name, followed (`Unread.uses`)
 _UNKNOWN = "what it does is unknown"
+_GRANTS = "GRANT DEBUG ANY PROCEDURE ON SCHEMA %s, or GRANT READ ON SYS.DBA_OBJECTS,"
 
 
 @dataclass
@@ -116,6 +117,8 @@ class Unread:
     synonyms: dict = field(default_factory=dict)  # (owner, name) -> (owner, name, database link)
     methods: dict = field(default_factory=dict)  # (owner, type name) -> the number of its methods
     texts: dict = field(default_factory=dict)  # (owner, name, type) -> its text, as far as the account sees it
+    indexes: dict = field(default_factory=dict)  # (schema, table), lower case -> [(index, its expression)] that call code
+    errors: set = field(default_factory=set)  # (owner, name, type) of what did not compile, by ALL_ERRORS
     _named: dict = field(default_factory=dict)
 
     def why(self, owner: str, name: str, typ: str, link: str = "", hops: int = 0) -> str:
@@ -160,12 +163,14 @@ class Unread:
     def _text(self, owner: str, name: str, typ: str, what: str) -> str:
         if not self.texts.get((owner, name, typ), "").strip():
             return "calls or reads %s, whose text this account cannot see: %s" % (what, _UNKNOWN)
-        if owner in self.whole:
+        valid = self.objects.get((owner, name), {}).get(typ, "VALID") == "VALID"
+        if owner in self.whole and (valid or (owner, name, typ) not in self.errors):
             return ""
-        if (owner, name, typ) not in self.refs:
-            return "calls or reads %s, of which this account cannot see what it uses: %s" % (what, _UNKNOWN)
-        if self.objects.get((owner, name), {}).get(typ, "VALID") != "VALID":  # its dependencies are not complete
+        if not valid:  # its dependencies are not complete
             return "calls or reads %s, which is not valid, so that what it uses cannot be told: %s" % (what, _UNKNOWN)
+        if (owner, name, typ) not in self.refs:
+            return "calls or reads %s, of which this account cannot see what it uses (%s shows it): %s" % (
+                what, _GRANTS % owner, _UNKNOWN)
         return ""
 
     def _synonym(self, owner: str, name: str, shown: str, hops: int) -> str:
@@ -183,6 +188,24 @@ class Unread:
             if w:
                 return w
         return ""
+
+    def add_named(self, key: tuple, found: dict) -> None:
+        """What a unit uses of which ALL_DEPENDENCIES shows this account nothing (the body of a package or type, a
+        type's specification, a trigger), by the names in its text; found: (owner, name) -> the types of the object of
+        that name, by DBA_OBJECTS, which names every object. A name in its own schema comes before a public synonym;
+        a variable of an object's name counts as the object. What a named object holds without the text naming it (the
+        type of a column) is that of the object itself."""
+        got = self.refs.setdefault(key, [])
+        for s in call_sites(self.texts[key]):
+            up = tuple(p.upper() for p in s.parts)
+            for own, name in [(key[0].upper(), up[0])] + ([up[:2]] if len(up) > 1 else []) + [("PUBLIC", up[0])]:
+                types = found.get((own, name), ())
+                got += [(own, n, t, "") for n, t in sorted(types) if t != "SEQUENCE" and (own, n, t, "") not in got
+                        and (own, n) != key[:2]]
+                if types:
+                    break
+        for own, name, typ, _ in got:  # grows
+            got += [r for r in self.refs.get((own, name, typ), []) if r[2] == "TYPE" and r not in got]
 
     def leads_to(self, name: str) -> tuple[str, str] | None:
         """The object of a schema read that a synonym (its lower-case name) leads to, lower case; None otherwise."""
@@ -379,6 +402,8 @@ class Resolver:
                 return self.supplied(b, parts[2] if len(parts) > 2 else None, shown)
             if len(parts) == 2 and nxt in ("(", ";"):
                 return self.standalone(b, "%s.%s" % (a, b), shown)
+            if len(parts) > 2 and nxt in ("(", ";"):
+                return self.supplied(b, parts[2], shown)
             return None  # a table or view of SYS (DUAL), read
         if self.is_supplied_package(a):
             return self.supplied(a, b, shown)

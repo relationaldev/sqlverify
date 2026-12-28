@@ -482,10 +482,37 @@ class OracleEngine(Engine):
         r = self.run("SELECT owner, table_name, data_default FROM all_tab_cols WHERE owner IN %s AND virtual_column = "
                      "'YES' AND user_generated = 'YES'" % sin)
         _need(r)
-        for own, name, text in r.rows:
+        code = [(own, name, "TABLE", text) for own, name, text in r.rows]
+        # the function an index computes runs with every row that is written
+        r = self.run("SELECT table_owner, table_name, index_owner, index_name, column_expression FROM "
+                     "all_ind_expressions WHERE table_owner IN %s ORDER BY 1, 2, 3, 4, column_position" % sin)
+        _need(r)
+        for town, tab, own, name, text in r.rows:
+            code.append((own, name, "INDEX", text))
+            un.indexes.setdefault((town.lower(), tab.lower()), []).append(("%s.%s" % (own, name), text or ""))
+        for own, name, kind_of, text in code:
             for to in re.findall(r'"([^"]+)"\."([^"]+)"(?=\s*[(.])', text or ""):
                 typ = [t for t in ("PACKAGE", "TYPE") if t in un.objects.get(to, {})] or ["FUNCTION"]
-                un.refs.setdefault((own, name, "TABLE"), []).append((*to, typ[0], ""))
+                un.refs.setdefault((own, name, kind_of), []).append((*to, typ[0], ""))
+        r = self.run("SELECT owner, type_name, methods FROM all_types WHERE owner IS NOT NULL")
+        _need(r)
+        un.methods = {(own, name): _i(m) or 0 for own, name, m in r.rows}
+        # a body that is not seen is known not to exist in the account's own schema, and with DEBUG ANY PROCEDURE
+        r = self.run("SELECT USER FROM dual")
+        _need(r)
+        un.whole.add(r.rows[0][0])
+        r = self.run("SELECT COUNT(*) FROM session_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        if r.ok and _i(r.rows[0][0]):
+            un.whole |= un.read
+        r = self.run("SELECT schema FROM session_schema_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        if r.ok:  # a view of Oracle 23ai and later
+            un.whole |= {x[0] for x in r.rows}
+        un.texts = {k: "".join(v) for k, v in src.items()}
+        un.texts.update({(v.schema, v.name, "VIEW"): v.text for v in cat.views.values()})
+        r = self.run("SELECT DISTINCT owner, name, type FROM all_errors WHERE owner IN %s AND attribute = 'ERROR'" % sin)
+        _need(r)
+        un.errors = {tuple(x) for x in r.rows}
+        self._bodies(un)
         # the synonyms the code names (one may lead to another), and what each leads to
         todo = {x[1] for rs in un.refs.values() for x in rs if x[2] == "SYNONYM" and x[0] not in un.maintained}
         done: set = set()
@@ -507,22 +534,37 @@ class OracleEngine(Engine):
                     for own, name, typ, st in r.rows:
                         un.objects.setdefault((own, name), {})[typ] = st
             todo |= {t[1] for t in un.synonyms.values() if "SYNONYM" in un.objects.get((t[0], t[1]), {})}
-        r = self.run("SELECT owner, type_name, methods FROM all_types WHERE owner IS NOT NULL")
-        _need(r)
-        un.methods = {(own, name): _i(m) or 0 for own, name, m in r.rows}
-        # a body that is not seen is known not to exist in the account's own schema, and with DEBUG ANY PROCEDURE
-        r = self.run("SELECT USER FROM dual")
-        _need(r)
-        un.whole.add(r.rows[0][0])
-        r = self.run("SELECT COUNT(*) FROM session_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
-        if r.ok and _i(r.rows[0][0]):
-            un.whole |= un.read
-        r = self.run("SELECT schema FROM session_schema_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
-        if r.ok:  # a view of Oracle 23ai and later
-            un.whole |= {x[0] for x in r.rows}
-        un.texts = {k: "".join(v) for k, v in src.items()}
-        un.texts.update({(v.schema, v.name, "VIEW"): v.text for v in cat.views.values()})
+        # code of Oracle's that this account may not execute is in no list of what it sees; the code read may use it
+        for rs in un.refs.values():
+            for own, name, typ, _ in rs:
+                if own in un.maintained and typ == "PACKAGE":
+                    cat.supplied.packages.setdefault(name.lower(), own)
+        for (own, syn), (town, tname, link) in un.synonyms.items():
+            if own == "PUBLIC" and town in un.maintained and not link and (town, tname) not in un.objects:
+                cat.supplied.packages.setdefault(syn.lower(), town)
+                cat.supplied.standalone.setdefault(syn.lower(), "%s.%s" % (town, tname))
         cat.unread = un
+
+    def _bodies(self, un: Any) -> None:
+        """What the bodies of packages and types, the specifications of types, and triggers use where ALL_DEPENDENCIES
+        lists nothing of them to this account: the names in their texts, asked of DBA_OBJECTS (`Unread.add_named`).
+        Without that view they stay without an entry, which leaves out what uses them."""
+        from ..plsql import call_sites
+        keys = [k for k in sorted(un.texts) if k[2] in ("PACKAGE BODY", "TYPE", "TYPE BODY", "TRIGGER") and
+                k not in un.refs and k[0] not in un.whole]
+        if not keys or not self.run("SELECT COUNT(*) FROM sys.dba_objects WHERE ROWNUM < 2").ok:
+            return
+        names = sorted({p.upper() for k in keys for s in call_sites(un.texts[k]) for p in s.parts[:2]})
+        found: dict[tuple, set] = {}
+        for i in range(0, len(names), 500):
+            r = self.run("SELECT DISTINCT owner, object_name, object_type FROM sys.dba_objects WHERE UPPER(object_name) "
+                         "IN (%s) AND object_type NOT LIKE '% BODY' AND object_type NOT LIKE '% PARTITION'".replace(
+                             "%s", ", ".join(self.string_literal(n) for n in names[i:i + 500])))
+            _need(r)
+            for own, name, typ in r.rows:
+                found.setdefault((own.upper(), name.upper()), set()).add((name, typ))
+        for k in keys:
+            un.add_named(k, found)
 
     def _packages(self, cat: Catalog, sin: str, src: dict) -> None:
         """The packages of the schemas: texts, states, public routines and their arguments, all from the catalog

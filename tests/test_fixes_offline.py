@@ -424,6 +424,86 @@ def test_in_its_own_schema_a_package_without_a_body_is_known_to_have_none() -> N
     assert _reasons_of(_seen(*args), "f")
 
 
+def _bodied(inner: str, found: list | None, **more: Any) -> tuple[Catalog, list]:
+    """F calls a method of the type TB, whose body is `inner`: the text is seen, and ALL_DEPENDENCIES shows nothing of
+    the body, as to an account with EXECUTE and DEBUG on TB. found: the rows of DBA_OBJECTS; None: it cannot be read."""
+    from sqlverify.engines.base import Result
+    from sqlverify.engines.oracle import OracleEngine
+    f = "FUNCTION f RETURN NUMBER IS BEGIN RETURN tb(1).m(); END;"
+    spec = "TYPE tb AS OBJECT (a NUMBER, MEMBER FUNCTION m RETURN NUMBER)"
+    body = "TYPE BODY tb AS MEMBER FUNCTION m RETURN NUMBER IS n NUMBER; BEGIN %s RETURN 1; END; END;" % inner
+    cat = _seen({"F": f}, {("F", "FUNCTION"): [("TB", "TYPE")]}, {"F": ["FUNCTION"], "TB": ["TYPE", "TYPE BODY"]},
+                methods={("APP", "TB"): 1}, **more)
+    cat.supplied = builtins.Supplied(known=True, users={"sys"}, others={"oth"})
+    cat.units["tb"] = spec + "\n" + body
+    cat.unread.texts.update({("APP", "TB", "TYPE"): spec, ("APP", "TB", "TYPE BODY"): body})
+    eng, asked = object.__new__(OracleEngine), []
+
+    def run(sql: str, *a: Any, **k: Any) -> Result:
+        asked.append(sql)
+        return Result(False, error="ORA-00942") if found is None else Result(
+            True, rows=[[1]] if "COUNT(*)" in sql else [list(x) for x in found])
+    eng.run = run  # type: ignore[method-assign]
+    eng._bodies(cat.unread)
+    return cat, asked
+
+
+HID, FAR = ("APP", "HID", "FUNCTION"), ("OTH", "FAR", "FUNCTION")
+
+
+@pytest.mark.parametrize("inner,found,words", [
+    ("n := hid('x');", [HID], "the function APP.HID, whose text this account cannot see"),
+    ("n := hid;", [HID], "the function APP.HID, whose text"), ("n := app.hid('x');", [HID], "the function APP.HID"),
+    ('n := "HID"(1);', [HID], "the function APP.HID"), ("SELECT hid(1) INTO n FROM dual;", [HID], "APP.HID"),
+    ("SELECT a INTO n FROM hidv;", [("APP", "HIDV", "VIEW")], "the view APP.HIDV, whose text"),
+    ("n := hidk.v;", [("APP", "HIDK", "PACKAGE")], "calls APP.HIDK, which this account cannot see"),
+    ("n := oth.far(1);", [FAR], "calls OTH.FAR in the schema OTH, which is not read"),
+    ("n := syn(1);", [("APP", "SYN", "SYNONYM")], "the synonym APP.SYN, of which this account cannot see"),
+    ("n := pub(1);", [("PUBLIC", "PUB", "SYNONYM")], "the synonym PUBLIC.PUB, of which this account"),
+    ("n := 2;", None, "cannot see what it uses (GRANT DEBUG ANY PROCEDURE ON SCHEMA APP, or GRANT READ ON "
+                      "SYS.DBA_OBJECTS, shows it)"),
+])
+def test_what_a_body_uses_is_asked_of_every_object_when_the_dependencies_are_not_shown(
+        inner: str, found: list | None, words: str) -> None:
+    got = _reasons_of(_bodied(inner, found)[0], "f")
+    assert any(words in r for r in got), got
+
+
+def test_a_body_that_names_nothing_hidden_is_followed() -> None:
+    assert _reasons_of(_bodied("n := 2;", [])[0], "f") == []
+    far = [("OTH", "N", "FUNCTION"), ("APP", "S", "SEQUENCE")]  # another schema's N is not what a bare n names
+    assert _reasons_of(_bodied("n := UPPER(2);", far)[0], "f") == []
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_body_that_does_not_compile_is_unknown_and_one_that_waits_to_be_compiled_is_not(own: bool) -> None:
+    key = ("APP", "TB", "TYPE BODY")
+    for errors in (set(), {key}):
+        cat = _bodied("n := nosuch(1);", [], own=own, errors=errors)[0]
+        cat.unread.objects[("APP", "TB")]["TYPE BODY"] = "INVALID"
+        got = _reasons_of(cat, "f")
+        assert any("is not valid" in r for r in got) == (not own or bool(errors)), (own, errors, got)
+
+
+def test_a_package_of_oracle_that_the_account_may_not_execute_is_still_a_package() -> None:
+    """HID may run DBMS_PIPE and the reading account may not, so no view shows it the package."""
+    from sqlverify.engines.base import Result
+    from sqlverify.engines.oracle import OracleEngine
+    rows = {"all_dependencies": [["APP", "F", "FUNCTION", "PUBLIC", "DBMS_PIPE", "SYNONYM", None],
+                                 ["APP", "G", "FUNCTION", "SYS", "DBMS_ALERT", "PACKAGE", None]],
+            "all_synonyms": [["PUBLIC", "DBMS_PIPE", "SYS", "DBMS_PIPE", None]], "FROM dual": [["APP"]],
+            "session_privs": [[0]]}
+    eng = object.__new__(OracleEngine)
+    eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
+        True, rows=next((v for n, v in rows.items() if n in sql), []))
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS n NUMBER; BEGIN n := dbms_pipe.send_message('x'); RETURN 1; END;",
+                      "g": "FUNCTION g RETURN NUMBER IS BEGIN sys.dbms_alert.signal('x', 'y'); RETURN 1; END;"})
+    cat.supplied = builtins.Supplied(known=True, users={"sys"})
+    eng._unread(cat, "('APP')", {("APP", n.upper(), "FUNCTION"): [t] for n, t in cat.units.items()})
+    assert any("DBMS_PIPE, an Oracle package whose calls act outside" in r for r in _reasons_of(cat, "f"))
+    assert any("DBMS_ALERT, an Oracle package whose calls act outside" in r for r in _reasons_of(cat, "g"))
+
+
 def test_a_view_that_runs_what_must_not_run_is_not_read_nor_the_function_that_reads_it() -> None:
     w = "FUNCTION w(p NUMBER) RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO l VALUES (p); COMMIT; END;"
     texts = {"W": w, "F": "FUNCTION f RETURN NUMBER IS BEGIN SELECT MAX(a) INTO x FROM v_on; RETURN x; END;",
