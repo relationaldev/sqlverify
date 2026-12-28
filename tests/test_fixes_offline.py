@@ -5,6 +5,7 @@ are built here by hand."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -657,3 +658,162 @@ def test_a_package_routine_is_not_charged_with_what_another_routine_of_the_packa
     assert any("this account cannot see" in x for x in got["both"]), got
     cat.unread.refs[("APP", "PK", "PACKAGE BODY")].append(("APP", "T_X", "TYPE", ""))  # named nowhere in the package
     assert any("T_X" in x for x in r.read(parts["add_row"], "app", ("own", pk.key, "add_row", parts["add_row"]))["forbidden"])
+
+
+# ---------------------------------------------------------------- between any two tokens: nothing, blanks, line ends, comments
+
+_GAPS = [" ", "\n", "\t", "\r\n", "/**/", " /* a 'b' */ ", " -- c\n", " /* a /* b */ c */ "]
+
+
+def _spellings(tokens: list[str]) -> list[str]:
+    """A statement of these tokens written with nothing between two tokens (where they do not grow together), with one
+    kind of gap between all of them, and with each kind of gap at each single place."""
+    def grows(a: str, b: str) -> bool:
+        word = r"[\w$\x80-\U0010ffff]"
+        return bool(re.search(word + r"\Z", a) and re.match(word, b) or a[-1] == b[0] and b[0] in "\"':" or
+                    re.search(r"[!@+]\Z", a) and re.match(r"[!@+-]", b))
+    tight = [" " if grows(a, b) else "" for a, b in zip(tokens, tokens[1:])]
+
+    def write(gaps: list[str]) -> str:
+        return tokens[0] + "".join(g + t for g, t in zip(gaps, tokens[1:]))
+    return [write(tight)] + [write([g] * len(tight)) for g in _GAPS] + \
+        [write(tight[:i] + [g] + tight[i + 1:]) for i in range(len(tight)) for g in _GAPS]
+
+
+@pytest.mark.parametrize("statement,why", [
+    ("copy app . t to '/tmp/x'", "COPY"), ("copy ( select 1 ) to '/tmp/x'", "COPY"),
+    ("copy binary app . t to '/tmp/x'", "COPY"), ("copy ( ( values ( 1 ) ) ) to program 'x'", "COPY"),
+    ('copy "Log|T" ( id ) to \'/tmp/x\'', "COPY"), ("copy at to '/tmp/x'", "COPY"), ("copy between to '/tmp/x'", "COPY"),
+    ("copy größe to '/tmp/x'", "COPY"), ("copy app . t from '/tmp/x'", "COPY"),
+    ("execute function", "dynamic SQL"), ("execute procedure", "dynamic SQL"), ('execute "function" into p', "dynamic SQL"),
+    ("execute function using p", "dynamic SQL"), ("execute 'select 1' ", "dynamic SQL"),
+    ("do 'x'", "DO block"), ("do language plpgsql 'x'", "DO block"),
+    ("perform dblink_exec ( 'x' , 'y' )", "dblink"), ("perform nextval ( 's' )", "a sequence"),
+    ("perform ( 's' :: regclass ) . nextval", "a sequence"), ("select * from app . t ; copy t to '/x'", "COPY")])
+def test_a_statement_is_read_however_its_tokens_are_spaced(statement: str, why: str) -> None:
+    tokens = [t.replace("|", " ") for t in statement.split()]
+    if tokens[-1] == "1'":  # a string with a blank
+        tokens = ["execute", "'select 1'"]
+    missed = []
+    for s in _spellings(tokens):
+        for body in ("begin %s; return 1; end", "begin/**/%s;end", "declare function text; begin if p > 1 then %s; end if; end",
+                     "begin perform 1;%s;end", "<<a>>begin loop\n%s; end loop; end"):
+            if not any(why in r for r in sources.direct_reasons(body % s, "postgres")):
+                missed.append(body % s)
+    assert not missed, (len(missed), missed[:5])
+
+
+@pytest.mark.parametrize("statement", [
+    "select copy . id from app . t as copy where copy . id = p", "p := case when p > 1 then copy else 2 end",
+    "p := case when p > 1 then copy at time zone 'UTC' else 2 end", "copy := 1", "perform app . harmless ( p )"])
+def test_its_twin_says_nothing_however_its_tokens_are_spaced(statement: str) -> None:
+    for s in _spellings(statement.split()):
+        assert sources.direct_reasons("begin %s; return 1; end" % s, "postgres") == [], s
+
+
+# ---------------------------------------------------------------- what runs without a call by its name (PostgreSQL)
+
+def _with_hidden(units: dict, *places: tuple, views: dict | None = None) -> Catalog:
+    from sqlverify.engines.base import Hidden
+    cat = _tcat(units, views)
+    cat.hidden = [Hidden(what, text, **more) for what, text, more in places]
+    return cat
+
+
+_LOG_T = ("the check of the type app.Log T", "select (util.log_it('x'::text));", {"names": {"log t", "holds"}})
+
+
+@pytest.mark.parametrize("target", [True, False])
+def test_a_cast_to_a_type_whose_check_is_not_read_is_never_called(target: bool) -> None:
+    from sqlverify import pg_builtins
+    bodies = [s for toks in (["perform", "p", "::", "app", ".", '"Log T"'], ["perform", "app", ".", '"Log T"', "'1'"],
+                             ["perform", "cast", "(", "p", "as", "app", ".", '"Log T"', "[", "]", ")"],
+                             ["perform", "1", "from", "app", ".", "holds"]) for s in _spellings(toks)]
+    units = {"f%d" % i: "begin %s; end" % s for i, s in enumerate(bodies)}
+    twins = {"g1": "begin perform p::app.\"Log\"; end", "g2": "begin perform 'Log T', 1; end", "g3": "select 1 -- \"Log T\""}
+    got = pg_builtins.unit_reasons(_with_hidden({**units, **twins}, _LOG_T), target=target)
+    for n in units:
+        assert any("the check of the type app.Log T" in x and "util.log_it" in x for x in got[n]), (units[n], got[n])
+    for n in twins:
+        assert got[n] == [], (n, got[n])
+
+
+def test_places_whose_code_is_harmless_or_the_applications_own_change_nothing() -> None:
+    from sqlverify import pg_builtins
+    cat = _with_hidden({"ok": "select $1 > 0", "f": "select 1::app.d, 1 !!! 2", "moves": "select nextval('s') > 0"},
+                       ("the check of the type app.d", "select ((VALUE > 0)); select app.ok();", {"names": {"d"}}),
+                       ("the operator app.!!!", "select app.ok();", {"symbol": "!!!"}))
+    assert pg_builtins.unit_reasons(cat, target=True)["f"] == []
+    cat.hidden[1].text, cat.runs_when_read = "select app.moves();", None  # the application's own, which takes a value
+    got = pg_builtins.unit_reasons(cat, target=True)["f"]
+    assert len(got) == 1 and "the operator app.!!!" in got[0] and "a sequence" in got[0], got
+
+
+@pytest.mark.parametrize("text,runs", [
+    ("select 1 !!! 2", True), ("select 1!!!2", True), ("select 1 operator(app.!!!) 2", True), ("select 1 /**/!!!-- x\n 2", True),
+    ("select 1 !! 2", False), ("select '!!!'", False), ('select "!!!" from app.t', False), ("select 1 -- !!!", False)])
+def test_an_operator_is_found_by_its_sign(text: str, runs: bool) -> None:
+    from sqlverify import pg_builtins
+    cat = _with_hidden({"f": text}, ("the operator app.!!!", "select util.log_it();", {"symbol": "!!!"}))
+    assert bool(pg_builtins.unit_reasons(cat, target=True)["f"]) is runs
+
+
+def test_a_routine_is_judged_by_its_parameters_too_and_a_view_and_a_type_by_what_they_hold() -> None:
+    from sqlverify import pg_builtins
+    cat = _with_hidden({"f": "select 1", "g": "select app.f(1)", "h": "select 1 from app.v", "k": "select 1"},
+                       ("a parameter's default of app.f", "select (util.log_it(1));",
+                        {"names": {"f"}, "routines": {("app", "f")}}), _LOG_T,
+                       ("the check of the type app.outer", "select (VALUE::app.\"Log T\");", {"names": {"outer"}}),
+                       views={"v": "select x::app.outer from app.t", "w": "select x from app.t"})
+    got = pg_builtins.unit_reasons(cat, target=True)
+    assert "a parameter's default of app.f" in got["f"][0] and got["k"] == []
+    assert "a parameter's default of app.f" in got["g"][0]
+    assert set(pg_builtins.views_that_run(cat)) == {"v"} and "Log T" in pg_builtins.views_that_run(cat)["v"]
+    assert "reads the view v" in pg_builtins.reads_views(cat, "postgres")["h"][0]
+
+
+def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs() -> None:
+    from sqlverify import pg_builtins
+    cat = _with_hidden({"next_id": "select nextval('app.s')"},
+                       ("the constraint c of the table app.t", "select (util.log_it(a));", {"tables": {("app", "t")}, "when": "write"}),
+                       ("the default of the column id of the table app.u", "select (nextval('app.s'::regclass));",
+                        {"tables": {("app", "u")}, "when": "write"}),
+                       ("the default of the column id of the table app.w", "select (app.next_id());",
+                        {"tables": {("app", "w")}, "when": "write"}),
+                       ("the row policy p of the table app.r", "select (util.log_it(a));",
+                        {"tables": {("app", "r")}, "names": {"r"}, "when": "read"}))
+    res = pg_builtins.Resolver(cat, target=True)
+    assert "the constraint c" in res.on_write(("app", "t"))[0]
+    assert res.on_write(("app", "u")) == [] and res.on_write(("app", "w")) == []  # ordinary: the table's own numbers
+    assert res.reasons("select a from app.t") == [] and "the row policy p" in res.reasons("select a from app.r")[0]
+    assert pg_builtins.table_runs(cat, ("app", "t")) == "" and "util.log_it" in pg_builtins.table_runs(cat, ("app", "r"))
+
+
+@pytest.mark.parametrize("text,name", [
+    ("select (1).w1", "w1"), ("select ($1) . \"w1\"", "w1"), ("select $1.w1", "w1"), ("select (array[1])[1].w1", "w1"),
+    ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", "")])
+def test_a_function_called_as_a_field_of_an_expression_is_a_call(text: str, name: str) -> None:
+    from sqlverify import pg_builtins
+    cat = _tcat({"w1": "select util.log_it('x')", "f": text})
+    got = functions.closure(cat, "postgres", pg_builtins.unit_reasons(cat, target=True))["f"]
+    assert bool(got) is bool(name) and name in " ".join(got), got
+
+
+@pytest.mark.parametrize("units,runs", [
+    ({"f": "set local search_path = util, app; select helper(1)"}, True),
+    ({"f": "select helper(1)", "g": "select set_config('search_path', 'util', true)"}, True),
+    ({"f": "select helper(1)", "g": "select set_config('timezone', 'UTC', true)"}, False)])
+def test_a_search_path_set_in_a_text_may_lead_a_name_to_a_schema_not_read(units: dict, runs: bool) -> None:
+    from sqlverify import pg_builtins
+    got = pg_builtins.unit_reasons(_tcat({"helper": "select 1", **units}), target=True)["f"]
+    assert any("util.helper" in x for x in got) is runs, got
+
+
+def test_a_routine_that_runs_a_statement_given_to_it_as_text_is_not_called_on_a_target() -> None:
+    from sqlverify import pg_builtins
+    names = ["query_to_xml", "table_to_xml", "pg_input_is_valid", "ts_stat", "crosstab"]
+    cat = _tcat({"u_" + n: "select %s('x', 'y')" % n for n in names}, **{n: [("pg_catalog", "")] for n in names})
+    cat.steady_routines |= {("pg_catalog", n) for n in names}  # PostgreSQL declares them STABLE
+    got = pg_builtins.unit_reasons(cat, target=True)
+    assert all(any("that a text given to it names" in x for x in got["u_" + n])
+               for n in names), got

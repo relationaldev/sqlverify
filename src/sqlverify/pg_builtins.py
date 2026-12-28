@@ -34,7 +34,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, Units, _closing, _unq, clean, split_args
+from .sources import (ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing, _search_path,
+                      _unq, clean, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -207,6 +208,14 @@ _NOT_UNDONE = re.compile(r"pg_stat_|setseed")
 _READS = frozenset("bernoulli currval lastval pg_blocking_pids pg_database_size pg_indexes_size pg_is_in_recovery "
                    "pg_partition_ancestors pg_partition_tree pg_relation_size pg_sequence_last_value pg_table_size "
                    "pg_tablespace_size pg_total_relation_size pg_xact_status system txid_status".split())
+# routines declared to change nothing that run a query, or read a view or a type, which a text given to them names
+_RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlschema table_to_xml table_to_xml_and_xmlschema "
+                       "schema_to_xml schema_to_xml_and_xmlschema database_to_xml database_to_xml_and_xmlschema ts_stat "
+                       "ts_rewrite pg_input_is_valid pg_input_error_info domain_in domain_recv record_in record_recv "
+                       "array_in array_recv range_in range_recv multirange_in multirange_recv crosstab crosstab2 crosstab3 "
+                       "crosstab4 crosstab_hash connectby xpath_table".split())
+_ATTRIBUTE = re.compile(r"(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])" % _PG_IDENT)
+_SYMBOLS = re.compile(r"[-+*/<>=~!@#%^&|`?]+")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
                           r"reset\s+[a-z_\"]|discard\s+[a-z]|load\s+'')")
@@ -235,12 +244,32 @@ class Resolver:
         self.outside: dict[str, list[tuple[str, str]]] = getattr(cat, "outside_routines", None) or {}
         self.steady: set = getattr(cat, "steady_routines", None) or set()
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
+        self.cat = cat
+        self._all_paths: list[str] | None = None
 
     def reasons(self, text: str, path: list | None = None) -> list[str]:
-        """Why a text must not be called, each once. path: the schemas of its routine's own SET search_path: an
-        unqualified name of the application may there be that of a schema that is not read."""
+        """Why a text must not be called, each once: by what it calls, and by what runs without a call by its name
+        (`hidden_runs`). path: the schemas of its routine's own SET search_path: an unqualified name of the application
+        may there be that of a schema that is not read."""
+        return self.called(text, path) + hidden_reasons(self.cat, text)
+
+    def of_routine(self, key: str, units: Units) -> list[str]:
+        """Why a routine (its unit's key) must not be called, by the types of its parameters and its result and by its
+        parameters' defaults: its text names none of them."""
+        return ["runs code through %s: %s" % (h.what, why) for h, why in hidden_runs(self.cat)
+                if any(units.key_of(n, s) == key for s, n in h.routines)]
+
+    def on_write(self, table: tuple) -> list[str]:
+        """Why a table must not be written: a default, a CHECK, an index, a rule or a column's type of it."""
+        return ["runs code through %s: %s" % (h.what, why) for h, why in hidden_runs(self.cat)
+                if table in h.tables or not h.when and not h.symbol and (h.always or table[1] in h.names)]
+
+    def called(self, text: str, path: list | None = None) -> list[str]:
+        """The reasons by what the text itself calls, reads and says."""
         c = clean(text, "postgres")
-        self.path = [x for x in path or [] if x not in self.read and x != "pg_catalog"]
+        # an unqualified name may be that of a schema not read, by the path of the session or of a routine (its own, or
+        # that of one that calls it), and by any schema where a text sets the path itself
+        self.path = [x for x in path or self._paths() if x not in self.read] + ["pg_catalog"]
         out: list[str] = []
         if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
@@ -256,8 +285,12 @@ class Resolver:
             why = self._call(qual, name, c, m)
             if why:
                 out.append(why)
+        for m in _ATTRIBUTE.finditer(c):  # (x).f is f(x), whatever the type of x
+            name = _unq(m.group(1))
+            if name not in self.app and name not in PURE_NAMES and not self._harmless(name):
+                out.append(self._off_the_lists(name, self.outside[name]) + ": " + NOT_READ)
         named: set[str] = set()
-        for w in re.findall(QUALIFIED, c) if self.foreign and not self.target else []:
+        for w in re.findall(QUALIFIED, c) if self.foreign else []:
             parts = [_unq(x) for x in re.findall(ANY_NAME, w)]
             named |= set(parts) | {".".join(parts[i:i + 2]) for i in range(len(parts) - 1)}
         for key in sorted(named):
@@ -267,8 +300,26 @@ class Resolver:
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
+    def _paths(self) -> list[str]:
+        """The schemas an unqualified name may be found in, but those read: public, those of every routine's own
+        search_path, and all of them when a routine's text sets the path."""
+        if self._all_paths is None:
+            out = {"public"} | {x for f in self.cat.functions for x in _search_path(f) or []}
+            if any("search_path" in strip_comments(f.source or "").lower() for f in self.cat.functions):
+                out |= {s for hits in self.outside.values() for s, ext in hits if not ext}
+            self._all_paths = sorted(out - {"pg_catalog"})
+        return self._all_paths
+
+    def _harmless(self, name: str) -> bool:
+        """Whether no routine outside the application of this name may change anything (or there is none)."""
+        return all((s, name) in self.steady or (s, e) == ("pg_catalog", "") and name in _READS
+                   for s, e in self.outside.get(name, []))
+
     def _call(self, qual: str, name: str, c: str, m: re.Match) -> str:
         after = m.end()
+        if name in _RUNS_TEXT and (name not in self.app or qual == "pg_catalog") and name in self.outside:
+            return "calls %s, which runs the statement or reads the object that a text given to it names: %s" % (
+                name, NOT_READ)
         if _known(name):
             return ""
         if qual and qual != "pg_catalog":
@@ -280,7 +331,8 @@ class Resolver:
                 return self._outside(name, hits)
             return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
-            first = [x for x in self.outside.get(name, []) if x[0] in self.path]
+            first = [x for x in self.outside.get(name, []) if x[0] in self.path and not (
+                x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
             return self._outside(name, first) if first else ""
         own = [x for x in self.outside.get(name, []) if x == ("public", "")]
         if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
@@ -359,7 +411,7 @@ def unit_reasons(cat: Any, target: bool = False) -> dict[str, list[str]]:
     its own text (`sources.closure` adds those of the units it calls)."""
     res = Resolver(cat, target)
     units = Units(cat, "postgres")
-    return {n: res.reasons(src, units.paths.get(n)) for n, src in units.texts.items()}
+    return {n: res.reasons(src, units.paths.get(n)) + res.of_routine(n, units) for n, src in units.texts.items()}
 
 
 def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units: Units | None = None) -> list[str]:
@@ -379,39 +431,122 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units:
 _STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 
-def views_that_run(cat: Any) -> dict[str, str]:
-    """The views (lower-case name) whose reading moves a sequence, acts outside the call, runs dynamic SQL or reaches
-    code that is not read, through a routine they call, to any depth and through other views, with the reason. Kept with
+def _names_and_signs(text: str) -> tuple[set[str], list[str]]:
+    """The names a text holds (lower case, without their quotes) and its runs of operator signs."""
+    return words(text, "postgres"), sorted(set(_SYMBOLS.findall(re.sub(r'"(?:[^"]|"")*"', " ", clean(text, "postgres")))))
+
+
+def _reaches(h: Any, named: set[str], signs: list[str]) -> bool:
+    """Whether a text of these names and signs may reach a place that runs code without a call by its name
+    (`base.Hidden`)."""
+    return h.when != "write" and (h.always or bool(h.names & named) or bool(h.symbol) and any(h.symbol in x for x in signs))
+
+
+def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, str]]:
+    """Of the views (lower-case name), of the places that run code without a call by its name (`base.Hidden`) and of the
+    materialized views (their refresh): those that move a sequence, act outside the call, run dynamic SQL or
+    reach code that is not read, to any depth, through routines, views and other such places, with the reason. Kept with
     the catalog once found."""
-    from .sources import direct_reasons, words
+    from .sources import direct_reasons
     if cat.runs_when_read is not None:
         return cat.runs_when_read
     views: dict[str, str] = {}
     for k, v in cat.views.items():
         if getattr(v, "kind", "view") == "view":
             views[k[1]] = views.get(k[1], "") + "\n" + (getattr(v, "text", "") or "")
-    if not views:
-        return {}
+    stored = {"stored %s.%s" % k: k for k, v in cat.views.items() if getattr(v, "kind", "") == "materialized view"}
+    hidden = {"%d %s" % (i, h.what): h for i, h in enumerate(getattr(cat, "hidden", None) or [])}
+    if not views and not hidden and not stored:
+        cat.runs_when_read = ({}, [], {})
+        return cat.runs_when_read
     units = Units(cat, "postgres")
-    texts = {**{"view " + n: t for n, t in views.items()}, **units.texts}
-    calls = {n: units.calls(t, n) + ["view " + w for w in sorted(words(t, "postgres") & set(views))]
-             for n, t in texts.items()}
+    texts = {**{"view " + n: t for n, t in views.items()}, **{n: h.text for n, h in hidden.items()},
+             **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts}
+    shown = {n: h.what for n, h in hidden.items()}
+    calls: dict[str, list[str]] = {}
+    reached = {m: h for m, h in hidden.items() if h.when != "write"}
+    by_name: dict[str, list[str]] = {}
+    by_routine: dict[str, list[str]] = {}
+    for m, h in reached.items():
+        for w in h.names:
+            by_name.setdefault(w, []).append(m)
+        for sch, f in h.routines:
+            by_routine.setdefault(units.key_of(f, sch), []).append(m)
+    by_sign = [m for m, h in reached.items() if h.symbol or h.always]
+
+    def called(n: str) -> list[str]:
+        if n not in calls:
+            t = texts[n]
+            named, signs = _names_and_signs(t)
+            places = [m for w in sorted(named & set(by_name)) for m in by_name[w]] + [
+                m for m in by_sign if _reaches(hidden[m], set(), signs)] + (by_routine.get(n, []) if n in units.texts else [])
+            calls[n] = units.calls(t, n) + ["view " + w for w in sorted(named & set(views))] + [
+                m for m in dict.fromkeys(places) if m != n]
+        return calls[n]
     res = Resolver(cat, target=True)
-    own = {n: sorted({x for x in direct_reasons(t, "postgres") + res.reasons(t, units.paths.get(n)) +
-                      [units.not_read.get(n, "")] if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
-           for n, t in texts.items()}
+    own: dict[str, list[str]] = {}
+
+    def says(n: str) -> list[str]:
+        if n not in own:
+            t = texts[n]
+            # an expression of the catalog is no statement: only what it calls counts
+            by_text = [x for x in direct_reasons(t, "postgres")] if n not in hidden else \
+                [x for x in direct_reasons(t, "postgres") if x == "a sequence" or "outside the call" in x]
+            own[n] = sorted({x for x in by_text + res.called(t, units.paths.get(n)) + [units.not_read.get(n, "")]
+                             if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
+        return own[n]
+
+    def reasons(start: str) -> list[str]:
+        order = [start]
+        for n in order:  # grows while it is read
+            order += [m for m in called(n) if m not in order]
+        # what must never run first: the text is cut, and `effects` tells it from a sequence
+        return ["%s%s" % ("" if n == start else "calls %s: " % n if n not in shown else "through %s: " % shown[n],
+                          "; ".join(says(n))) for n in sorted(order, key=lambda n: says(n) == ["a sequence"]) if says(n)]
     out: dict[str, str] = {}
     for v in sorted(views):
-        order = ["view " + v]
-        for n in order:  # grows while it is read
-            order += [m for m in calls[n] if m not in order]
-        # what must never run first: the text is cut, and `effects` tells it from a sequence
-        rs = ["%s%s" % ("" if n == order[0] else "calls %s: " % n, "; ".join(own[n]))
-              for n in sorted(order, key=lambda n: own[n] == ["a sequence"]) if own[n]]
+        rs = reasons("view " + v)
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
-    cat.runs_when_read = out
-    return out
+    places = []
+    for n, h in hidden.items():
+        rs = reasons(n)
+        # a table's default that takes a value of a sequence is ordinary: what is written is read as before
+        if h.when == "write":
+            rs = [x for x in rs if not x.endswith("a sequence") or ";" in x]
+        if rs:
+            places.append((h, "; ".join(rs)[:300]))
+    refreshed = {k: "; ".join(rs)[:300] for n, k in stored.items() for rs in [reasons(n)] if rs}
+    cat.runs_when_read = (out, places, refreshed)
+    return cat.runs_when_read
+
+
+def views_that_run(cat: Any) -> dict[str, str]:
+    """The views (lower-case name) whose reading runs code that must not run, with the reason (`_runs`)."""
+    return _runs(cat)[0]
+
+
+def stored_that_run(cat: Any) -> dict[tuple, str]:
+    """The materialized views (schema, name) whose refresh runs code that must not run, with the reason (`_runs`)."""
+    return _runs(cat)[2]
+
+
+def hidden_runs(cat: Any) -> list[tuple[Any, str]]:
+    """The places that run code that must not run without a call by its name (`base.Hidden`), with the reason (`_runs`)."""
+    return _runs(cat)[1]
+
+
+def hidden_reasons(cat: Any, text: str) -> list[str]:
+    """Why a text must not run, by the places it may reach that run code without a call by its name."""
+    places = hidden_runs(cat)
+    named, signs = _names_and_signs(text) if places else (set(), [])
+    return ["runs code through %s: %s" % (h.what, why) for h, why in places if _reaches(h, named, signs)]
+
+
+def table_runs(cat: Any, table: tuple) -> str:
+    """Why a table must not be read by the tool itself: a row policy or a type's operator runs code that must not run."""
+    return "; ".join("runs code through %s: %s" % (h.what, why) for h, why in hidden_runs(cat) if table in h.tables and
+                     h.when == "read" or h.what.startswith("the operator") and (h.always or table[1] in h.names))
 
 
 def reads_views(cat: Any, engine: str) -> dict[str, list[str]]:

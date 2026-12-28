@@ -204,7 +204,7 @@ def _subset(cat: Catalog, schemas: list[str]) -> Catalog:
     """A PostgreSQL catalog restricted to some of its schemas (units and sources made as the adapter makes them)."""
     keep = {x.lower() for x in schemas}
     out = Catalog(schemas=list(schemas), outside_routines=cat.outside_routines, steady_routines=cat.steady_routines,
-                  foreign_tables=cat.foreign_tables, whole=cat)
+                  foreign_tables=cat.foreign_tables, hidden=cat.hidden, whole=cat)
     out.tables = {k: v for k, v in cat.tables.items() if k[0] in keep}
     out.views = {k: v for k, v in cat.views.items() if k[0] in keep}
     out.functions = [f for f in cat.functions if f.schema.lower() in keep]

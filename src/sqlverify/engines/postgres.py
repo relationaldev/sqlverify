@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Param, Result, Table, TableFacts, Trigger, View,
+from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
 TEXT_TYPES = ("date", "timestamp", "timestamptz", "time", "timetz", "interval", "json", "jsonb", "uuid", "money",
@@ -56,6 +56,28 @@ def pg_canon(v: Any, typ: str) -> Any:
     if isinstance(v, float) and t in ("real", "float4"):
         return canon(f32(v))
     return canon(v)
+
+
+FIRST_OID = 16384  # the first object id that PostgreSQL gives to an object of the database's users
+# the operators that the grammar uses without their symbol
+_UNWRITTEN = ("=", "<>", "<", "<=", ">", ">=", "~~", "!~~", "~~*", "!~~*", "~", "!~", "~*", "!~*")
+
+
+def _expr(text: str | None, calls: str | None) -> str:
+    """An expression of the catalog and the calls of its functions as one text to read."""
+    return "select (%s); %s" % (text or "", calls or "")
+
+
+def _oids(oids: list) -> str:
+    return "ARRAY[%s]::int8[]" % ", ".join(str(int(o)) for o in oids)
+
+
+def _above(key: tuple, up: dict) -> set:
+    """A table and those it is a partition or a child of, to any depth."""
+    order = [key]
+    for k in order:  # grows while it is read
+        order += [x for x in up.get(k, ()) if x not in order]
+    return set(order)
 
 
 class PostgresEngine(Engine):
@@ -415,6 +437,9 @@ class PostgresEngine(Engine):
             WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
+        rs = self.run("SELECT current_setting('standard_conforming_strings')")
+        _need(rs)
+        strings = str(rs.rows[0][0]).lower()
         # a routine written with BEGIN ATOMIC or RETURN (PostgreSQL 14 and later) holds no text in prosrc
         rb = self.run("""SELECT p.oid::int, pg_get_function_sqlbody(p.oid) FROM pg_proc p JOIN pg_namespace n
             ON n.oid = p.pronamespace WHERE n.nspname IN %s AND p.prosqlbody IS NOT NULL""" % sin)
@@ -440,6 +465,8 @@ class PostgresEngine(Engine):
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
             fn.config = [str(x) for x in (conf or [])]
+            own = [x.partition("=")[2].strip().lower() for x in fn.config if x.lower().startswith("standard_conforming")]
+            fn.backslash = (own[0] if own else strings) == "off"  # type: ignore[attr-defined]  # '\\'' in its strings
             if made:  # a routine the server made for a type (the constructors of CREATE TYPE ... AS RANGE)
                 fn.made_for_type = (made[:-2], "multirange" if made.endswith(" m") else "range")  # type: ignore
             # every parameter with its mode, OUT and TABLE columns too (phase 3: calls with OUT parameters)
@@ -482,7 +509,13 @@ class PostgresEngine(Engine):
             cat.trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "t"}  # type: ignore
             cat.event_trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "e"}  # type: ignore
         self._outside(cat, sin)
+        self._catalog = cat
         return cat
+
+    def runs_unread(self, sql: str) -> str:
+        from ..pg_builtins import hidden_reasons
+        cat = getattr(self, "_catalog", None)
+        return "; ".join(hidden_reasons(cat, sql)) if cat is not None else ""
 
     def _outside(self, cat: Catalog, sin: str) -> None:
         """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
@@ -510,6 +543,161 @@ class PostgresEngine(Engine):
             foreign["%s.%s" % (sch.lower(), name.lower())] = shown
             foreign.setdefault(name.lower(), shown)
         cat.foreign_tables = foreign
+        self._hidden(cat, sin)
+
+    # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing
+    _CALLS = """(SELECT string_agg('select ' || quote_ident(fn.nspname) || '.' || quote_ident(f.proname) || '();', ' ')
+        FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
+        fn.nspname <> 'pg_catalog' AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
+        AND e.objid = f.oid AND e.deptype = 'e')))"""
+    # what an expression kept in the catalog uses: the functions, and those of the operators, of a row of pg_depend
+    _USED = """SELECT u.refobjid FROM pg_depend u WHERE u.classid = '%s'::regclass AND u.objid = %s
+        AND u.refclassid = 'pg_proc'::regclass UNION SELECT o.oprcode::oid FROM pg_depend u JOIN pg_operator o
+        ON o.oid = u.refobjid WHERE u.classid = '%s'::regclass AND u.objid = %s
+        AND u.refclassid = 'pg_operator'::regclass"""
+    _OURS = "NOT IN ('pg_catalog', 'information_schema') AND %s.nspname NOT LIKE 'pg\\_toast%%'"
+
+    def _hidden(self, cat: Catalog, sin: str) -> None:
+        """Either side: what runs code without a call by its name (`base.Hidden`), of every schema but PostgreSQL's own.
+        Whether that code may run is decided where the texts are read (`pg_builtins.Resolver`)."""
+        def rows(sql: str) -> list:
+            r = self.run(sql)
+            _need(r)
+            return r.rows
+
+        def ours(alias: str) -> str:
+            return "%s.nspname %s" % (alias, self._OURS % alias)
+
+        def used(cls: str, oid: str) -> str:
+            return self._CALLS % (self._USED % (cls, oid, cls, oid))
+        out: list[Hidden] = []
+        of_type: list[tuple[Hidden, list[int]]] = []  # what a value of a type runs, and the types
+        for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
+                pg_get_expr(k.conbin, 0), %s FROM pg_constraint k JOIN pg_type t ON t.oid = k.contypid
+                JOIN pg_namespace n ON n.oid = t.typnamespace WHERE k.contypid <> 0 AND k.contype = 'c' AND %s
+                ORDER BY 1, 2, k.conname""" % (used("pg_constraint", "k.oid"), ours("n"))):
+            of_type.append((Hidden("the check of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
+        # a default of a domain is taken by a column or a variable of that type
+        for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
+                pg_get_expr(t.typdefaultbin, 0), %s FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+                WHERE t.typtype = 'd' AND t.typdefaultbin IS NOT NULL AND %s ORDER BY 1, 2""" % (
+                    used("pg_type", "t.oid"), ours("n"))):
+            of_type.append((Hidden("the default of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
+        for a, b, oa, ob, calls in rows("""SELECT * FROM (SELECT format_type(c.castsource, NULL),
+                format_type(c.casttarget, NULL), c.castsource::int8, c.casttarget::int8, %s AS calls FROM pg_cast c
+                WHERE c.castfunc <> 0) x WHERE calls IS NOT NULL ORDER BY 1, 2""" % (
+                    self._CALLS % "c.castfunc::oid")):
+            of_type.append((Hidden("the cast from %s to %s" % (a, b), calls), [oa, ob]))
+        for sch, name, oa, ob, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
+                o.oprright::int8, %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
+                WHERE calls IS NOT NULL ORDER BY 1, 2, 3, 4""" % (
+                    self._CALLS % "o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid")):
+            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name)
+            if name in _UNWRITTEN:  # LIKE, IN, DISTINCT, ORDER BY, CASE x WHEN use it without its symbol
+                of_type.append((h, [x for x in (oa, ob) if x]))
+            else:
+                out.append(h)
+        for name, oa, ob, calls in rows("""SELECT * FROM (SELECT f.opfname, p.amproclefttype::int8,
+                p.amprocrighttype::int8, %s AS calls FROM pg_amproc p JOIN pg_opfamily f ON f.oid = p.amprocfamily) x
+                WHERE calls IS NOT NULL ORDER BY 1, 2, 3""" % (self._CALLS % "p.amproc::oid")):
+            of_type.append((Hidden("the operator class of %s" % name, calls), [oa, ob]))
+        for typ, oid, calls in rows("""SELECT * FROM (SELECT format_type(g.rngtypid, NULL), g.rngtypid::int8,
+                %s AS calls FROM pg_range g) x WHERE calls IS NOT NULL ORDER BY 1""" % (
+                    self._CALLS % "g.rngcanonical::oid, g.rngsubdiff::oid")):
+            of_type.append((Hidden("the range type %s" % typ, calls), [oid]))
+        self._reached_by_type(of_type, rows)
+        out += [h for h, _ in of_type]
+        for sch, name, text, calls in rows("""SELECT n.nspname, p.proname, pg_get_expr(p.proargdefaults, 0), %s
+                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proargdefaults IS NOT NULL
+                AND n.nspname IN %s ORDER BY 1, 2, p.oid""" % (used("pg_proc", "p.oid"), sin)):
+            out.append(Hidden("a parameter's default of %s.%s" % (sch, name), _expr(text, calls),
+                              names={name.lower()}, routines={(sch.lower(), name.lower())}))
+        for sch, name, text in rows("""SELECT n.nspname, c.relname, pg_get_viewdef(c.oid) FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'v' AND %s AND n.nspname NOT IN %s
+                ORDER BY 1, 2""" % (ours("n"), sin)):
+            out.append(Hidden("the view %s.%s" % (sch, name), text or "", names={name.lower()}))
+        # the places of a table: of a partition or a child too, which a statement on the parent reaches
+        up: dict[tuple, set] = {}
+        for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
+                JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
+                JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'f')"""):
+            up.setdefault((a.lower(), b.lower()), set()).add((c.lower(), d.lower()))
+        for key in [k for k in up if "%s.%s" % k in cat.foreign_tables]:
+            for s, t in _above(key, up) - {key}:
+                cat.foreign_tables.setdefault("%s.%s" % (s, t), cat.foreign_tables["%s.%s" % key])
+                cat.foreign_tables.setdefault(t, cat.foreign_tables["%s.%s" % key])
+        k_used = self._CALLS % (self._USED % (("pg_constraint", "x.oid") * 2) +
+                                " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop)")
+        for what, when, name, text, calls, table, where in (
+                ("the row policy %s of", "read", "x.polname", "concat_ws(', ', pg_get_expr(x.polqual, x.polrelid), "
+                 "pg_get_expr(x.polwithcheck, x.polrelid))", used("pg_policy", "x.oid"),
+                 "pg_policy x JOIN pg_class c ON c.oid = x.polrelid", "true"),
+                ("the default of the column %s of", "write", "a.attname", "pg_get_expr(x.adbin, x.adrelid)",
+                 used("pg_attrdef", "x.oid"), "pg_attrdef x JOIN pg_class c ON c.oid = x.adrelid JOIN pg_attribute a "
+                 "ON a.attrelid = c.oid AND a.attnum = x.adnum", "true"),
+                ("the constraint %s of", "write", "x.conname", "pg_get_expr(x.conbin, x.conrelid)", k_used,
+                 "pg_constraint x JOIN pg_class c ON c.oid = x.conrelid", "x.contype IN ('c', 'x')"),
+                ("the index %s of", "write", "i.relname", "concat_ws(', ', pg_get_expr(x.indexprs, x.indrelid), "
+                 "pg_get_expr(x.indpred, x.indrelid))", used("pg_class", "x.indexrelid"), "pg_index x JOIN pg_class c "
+                 "ON c.oid = x.indrelid JOIN pg_class i ON i.oid = x.indexrelid",
+                 "x.indexprs IS NOT NULL OR x.indpred IS NOT NULL"),
+                ("the partition key of", "write", "''", "pg_get_expr(x.partexprs, x.partrelid)",
+                 used("pg_class", "c.oid"), "pg_partitioned_table x JOIN pg_class c ON c.oid = x.partrelid",
+                 "x.partexprs IS NOT NULL"),
+                ("the rule %s of", "write", "x.rulename", "pg_get_ruledef(x.oid)", used("pg_rewrite", "x.oid"),
+                 "pg_rewrite x JOIN pg_class c ON c.oid = x.ev_class", "x.ev_type <> '1'")):
+            for sch, tab, nm, tx, cl in rows(
+                    "SELECT n.nspname, c.relname, %s, %s, %s FROM %s JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE %s AND (%s) ORDER BY 1, 2, 3" % (name, text, calls, table, ours("n"), where)):
+                key = (sch.lower(), tab.lower())
+                out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
+                                  names={tab.lower()} if when == "read" else set(),
+                                  tables=_above(key, up) if when == "write" else {key}, when=when))
+        cat.hidden = out
+
+    def _reached_by_type(self, of_type: list, rows: Any) -> None:
+        """Where a value of a type may stand without the type's name: the names of the types, tables and views that hold
+        it, to any depth, and the routines with a parameter or a result of any of them. A type of PostgreSQL's own is
+        named nowhere for sure: any text may hold it."""
+        seeds = sorted({o for _, oids in of_type for o in oids if o >= FIRST_OID})
+        holds: dict[int, set] = {}  # a type -> the types that hold it directly
+        seen, new = set(seeds), list(seeds)
+        while new:
+            found = rows("""SELECT t.oid::int8, t.typbasetype::int8 FROM pg_type t WHERE t.typbasetype::int8 = ANY(%(o)s)
+                UNION SELECT t.oid::int8, t.typelem::int8 FROM pg_type t WHERE t.typelem::int8 = ANY(%(o)s)
+                UNION SELECT c.reltype::int8, a.atttypid::int8 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+                    WHERE a.atttypid::int8 = ANY(%(o)s) AND a.attnum > 0 AND c.reltype <> 0
+                UNION SELECT g.rngtypid::int8, g.rngsubtype::int8 FROM pg_range g WHERE g.rngsubtype::int8 = ANY(%(o)s)
+                %(multi)s""" % {"o": _oids(new), "multi": """UNION SELECT g.rngmultitypid::int8, g.rngtypid::int8
+                    FROM pg_range g WHERE g.rngtypid::int8 = ANY(%s)""" % _oids(new) if self.major >= 14 else ""})
+            new = []
+            for holder, held in found:
+                holds.setdefault(held, set()).add(holder)
+                if holder not in seen:
+                    seen.add(holder)
+                    new.append(holder)
+        if not seeds:
+            named: dict[int, str] = {}
+            users: list = []
+        else:
+            named = {o: n.lower() for o, n in rows("SELECT oid::int8, typname FROM pg_type WHERE oid::int8 = ANY(%s)" %
+                                                   _oids(sorted(seen)))}
+            users = rows("""SELECT x.t::int8, n.nspname, p.proname FROM pg_proc p JOIN pg_namespace n
+                ON n.oid = p.pronamespace CROSS JOIN LATERAL (SELECT p.prorettype UNION SELECT unnest(p.proargtypes::oid[])
+                UNION SELECT unnest(p.proallargtypes) UNION SELECT a.aggtranstype FROM pg_aggregate a
+                WHERE a.aggfnoid = p.oid UNION SELECT a.aggmtranstype FROM pg_aggregate a WHERE a.aggfnoid = p.oid) x(t) WHERE x.t::int8 = ANY(%s)""" % _oids(sorted(seen)))
+        for h, oids in of_type:
+            own = [o for o in oids if o >= FIRST_OID]
+            h.always = not own
+            order = list(own)
+            for o in order:  # grows while it is read
+                order += [x for x in holds.get(o, ()) if x not in order]
+            h.names |= {named[o] for o in order if o in named}
+            for t, sch, name in users:
+                if t in order:
+                    h.names.add(name.lower())
+                    h.routines.add((sch.lower(), name.lower()))
 
     # ---- reading
     def plan_variants(self) -> list[tuple[str, list[str], str, list[str]]]:

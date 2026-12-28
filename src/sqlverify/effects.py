@@ -320,6 +320,8 @@ class Reacher:
                 if k in tables:
                     continue
                 tables.append(k)
+                if self.eng.engine == "postgres":
+                    forbidden += ["%s (%s)" % (x, label) for x in self.resolver.on_write(k)]
                 fired = fires[k] if (fires is not None and own_text and k in fires) else self.triggers.get(k, [])
                 for x in fired:
                     lab = "trigger %s.%s on %s" % (x.schema, x.name, "%s.%s" % k)
@@ -353,7 +355,8 @@ class Reacher:
         why a unit's text says nothing of what it runs (`sources.not_read_unit`)."""
         if self.eng.engine != "oracle":
             unit = self._own if label == "its own text" else label[5:].lower() if label.startswith("unit ") else ""
-            return [self.units.not_read[unit]] if unit in self.units.not_read else []
+            return ([self.units.not_read[unit]] if unit in self.units.not_read else []) + (
+                self.resolver.of_routine(unit, self.units) if unit else [])
         if label.startswith("trigger "):
             if not text.strip():
                 return ["the trigger's text cannot be read by this account: what it does is unknown"]

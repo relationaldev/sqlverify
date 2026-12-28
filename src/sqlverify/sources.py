@@ -293,7 +293,9 @@ def unplaced(c: str, engine: str) -> list[str]:
     if re.search(r'(?<![\w$])u&"', c):
         out.append('holds a name written U&"...", which is not read: %s' % NOT_READ)
     for w, nxt in pg_statements(c):
-        if w == "do":
+        if w == "copy" and nxt not in (":=", "=", ".", "[") and not re.search(COPY, c):
+            out.append("COPY (to or from a file or a program of the server), which acts outside the call")
+        elif w == "do":
             out.append("runs a DO block whose text is not read (a quoted string, or another language): %s" % NOT_READ)
         elif not (w in _PG_STATEMENTS or w == "(" or nxt in (":=", "=", ".", "[")) or \
                 w in ("create", "alter", "drop") and not re.search(CHANGE[-1][1], c):
@@ -314,6 +316,9 @@ def not_read_unit(fn: object) -> str:
         return ""
     if getattr(fn, "kind", "") == "aggregate":
         return "" if getattr(fn, "support", None) is not None else "its functions are not read: %s" % NOT_READ
+    if getattr(fn, "backslash", False) and "\\" in (getattr(fn, "source", "") or ""):
+        return "holds a backslash and runs with standard_conforming_strings = off, under which its strings are not read: " \
+               "%s" % NOT_READ
     return "" if lang in PG_LANGUAGES else "is written in the language %s, which is not read: %s" % (lang, NOT_READ)
 
 
@@ -385,8 +390,10 @@ _PG_CLAUSE = {"filter": r"\)\s*$", "over": r"\)\s*$", "include": r"\)\s*$", "gro
               "key": r"(?<![\w$])(?:primary|foreign)\s+$", "conflict": r"(?<![\w$])on\s+$",
               "range": r"(?<![\w$])by\s+$", "list": r"(?<![\w$])by\s+$", "hash": r"(?<![\w$])by\s+$"}
 _PG_IDENT = r'"(?:[^"]|"")+"|' + IDENT
-_PG_CALL = re.compile(r'(?<![\w$."])(?:(%s)\s*\.\s*)?(?:(%s)\s*\.\s*)?(%s)\s*\(' % (_PG_IDENT, _PG_IDENT, _PG_IDENT))
-_PG_ATTRIBUTE = re.compile(r'(?<![\w$."])(%s)\s*\.\s*(%s)(?![\w$"])(?!\s*[.(])' % (_PG_IDENT, _PG_IDENT))
+_PG_START = r'(?:(?<![\w$."])|(?<=\.\.))'  # where a name may begin (behind the two dots of 1..f(3) too)
+_PG_CALL = re.compile(_PG_START + r'(?:(%s)\s*\.\s*)?(?:(%s)\s*\.\s*)?(%s)\s*\(' % (_PG_IDENT, _PG_IDENT, _PG_IDENT))
+_PG_ATTRIBUTE = re.compile(_PG_START + r'(%s)\s*\.\s*(%s)(?![\w$"])(?!\s*[.(])' % (_PG_IDENT, _PG_IDENT))
+_PG_EXPRESSION = re.compile(r'(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])' % _PG_IDENT)
 _WORD_AT = re.compile(r'"([^"]+)"|\[([^\[\]]+)\]|(%s)' % IDENT)
 
 
@@ -451,6 +458,7 @@ class Units:
         self.schema_of: dict[str, str] = {}  # key -> its schema, where known
         self.by_name: dict[str, list[str]] = {}  # name -> keys
         self.attribute: set[str] = set()  # names of routines callable in attribute notation (PostgreSQL)
+        self.one: set[str] = set()  # names of routines callable with one argument (PostgreSQL)
         if isinstance(src, dict):
             units, fns, self.schemas = src, [], []
         else:
@@ -494,8 +502,10 @@ class Units:
             if p is not None:
                 self.paths[k] = (self.paths[k] or []) + [x for x in p if x not in (self.paths[k] or [])]
             ins = [x for x in f.params if x.mode in ("IN", "IN/OUT", "i", "b")]
-            if len(ins) == 1 and _composite(ins[0]):
-                self.attribute.add(n)
+            if ins and all(getattr(x, "has_default", False) or getattr(x, "variadic", False) for x in ins[1:]):  # callable with one argument
+                self.one.add(n)
+                if _composite(ins[0]):
+                    self.attribute.add(n)
         for n, t in units.items():  # units the routines did not give (another engine, a catalog made by hand)
             if n not in self.by_name and n not in self.aggregates:
                 self.by_name[n] = [n]
@@ -535,6 +545,10 @@ class Units:
                 found += [k for k in self.aggregates.get(name, []) if not quals or self.schema_of[k] == quals[-1]]
                 if name in self.by_name:
                     found += self._resolve(name, quals[-1] if quals else "", path)
+            for m in _PG_EXPRESSION.finditer(c):  # (x).f: a routine of one parameter of any type
+                name = _unq(m.group(1))
+                if name in self.one or not self.known and name in self.by_name:
+                    found += self._resolve(name, "", path)
             for m in _PG_ATTRIBUTE.finditer(c):
                 q, name = _unq(m.group(1)), _unq(m.group(2))
                 # without the routines' parameters (a dict of texts) every unit may be called so
@@ -605,7 +619,7 @@ def _composite(p: object) -> bool:
     cast = (getattr(p, "cast_type", "") or "").lower()
     typ = (getattr(p, "type", "") or "").lower().strip()
     if cast:
-        return not cast.startswith("pg_catalog.") or cast == "pg_catalog.record"
+        return not cast.startswith("pg_catalog.") or cast == "pg_catalog.record" or cast.startswith("pg_catalog.any")
     return typ == "record" or ("." in typ and not typ.startswith("pg_catalog."))
 
 

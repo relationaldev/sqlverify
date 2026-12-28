@@ -490,6 +490,126 @@ def test_what_is_not_read_on_the_target_is_not_called(pg, other, tmp_path, extra
     assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[bool(extra)]]
 
 
+# what runs without a call by its name: function -> its body; every one reaches sqlverify_u.ran(), which moves a sequence
+UNNAMED = {
+    "u_check": 'PERFORM p::sqlverify_t."Log T"', "u_literal": "PERFORM sqlverify_t.\"Log T\"'1'",
+    "u_letter": "PERFORM CAST(p/**/AS\nsqlverify_t.größe)", "u_array": 'PERFORM ARRAY[p]::sqlverify_t."Log T"[]',
+    "u_row": "PERFORM row(p)::sqlverify_t.outer_t", "u_json": "PERFORM json_populate_record(NULL::sqlverify_t.holds, '{\"d\":1}')",
+    "u_copied": "DECLARE v sqlverify_t.holds.d%TYPE; BEGIN v := p; END",
+    "u_cast": "PERFORM row(p)::sqlverify_t.st::sqlverify_t.dt", "u_sign": "PERFORM p OPERATOR(sqlverify_t.!!!)2",
+    "u_field": "PERFORM (p).ran_here", "u_param": "PERFORM $1.ran_here", "u_dots": "FOR i IN 1..sqlverify_u.ran(1) LOOP NULL; END LOOP",
+    "u_default": "PERFORM sqlverify_t.takes_default()", "u_xml": "PERFORM table_to_xml('sqlverify_u.v', true, true, '')",
+    "u_view": "PERFORM a FROM sqlverify_u.v", "u_valid": "PERFORM pg_input_is_valid('1', 'sqlverify_t.\"Log T\"')",
+    "u_path": "SET LOCAL search_path = sqlverify_u, sqlverify_t; PERFORM both_have(1)"}
+NAMED_OK = {"o_check": 'PERFORM p::sqlverify_t."Is Ok"', "o_sign": "PERFORM p OPERATOR(sqlverify_t.@+@)2", "o_field": "PERFORM (p).same",
+            "o_view": "PERFORM a FROM sqlverify_u.v_ok", "o_default": "PERFORM sqlverify_t.takes_ok()"}
+UNNAMED_DDL = [
+    "CREATE SCHEMA sqlverify_u", "CREATE SEQUENCE sqlverify_u.s",
+    "CREATE FUNCTION sqlverify_u.ran(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS 'BEGIN PERFORM nextval(''sqlverify_u.s''); RETURN 1; END'",
+    "CREATE FUNCTION sqlverify_u.both_have(int) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_u.ran(1)'",
+    "CREATE FUNCTION sqlverify_t.both_have(int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE FUNCTION sqlverify_t.same(int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE FUNCTION sqlverify_t.ran_here(int) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_u.ran(1)'",
+    'CREATE DOMAIN sqlverify_t."Log T" AS int CHECK (sqlverify_u.ran(VALUE) > 0)',
+    "CREATE DOMAIN sqlverify_t.größe AS int CHECK (sqlverify_u.ran(VALUE) > 0)",
+    'CREATE DOMAIN sqlverify_t."Is Ok" AS int CHECK (sqlverify_t.same(1) > 0)',
+    'CREATE TABLE sqlverify_t.holds (id int primary key, d sqlverify_t."Log T")',
+    'CREATE TYPE sqlverify_t.outer_t AS (a sqlverify_t."Log T")',
+    "CREATE TYPE sqlverify_t.st AS (a int)", "CREATE TYPE sqlverify_t.dt AS (a int)",
+    "CREATE FUNCTION sqlverify_u.conv(sqlverify_t.st) RETURNS sqlverify_t.dt LANGUAGE sql AS 'SELECT row(sqlverify_u.ran(1))::sqlverify_t.dt'",
+    "CREATE CAST (sqlverify_t.st AS sqlverify_t.dt) WITH FUNCTION sqlverify_u.conv(sqlverify_t.st)",
+    "CREATE FUNCTION sqlverify_u.op(int, int) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_u.ran(1)'",
+    "CREATE FUNCTION sqlverify_t.op_ok(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE OPERATOR sqlverify_t.!!! (FUNCTION = sqlverify_u.op, LEFTARG = int, RIGHTARG = int)",
+    "CREATE OPERATOR sqlverify_t.@+@ (FUNCTION = sqlverify_t.op_ok, LEFTARG = int, RIGHTARG = int)",
+    "CREATE FUNCTION sqlverify_t.takes_default(int DEFAULT sqlverify_u.ran(1)) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE FUNCTION sqlverify_t.takes_ok(int DEFAULT sqlverify_t.same(1)) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE VIEW sqlverify_u.v AS SELECT sqlverify_u.ran(1) AS a", "CREATE VIEW sqlverify_u.v_ok AS SELECT 1 AS a",
+    "CREATE VIEW sqlverify_t.v_check AS SELECT 1::sqlverify_t.\"Log T\"::int AS x",
+    "CREATE VIEW sqlverify_t.v_sign AS SELECT 1 OPERATOR(sqlverify_t.!!!) 2 AS x",
+    "CREATE VIEW sqlverify_t.v_far AS SELECT a FROM sqlverify_u.v",
+    "CREATE VIEW sqlverify_t.v_good AS SELECT 1::sqlverify_t.\"Is Ok\"::int OPERATOR(sqlverify_t.@+@) 2 AS x",
+    "CREATE FUNCTION sqlverify_t.a_type(p sqlverify_t.\"Log T\") RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    "CREATE FUNCTION sqlverify_t.a_result(p int) RETURNS sqlverify_t.\"Log T\" LANGUAGE sql AS 'SELECT 1'"]
+
+
+@pytest.mark.parametrize("extra", [[], ["--compare-effects", "--source-is-a-copy"]])
+def test_what_runs_without_a_call_by_its_name_is_not_run_on_either_side(pg, other, tmp_path, extra):
+    pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    try:
+        for eng in (pg, other):
+            for st in UNNAMED_DDL + ["CREATE FUNCTION sqlverify_t.%s(p int) RETURNS int LANGUAGE plpgsql AS $x$ BEGIN %s; "
+                                     "RETURN 1; END $x$" % x for x in {**UNNAMED, **NAMED_OK}.items()]:
+                r = eng.run(st)
+                assert r.ok, (st, r.error)
+        code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
+        moved = [e.run("SELECT is_called FROM sqlverify_u.s").rows for e in (pg, other)]
+    finally:
+        pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    left = {x["name"].split("(")[0]: x["reason"] for x in res["left_out"]}
+    objs = {o["name"].split("(")[0] for o in res["objects"]}
+    assert set(NAMED_OK) | {"v_good", "same", "takes_ok"} <= objs and code == 0, (objs, left)
+    for n in list(UNNAMED) + ["v_check", "v_sign", "v_far", "a_type", "a_result", "takes_default"]:
+        assert n not in objs and n in left, (n, left)
+    assert "the check of the type sqlverify_t.Log T" in left["u_check"] and "the operator" in left["u_sign"]
+    assert moved == [[[False]], [[False]]]
+
+
+PLACES = {  # table -> its columns besides id and a, and what else it has; each write runs sqlverify_u.ran()
+    "w_default": ("c int DEFAULT sqlverify_u.ran(1)", ""), "w_check": ("CHECK (sqlverify_u.ran(a) > 0)", ""),
+    "w_index": ("c int", "CREATE INDEX ON sqlverify_t.w_index (sqlverify_u.ran(a))"),
+    "w_part": ("c int", "CREATE INDEX ON sqlverify_t.w_part (a) WHERE sqlverify_u.ran(a) > 0"),
+    "w_generated": ("c int GENERATED ALWAYS AS (sqlverify_u.ran(a)) STORED", ""),
+    "w_type": ('c sqlverify_t."Log T" DEFAULT 1', ""),
+    "w_rule": ("c int", "CREATE RULE r AS ON INSERT TO sqlverify_t.w_rule DO ALSO SELECT sqlverify_u.ran(1)")}
+PLACES_OK = {"k_default": ("c int DEFAULT sqlverify_t.same(1)", ""), "k_check": ("CHECK (sqlverify_t.same(a) > 0)", ""),
+             "k_index": ("c int", "CREATE INDEX ON sqlverify_t.k_index (sqlverify_t.same(a)) WHERE a > 0"),
+             "k_type": ('c sqlverify_t."Is Ok" DEFAULT 1', "")}
+
+
+def test_a_table_whose_writing_runs_what_is_not_read_is_not_written(pg, other, tmp_path):
+    pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    try:
+        for eng in (pg, other):
+            sts = [s for s in UNNAMED_DDL if "ran(int)" in s or "sqlverify_u.s" in s and "SEQUENCE" in s or "SCHEMA" in s or
+                   "Log T\" AS" in s or "Is Ok\" AS" in s or ".same(int)" in s]
+            for st in [x.replace("sqlverify_t.same(int) RETURNS int", "sqlverify_t.same(int) RETURNS int IMMUTABLE") for x in sts]:
+                assert eng.run(st).ok, st
+            for t, (cols, more) in {**PLACES, **PLACES_OK}.items():
+                for st in ["CREATE TABLE sqlverify_t.%s (id int primary key, a int, %s)" % (t, cols), more,
+                           "CREATE PROCEDURE sqlverify_t.p_%s(p int) LANGUAGE sql AS 'INSERT INTO sqlverify_t.%s(id, a) "
+                           "VALUES (p, 1)'" % (t, t)]:
+                    r = eng.run(st) if st else None
+                    assert r is None or r.ok, (st, r.error)
+        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects", "--source-is-a-copy")
+        moved = [e.run("SELECT is_called FROM sqlverify_u.s").rows for e in (pg, other)]
+    finally:
+        pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    objs, left = {o["name"] for o in res["objects"]}, {x["name"]: x["reason"] for x in res["left_out"]}
+    assert {"p_" + t for t in PLACES_OK} <= objs, (objs, left)
+    for t in PLACES:
+        assert "p_" + t not in objs and "sqlverify_u.ran" in left["p_" + t], (t, left)
+    assert moved == [[[False]], [[False]]]
+
+
+def test_copy_rows_writes_no_table_and_refreshes_no_view_that_runs_what_is_not_read(pg, other, tmp_path):
+    for eng in (pg, other):
+        for st in ("CREATE TABLE sqlverify_t.t (id int primary key, a int)", "CREATE TABLE sqlverify_t.k (id int primary key, a int)"):
+            assert eng.run(st).ok
+    for t in ("t", "k"):
+        pg.run("INSERT INTO sqlverify_t.%s VALUES (1, 1), (2, 2)" % t)
+    for st in UNNAMED_DDL[:3] + ["ALTER TABLE sqlverify_t.t ADD CHECK (sqlverify_u.ran(a) > 0)",
+                                 "CREATE MATERIALIZED VIEW sqlverify_t.m AS SELECT sqlverify_u.ran(1) AS x WITH NO DATA",
+                                 "CREATE MATERIALIZED VIEW sqlverify_t.m_ok AS SELECT count(*) AS n FROM sqlverify_t.k WITH NO DATA"]:
+        assert other.run(st).ok, st
+    _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--copy-rows")
+    notes = {t["table"]: str(t) for t in res["rows"]["tables"]}
+    assert "not copied" in notes["t"] and "sqlverify_u.ran" in notes["t"], notes
+    assert other.run("SELECT (SELECT count(*) FROM sqlverify_t.k), (SELECT count(*) FROM sqlverify_t.t)").rows == [[2, 0]]
+    assert other.run("SELECT n FROM sqlverify_t.m_ok").rows == [[2]]
+    assert other.run("SELECT is_called FROM sqlverify_u.s").rows == [[False]]
+
+
 def test_the_words_of_the_grammar_are_those_of_the_server(pg):
     from sqlverify import pg_builtins, sources
     words = {w: c for w, c in pg.run("SELECT word, catcode FROM pg_get_keywords()").rows}

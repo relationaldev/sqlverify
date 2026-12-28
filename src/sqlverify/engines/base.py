@@ -170,6 +170,24 @@ class TableFacts:
 
 
 @dataclass
+class Hidden:
+    """PostgreSQL: a place of the database that runs code no text calls by its name (`PostgresEngine._hidden`): a
+    domain's CHECK, a user-defined cast, an operator, an operator class, a range type's function, a parameter's default,
+    a row policy, a view of a schema not read, and, of a table that is written, a default, a CHECK, an index, a rule.
+    text: its expression and the calls of its functions; a text reaches it when it names one of `names`, uses the operator
+    `symbol`, or is that of one of `routines`; always: any text may reach it. table: of a table's own places, the tables
+    whose reading (when = "read") or writing (when = "write") runs it."""
+    what: str
+    text: str
+    names: set = field(default_factory=set)
+    symbol: str = ""
+    routines: set = field(default_factory=set)  # {(schema, name)}, lower case
+    always: bool = False
+    tables: set = field(default_factory=set)  # {(schema, name)}, lower case
+    when: str = ""
+
+
+@dataclass
 class Catalog:
     schemas: list[str]
     tables: dict = field(default_factory=dict)  # key -> Table
@@ -189,7 +207,8 @@ class Catalog:
     outside_routines: dict | None = None
     steady_routines: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
-    runs_when_read: dict | None = None  # the views whose reading runs code that must not run, once found
+    hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name
+    runs_when_read: Any = None  # what runs code that must not run: views and `hidden` places, once found
     whole: Any = None  # the catalog this one is a part of (the target's schemas without those named after packages)
     # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
     triggers: list = field(default_factory=list)  # [Trigger]
@@ -231,6 +250,11 @@ class Engine:
     def make_read_only(self) -> str:
         """Ask the engine to refuse writes in this session where it can; returns what was done."""
         return "no session-level read-only setting on this engine (every call is rolled back)"
+
+    def runs_unread(self, sql: str) -> str:
+        """Why a statement of the tool's own on the user's tables must not run ('' when it may): what it names runs code
+        that must not run (PostgreSQL)."""
+        return ""
 
     # one row that names the database this session is in, the same from every address that leads to it ('' : not known)
     identity_sql = ""

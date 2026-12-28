@@ -61,12 +61,23 @@ def _columns(st: Table, tt: Table) -> tuple[list[Column], list[Column], str]:
 
 
 def _not_read(src: Engine, scat: Catalog, key: tuple) -> str:
-    """Why a table of an Oracle source is not read: a column of it runs code that must not run ('' otherwise)."""
+    """Why a table is not read: a column of it (Oracle), a row policy or an operator of a type (PostgreSQL) runs code
+    that must not run ('' otherwise)."""
+    if src.engine == "postgres":
+        from .pg_builtins import table_runs
+        why = table_runs(scat, key)
+        return "not read: %s" % why if why else ""
     if src.engine != "oracle":
         return ""
     from .packages import views_that_run
     why = views_that_run(scat).get(key[1], "")
     return "not read: %s" % why.split(", which ", 1)[-1] if why else ""
+
+
+def writes_run(tcat: Catalog, key: tuple) -> str:
+    """Why no row is written into a table of a PostgreSQL target: a place of it runs code that must not run."""
+    from .pg_builtins import Resolver
+    return "; ".join(Resolver(tcat, target=True).on_write(key))
 
 
 def checksum(eng: Engine, t: Table, cols: list[Column], as_text: set[str]) -> tuple[int, str]:
@@ -107,7 +118,7 @@ def verify_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pa
         if note:
             ts.status = "columns differ"
             continue
-        ts.note = _not_read(src, scat, sk)
+        ts.note = _not_read(src, scat, sk) or _not_read(tgt, tcat, tk)
         if ts.note:
             ts.status = "read failed"
             continue
@@ -144,6 +155,10 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
         note = _not_read(src, scat, sk)
         if note:
             out[m] = TableState(m, sk, tk, status="read failed", note=note)
+            continue
+        ran = writes_run(tcat, tk)  # a CHECK, an index or a type of the target's table
+        if ran:
+            out[m] = TableState(m, sk, tk, status="copy failed", note="not copied: %s" % ran)
             continue
         tc_stored = [(s, t) for s, t in zip(sc, tc) if not t.computed]
         plan.append((m, st, tt, [s for s, _ in tc_stored], [t for _, t in tc_stored]))
@@ -200,7 +215,12 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
         conn.execute("SET session_replication_role = origin")
     r = tgt.run("SELECT schemaname, matviewname FROM pg_matviews WHERE schemaname IN (%s)" % ", ".join(
         tgt.string_literal(s) for s in tcat.schemas))
+    from .pg_builtins import stored_that_run
+    not_refreshed = stored_that_run(tcat)
     for sch, mv in r.rows:
+        if (sch.lower(), mv.lower()) in not_refreshed:
+            log.warning("refresh %s.%s: not refreshed, since it runs code that must not run: %s", sch, mv, not_refreshed[sch.lower(), mv.lower()][:300])
+            continue
         rr = tgt.run("REFRESH MATERIALIZED VIEW %s" % tgt.qname(sch, mv))
         if rr.error:
             log.warning("refresh %s.%s: %s", sch, mv, rr.error)

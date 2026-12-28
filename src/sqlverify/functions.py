@@ -622,6 +622,10 @@ class Reader:
         self.eng = eng
 
     def rows(self, sql: str) -> tuple[list, str]:
+        check = getattr(self.eng, "runs_unread", None)
+        why = check(sql) if check is not None else ""  # a type or a policy whose code must not run: no values from there
+        if why:
+            return [], why[:200]
         r = self.eng.run_rolled_back(sql, 60)
         return (r.rows, "") if r.ok else ([], (r.limit or r.error)[:200])
 

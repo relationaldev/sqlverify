@@ -3,9 +3,10 @@ SQLVERIFY_TEST_ORA (a schema used for tests only: the objects named LC_... are d
 SQLVERIFY_TEST_ORA_PASSWORD, and SQLVERIFY_TEST_PG with SQLVERIFY_TEST_PG_PASSWORD (a user that may create databases:
 the database sqlverify_lost is dropped and created) are set; both are removed at the end.
 
-On PostgreSQL the port ends its own session during the call (pg_terminate_backend(pg_backend_pid()), in a helper of
-a schema the run does not read: a routine whose own text names it is never called) for a NULL argument: always (lc_add, lc_f, lc_both) or only the first time (lc_once, by a sequence, which no rollback undoes). On
-Oracle a user may not end its own session without a privilege, so the session's end is made at the driver level: for
+On PostgreSQL the port ends its own session during the call (pg_terminate_backend(pg_backend_pid()), through an operator
+of a schema the run does not read; the tool would never call such a routine, so the test hides the operator from it) for
+a NULL argument: always (lc_add, lc_f, lc_both) or only the first time (lc_once, by a sequence, which no rollback
+undoes). On Oracle a user may not end its own session without a privilege, so the session's end is made at the driver level: for
 LC_BOTH with a NULL argument the tool's call runs (its INSERT made inside the transaction) and then the session's
 connection is closed with the transaction still open, which ends the session on the server as a lost connection does;
 the call reports the lost connection as the driver would (DPY-4011). Both sides then show that nothing of a lost call
@@ -21,6 +22,7 @@ from live_names import edges_rule, only_edges_set_aside, pg_database
 from sqlverify import cli
 from sqlverify.endpoint import parse
 from sqlverify.engines.oracle import OracleEngine
+from sqlverify.engines.postgres import PostgresEngine
 from sqlverify.verdicts import ERROR1, NO_DIFFERENCE
 
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
@@ -41,7 +43,7 @@ PG_DDL = """
 CREATE SCHEMA app_lc;
 CREATE SCHEMA lc_x;
 CREATE FUNCTION lc_x.end_session(p numeric) RETURNS boolean LANGUAGE sql AS 'SELECT pg_terminate_backend(pg_backend_pid())';
-CREATE OPERATOR lc_x.!! (FUNCTION = lc_x.end_session, RIGHTARG = numeric);  -- an operator's function is not seen
+CREATE OPERATOR lc_x.!! (FUNCTION = lc_x.end_session, RIGHTARG = numeric);  -- the test hides it: `_hidden`
 CREATE TABLE app_lc.lc_t (id numeric(10) PRIMARY KEY, n numeric);
 INSERT INTO app_lc.lc_t VALUES (1, 1);
 CREATE SEQUENCE app_lc.lc_once_seq;
@@ -129,6 +131,8 @@ def oracle_session_ends(monkeypatch: pytest.MonkeyPatch) -> None:
                                                      "(simulated: the session's connection closed during the call)"}
         return orig(self, fn, params, values, returns)
     monkeypatch.setattr(OracleEngine, "call_block", call_block)
+    # on PostgreSQL the routines that end the session are called here on purpose: what the operator runs stays unread
+    monkeypatch.setattr(PostgresEngine, "_hidden", lambda self, cat, sin: None)
 
 
 def test_a_call_that_loses_the_connection_on_one_side(estate: str, oracle_session_ends: None, tmp_path: os.PathLike,
