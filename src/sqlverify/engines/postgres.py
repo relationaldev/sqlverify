@@ -648,13 +648,13 @@ class PostgresEngine(Engine):
                 ("the default of the column %s of", "write", "a.attname", "pg_get_expr(x.adbin, x.adrelid)",
                  used("pg_attrdef", "x.oid"), "pg_attrdef x JOIN pg_class c ON c.oid = x.adrelid JOIN pg_attribute a "
                  "ON a.attrelid = c.oid AND a.attnum = x.adnum", "true"),
-                ("the constraint %s of", "write", "x.conname", "pg_get_expr(x.conbin, x.conrelid)", k_used,
+                ("the constraint %s of", "plan", "x.conname", "pg_get_expr(x.conbin, x.conrelid)", k_used,
                  "pg_constraint x JOIN pg_class c ON c.oid = x.conrelid", "x.contype IN ('c', 'x')"),
-                ("the index %s of", "write", "i.relname", "concat_ws(', ', pg_get_expr(x.indexprs, x.indrelid), "
+                ("the index %s of", "plan", "i.relname", "concat_ws(', ', pg_get_expr(x.indexprs, x.indrelid), "
                  "pg_get_expr(x.indpred, x.indrelid))", used("pg_class", "x.indexrelid"), "pg_index x JOIN pg_class c "
                  "ON c.oid = x.indrelid JOIN pg_class i ON i.oid = x.indexrelid",
                  "x.indexprs IS NOT NULL OR x.indpred IS NOT NULL"),
-                ("the partition key of", "write", "''", "pg_get_expr(x.partexprs, x.partrelid)",
+                ("the partition key of", "plan", "''", "pg_get_expr(x.partexprs, x.partrelid)",
                  used("pg_class", "c.oid"), "pg_partitioned_table x JOIN pg_class c ON c.oid = x.partrelid",
                  "x.partexprs IS NOT NULL"),
                 ("the rule %s of", "write", "x.rulename", "pg_get_ruledef(x.oid)", used("pg_rewrite", "x.oid"),
@@ -664,7 +664,7 @@ class PostgresEngine(Engine):
                     "WHERE %s AND (%s) ORDER BY 1, 2, 3" % (name, text, calls, table, ours("n"), where)):
                 key = (sch.lower(), tab.lower())
                 # the planner computes a call of constants in an index or a check when the table is only read
-                when = "read" if kind == "read" or _constant_call(tx or "") else "write"
+                when = "read" if kind == "read" or kind == "plan" and _constant_call(tx or "") else "write"
                 out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
                                   names={t for _, t in _above(key, up)} if when == "read" else set(),
                                   tables=_above(key, up), when=when))

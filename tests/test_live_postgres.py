@@ -570,7 +570,8 @@ PLACES = {  # table -> its columns besides id and a, and what else it has; each 
     "w_child": ("c int", "CREATE TABLE sqlverify_t.w_kid () INHERITS (sqlverify_t.w_child); CREATE FUNCTION sqlverify_u.tk() RETURNS "
                          "trigger LANGUAGE plpgsql AS 'BEGIN PERFORM sqlverify_u.ran(1); RETURN new; END'; CREATE TRIGGER r AFTER "
                          "UPDATE ON sqlverify_t.w_kid FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tk()")}
-PLACES_OK = {"k_default": ("c int DEFAULT sqlverify_t.same(1)", ""), "k_check": ("CHECK (sqlverify_t.same(a) > 0)", ""),
+PLACES_OK = {"k_serial": ("c serial, d int DEFAULT nextval('sqlverify_t.k_serial_c_seq')", ""),
+             "k_default": ("c int DEFAULT sqlverify_t.same(1)", ""), "k_check": ("CHECK (sqlverify_t.same(a) > 0)", ""),
              "k_index": ("c int", "CREATE INDEX ON sqlverify_t.k_index (sqlverify_t.same(a)) WHERE a > 0"),
              "k_when": ("c int", "CREATE FUNCTION sqlverify_t.tk() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; "
                                  "CREATE TRIGGER r BEFORE INSERT ON sqlverify_t.k_when FOR EACH ROW WHEN (new.a > 0) EXECUTE "
