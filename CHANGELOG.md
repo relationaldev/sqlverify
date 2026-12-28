@@ -3,7 +3,8 @@
 ## 0.4.1 (2026-12-28): repairs
 
 A small release: faults through which 0.4.0 could write to a database it was told only to read, show a password, or
-call a run clean without ground. No new option; `report.json` keeps its keys. Update, and run it on copies only: the
+call a run clean without ground. No new option, but options must be written in full; `report.json` keeps its keys. More
+functions than before are left out, each with the reason. Update, and run it on copies only: the
 security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
 
 ### Fixed: code that writes was called
@@ -18,8 +19,19 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   runs code that commits on its own, moves a sequence, runs dynamic SQL, acts outside the database or cannot be read
   is itself not read.
 - Oracle: `OPEN cursor FOR` a text, SQL macros and `DBMS_SQL` through a synonym are dynamic SQL; code in C, Java or
-  JavaScript, operators, and requests through `HTTPURITYPE` are not called.
-- PostgreSQL: `EXECUTE(...)` without a blank is dynamic SQL; `COPY` to or from a file or a program of the server,
+  JavaScript, operators, requests through `HTTPURITYPE` and views read through `DBURITYPE` are not called.
+- **Names are read as the engine reads them**: with the letters of any language (`prüf_log`), and in quotes with blanks
+  and signs (`"Log It"`, `s."NEXTVAL"`), for calls, views, packages, synonyms, tables and sequences. Each engine has
+  its own list of words: an Oracle routine named `NORMALIZE` or `LIMIT` is followed. On Oracle everything that
+  `ALL_DEPENDENCIES` says a unit uses is followed too, however its text names it.
+- **PostgreSQL target: what is not read leaves a function out**, as on a source: a routine of a schema that the URL does
+  not name, a routine in another language than SQL and PL/pgSQL, a routine of an extension that is not declared to
+  change nothing. Name a helper's schema in the URL (`?schema=app,util`) to have it read. A view of the target that
+  reaches such code, a sequence or another database is not read.
+- PostgreSQL: a statement or a name before a `(` that this version cannot place leaves the function out, with the place
+  named, instead of being passed over.
+- PostgreSQL: `EXECUTE(...)` without a blank and `EXECUTE` of a variable of any name are dynamic SQL; `COPY` to or
+  from a file or a program of the server in every form, `DO` with its text in single quotes, aggregates,
   quoted names of routines, functions written with `BEGIN ATOMIC` or `RETURN`, and functions that read a view that
   moves a sequence are seen.
 - Comments and strings are read as the engine reads them: `--/*`, nested comments (PostgreSQL, SQL Server), a comment
@@ -29,18 +41,27 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
 
 ### Fixed: passwords
 
-- No message, report, folder name or error trace shows the password of a URL that is mistyped or stands in the wrong
-  option, nor a value behind an unknown option. A value that looks like it holds a password is refused with exit code
-  2 in every option but `--source` and `--target`.
+- The password of a URL that is mistyped or stands in the wrong option is no longer shown or stored, nor is what stands
+  behind an unknown option. A value that looks like it holds a password is refused with exit code 2 in every option but
+  `--source` and `--target`. What can still be shown is in `docs/KNOWN_ISSUES.md` (Secrets and files).
+- Options must be written in full: `--source-password X` was taken for `--source-password-env X`, and `X` was printed.
+- A URL with a second `@` before the host (`postgresql://user@password@host`) is refused. An `@` inside a user's name is
+  written `%40`.
 
 ### Fixed: clean without ground
 
 - **Exit code changed: a run that compared nothing ends with 2, not 0**, and is not clean for sign-off. Its reports
-  are written.
+  are written. Only empty tables, or only objects that `CANNOT TELL`, are nothing compared. A `--recheck` with nothing
+  left to recheck still ends with 0.
 - **Exit code changed: two URLs that lead to one database and read the same schema are refused with 2**, whatever the
   addresses, before `--copy-rows` changes anything. Two different schemas of one database are compared as before.
 - With `--compare-effects`: changes in a table named like a word of SQL (`statement`, `first`, `row`, `values`) are
   seen.
+
+### Known
+
+- More is read before anything is called. A run over a dictionary of some thousand objects can take longer than with
+  0.4.0.
 
 ### Changed
 

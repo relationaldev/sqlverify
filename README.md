@@ -335,7 +335,14 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   code below, a schema that is not read, a database link, a wrapped body) is left out and listed with the routine
   and its package named. Leaving a function out is the safe choice: it is never called. On a PostgreSQL target,
   routines whose effect outlives a rollback (`dblink`, `lo_import` and `lo_export`, session-level advisory locks,
-  `pg_terminate_backend` and the like) leave a function out too. On a PostgreSQL source (upgrade mode) every call and
+  `pg_terminate_backend` and the like) leave a function out too, and so does code that is not read: a routine of a
+  schema that the target URL does not name, a routine written in another language than SQL and PL/pgSQL, a routine of
+  an extension or of PostgreSQL itself that is neither on the list of harmless routines nor declared to change
+  nothing (`IMMUTABLE`, `STABLE`). When your functions use helpers in a schema of their own, name it too
+  (`?schema=app,util`): its routines are then read and followed. A view of the target that reaches such code, takes a
+  sequence's value or leaves the transaction is not read. What the reader cannot place leaves the function out, with
+  the place named: a statement or a called name of PostgreSQL that it does not know, a character outside ASCII that is
+  no letter in the code of the other engines. On a PostgreSQL source (upgrade mode) every call and
   read runs in a read-only transaction that is rolled back, and the rule is default deny again: what a read-only
   transaction does not stop, and any PostgreSQL-supplied routine not on the list, leaves a function or view out
   (Upgrades: PostgreSQL to PostgreSQL).
@@ -386,7 +393,8 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
 
 The passwords are read from the environment, never from the URL. Replace the text in the single quotes with each
 password; the single quotes make a shell take a `!`, a `$` or a blank in a password as written (a single quote
-inside a password is written `'\''`).
+inside a password is written `'\''`). In a URL a sign such as `@`, `:`, `/` or a blank inside a name is written as
+`%40`, `%3A`, `%2F` or `%20`. Write every option in full: a shortened name is refused.
 
 ```sh
 export SQLVERIFY_SOURCE_PASSWORD='the source password'
@@ -458,12 +466,14 @@ Exit codes:
 
 | exit code | without `--exit-on-new` | with `--exit-on-new` |
 |---|---|---|
-| **0** | something was compared and no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
+| **0** | something was compared (a table's rows or an object; an object that `CANNOT TELL` is not compared, nor is an empty table) and no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | something was compared, and no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
 | **1** | at least one object differs and no entry accepts it | at least one object differs, is not accepted, and is NEW, CHANGED or APPEARED since the previous report |
 | **2** | nothing was compared (the reports are written and say so), or the run could not be made: a connection failed, the two URLs lead to one database and read the same schema in it, a wrong argument or combination of options (`--compare-effects` without `--source-is-a-copy`, or the reverse), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
 
 Without `--accept` no object is accepted and no rule is in force, so the exit code is that of version 0.1.0: 1 when
 an object differs. `UNDEFINED ON THIS DATA` and `CANNOT TELL` never make the exit code 1; read them in the report.
+A `--recheck` of a report in which nothing is left to recheck runs no object and ends with 0; it says so, and it is not
+clean for sign-off.
 An entry of the acceptance file that no longer fits (below) accepts nothing.
 
 ### Same rows first
@@ -879,7 +889,13 @@ named, when it reaches (directly or through any routine it reaches, in a package
 - a view, or a table with a virtual column or a column of an object type, whose reading runs code that commits on its
   own, moves a sequence, runs dynamic SQL, acts outside the call or cannot be read (such a view or table is not read
   itself either);
-- code in another language (C, Java, JavaScript), an operator, or a request through `HTTPURITYPE` or `URIFACTORY`.
+- code in another language (C, Java, JavaScript), an operator, a request through `HTTPURITYPE` or `URIFACTORY`, or
+  a view read through a text with `DBURITYPE`;
+- an Oracle-supplied object type with methods other than `XMLTYPE`, `ANYDATA`, `ANYTYPE`, `ANYDATASET`, `SDO_GEOMETRY`
+  and the `JSON_..._T` types.
+
+What a unit uses is read from its text and from `ALL_DEPENDENCIES` together, so that a name written in quotes, with
+letters of any language, or like a word of another engine's grammar is followed.
 
 Oracle packages that act outside the call (`DBMS_SCHEDULER`, `DBMS_JOB`, `UTL_FILE`, `UTL_HTTP`, `DBMS_PIPE` and the
 others in `builtins.EFFECT_PACKAGES`) are named as changing data; the others not on the list as unknown. The list
@@ -1528,6 +1544,9 @@ quotes: in Oracle text `$$name` is an inquiry directive, and every branch of con
 | any other routine of `pg_catalog` | `calls X, a PostgreSQL-supplied routine that is not on the list of routines known to change no data and to act nowhere outside the call` |
 | a routine of an extension | `calls X of the extension E, whose code is not read` |
 | a routine of a schema that is not read | `calls S.X, code of a schema that is not read` |
+| a name before a `(` that is no routine of the database, no word of the grammar, no alias and no cursor | `calls X, which is no routine of the database that the catalog shows and no word this version knows: what it does is unknown` |
+| a statement whose first word is none of SQL's or PL/pgSQL's that this version knows; a `DO` block given as a quoted string | `holds a statement that begins with X, which this version does not read: what it does is unknown`; `runs a DO block whose text is not read ...` |
+| a routine in another language than SQL and PL/pgSQL | `is written in the language L, which is not read: what it does is unknown` |
 | dynamic SQL (`EXECUTE`) | `dynamic SQL` (as between engines) |
 | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COMMIT`, `ROLLBACK`, DDL | `changes data: ...` (as between engines) |
 
@@ -1539,8 +1558,9 @@ upgrade mode, not compared: `not comparable: reads PostgreSQL's own catalog, whi
 identifiers of the objects, and from one major version to another the catalog's columns and PostgreSQL's own
 objects): source: pg_attribute, pg_class; target: ...`. A name merely qualified with `pg_catalog` (an operator such
 as `OPERATOR(pg_catalog.||)`, a function such as `pg_catalog.upper`, a type such as `pg_catalog.text`) reads no
-catalog and is no reason, in upgrade mode or between engines. The target's texts are read as they are between
-engines.
+catalog and is no reason, in upgrade mode or between engines. The target's texts are read as those of every PostgreSQL
+target (What it does and does not do, above): what is not read leaves a function out, what the rollback undoes does
+not.
 
 With the two options the same list applies to the routines compared by their effects and to the routines their triggers
 reach, except the sequences, whose moves are reported (Values that differ by nature; Sequences that moved).
@@ -1867,7 +1887,8 @@ not compared (running it again would set them aside again).
 
 The first section of `report.md`, and `signoff` in `report.json`:
 
-- whether the run is clean for sign-off, and if not, why: it is clean when no object differs that is not accepted,
+- whether the run is clean for sign-off, and if not, why: it is clean when something was compared, no object differs
+  that is not accepted,
   every object paired on both sides was run (no `--recheck`, `--only` or `--exclude`, and `--objects` naming both
   views and functions), and no table changed during the function calls;
 - the counts: differences not accepted (in `report.md` the first 30 by name, then "and N more, not named here:

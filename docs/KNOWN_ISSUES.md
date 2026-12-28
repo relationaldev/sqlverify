@@ -11,9 +11,11 @@ wrote stayed in the database, and the report could still say "Clean for sign-off
   what it could not see for nothing and called the function. When the helper commits on its own
   (`PRAGMA AUTONOMOUS_TRANSACTION`) or takes values of a sequence, that happened on the source.
 - Oracle and PostgreSQL, any account: code hidden from the reading by the way it is written (comment signs inside
-  comments, `EXECUTE(...)` without a blank, a cursor opened for a text, a quoted string or name), and code reached
-  through a view, a synonym, an object type, the first use of a package, or packages that call each other.
-- PostgreSQL target: `COPY` to a file or a program of the server was run when the account may do so.
+  comments, `EXECUTE(...)` without a blank, a cursor opened for a text, a quoted string or name), code with a name
+  that holds a letter outside ASCII (`prüf_log`), a blank or a sign, and code reached through a view, a synonym, an
+  object type, the first use of a package, or packages that call each other.
+- PostgreSQL target: `COPY` to a file or a program of the server was run when the account may do so, and a helper in a
+  schema that the URL does not name was called without being read.
 - A password typed into the wrong option, after a misspelled option or in a mistyped URL was printed, and in some
   cases stored in the report or used as a folder's name.
 
@@ -52,8 +54,8 @@ With default options:
   the call timeout, call after call. So is `SELECT ... FOR UPDATE` on the path of the item above.
 - **Views of a PostgreSQL target:** when a view differs it is read again outside a rolled-back transaction. A
   view that calls a function that writes then leaves rows on the target (added 2026-12-28: also when the view does
-  not differ). A sequence moves on any read. **Repaired in 0.4.1** but for the sequence: every read of a view is
-  rolled back.
+  not differ). A sequence moves on any read. **Repaired in 0.4.1:** every read of a view is rolled back, and a view
+  that reaches a sequence, another database or code that is not read is left out with the reason.
 - **On a PostgreSQL server with `standard_conforming_strings` off**, a text value read from a table can end the
   statement the tool builds and be run as a statement of its own, on the target and on the source.
 
@@ -64,7 +66,8 @@ With default options:
   outside the database, and a copy of the database does not prevent it. With `--compare-effects` and
   `--source-is-a-copy` the same holds for procedures. Before a run, look for functions that use such an extension,
   and leave them out with `--exclude`, or remove the extension's access to the outside from the server you run
-  against.
+  against. **Repaired in 0.4.1** but for one case: a routine that its extension declares to change nothing (`IMMUTABLE`
+  or `STABLE`) is trusted on a target.
 
 - **Oracle: a helper the account cannot see was taken for nothing** (added 2026-12-28; see the security notice):
   functions, procedures, package bodies, types, views, tables, operators and synonyms. **Repaired in 0.4.1.**
@@ -75,6 +78,14 @@ With default options:
   PostgreSQL target: `EXECUTE(...)` without a blank, `COPY` to or from a file or a program, quoted names of routines
   (`"setval"(...)`), functions written with `BEGIN ATOMIC` or `RETURN`, functions that read a view that moves a
   sequence. **Repaired in 0.4.1.**
+- **Code was not seen because of its name** (added 2026-12-28), on every engine: a routine, package, view or table
+  whose name holds a letter outside ASCII, or in quotes a blank or a sign; on Oracle also one named like a word of
+  another engine's grammar (`NORMALIZE`, `POSITION`, `LIMIT`, `OFFSET`), `s."NEXTVAL"` in quotes, and a view read
+  through `DBURITYPE`. **Repaired in 0.4.1**, on Oracle with the help of `ALL_DEPENDENCIES`.
+- **PostgreSQL target: a helper in a schema that the URL does not name was called without being read** (added
+  2026-12-28), and functions in another language than SQL and PL/pgSQL, `DO` with its text in single quotes, and
+  `EXECUTE` of a variable named `function` or `procedure`. **Repaired in 0.4.1:** what is not read leaves the function
+  out. Name the helper's schema in the URL to have it read.
 - **Oracle: a trigger `AFTER SERVERERROR` fires for errors the tool causes** (added 2026-12-28). A function is also
   called with values that make it fail. When the database or the schema has such a trigger, it runs for each of these
   errors, and what it writes stays. Before a run, look into `DBA_TRIGGERS` for the event `ERROR`, and disable such
@@ -83,10 +94,13 @@ With default options:
   also those that read no copied table: their queries run, with the functions they call.
 - **Row security policies run at every read of their table** (added 2026-12-28; reproduced on Oracle, not run on
   PostgreSQL). The function of an Oracle policy (`DBMS_RLS`) that writes and commits does so when the tool reads the
-  table, as it does for every other reader. The tool does not look for such policies.
+  table, as it does for every other reader. The tool does not look for such policies. The same holds for the handler
+  of a fine-grained audit policy (`DBMS_FGA`; reproduced on Oracle): it runs at every read the policy covers. Before a
+  run, look into `DBA_POLICIES` and `DBA_AUDIT_POLICIES` (column `PF_FUNCTION`), and disable such policies on the copy.
 - **PostgreSQL target: code reached without a call by its name is not seen** (added 2026-12-28): through an operator, a
-  cast, a domain's check, an aggregate, a parameter's default, `(row).function`, a name written `U&"..."`, or SQL
-  given as text to `query_to_xml`. What it writes is rolled back; a sequence it moves stays moved. On Oracle: a view
+  cast, a domain's check, a parameter's default, or `(row).function`. What it writes is rolled back; a sequence it
+  moves stays moved. An aggregate of the application, a name written `U&"..."` and `query_to_xml` are **repaired in
+  0.4.1**. On Oracle: a view
   read through the text of an XQuery (`fn:collection("oradb:/...")`) is not seen.
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
@@ -107,9 +121,9 @@ With default options:
   statement does. The barrier against commits does not always hold: in one test a function committed an update to
   an application table on every call, and the run ended with NO DIFFERENCE and exit code 0.
   **Repaired in 0.4.1.**
-- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone
-  (repaired in 0.4.1), an escape string continued on the next line, a name longer than 63 bytes, a name with a
-  character such as a no-break space or the euro sign. The function or view is then run although it calls code that writes.
+- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone,
+  an escape string continued on the next line, a name longer than 63 bytes, a name with a character such as a no-break
+  space or the euro sign. The function or view is then run although it calls code that writes. **Repaired in 0.4.1.**
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses.
 
@@ -140,7 +154,8 @@ run it against a server with `standard_conforming_strings` off.
   procedure changed a row, and the procedure is meant to change some, check it by hand.
 
 - **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
-  names a schema without objects, or the account sees none. **Repaired in 0.4.1:** not clean, exit code 2.
+  names a schema without objects, or the account sees none, or when there were only empty tables or only objects that
+  `CANNOT TELL`. **Repaired in 0.4.1:** not clean, exit code 2.
 - **Added 2026-12-28: one database on both sides was compared with itself**, and clean. **Repaired in 0.4.1:** the
   run stops with exit code 2 when the same schema is read on both sides. Two schemas of one database are compared.
 - **Added 2026-12-28: with `--compare-effects`, on PostgreSQL, a change made by `EXECUTE('...')` without a blank, or in
@@ -187,8 +202,9 @@ run it against a server with `standard_conforming_strings` off.
 - Added 2026-12-28: a URL or another text with a password given to any other option, or behind a misspelled one, was
   printed, stored in `report.json` (`--only`) or used as a folder's name (`--out`). **Repaired in 0.4.1.** What is
   left: a bare password in the place of a file's name or a time zone (`--accept PASSWORD`) cannot be told from a
-  name, and the message that no such file exists shows it; and other users of the machine can see a command line
-  while it runs.
+  name, and the message that no such file exists shows it; a password in the place of the user, the host, the database
+  or the schema of a URL (`postgresql://PASSWORD@host/db`) is taken for that name, shown and stored; and other users of
+  the machine can see a command line while it runs.
 - The reports hold row values and call arguments (the README says so), and every file is written readable by
   all users of the machine. Set `umask 077` before a run, and keep the output folder private.
 - The row fingerprints in `report.json` can be reversed by guessing for rows of few, guessable values.

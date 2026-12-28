@@ -47,6 +47,8 @@ def test_stems():
     ("oracle", 'BEGIN SELECT 1 "a\'b" INTO x FROM dual; COMMIT; END;', "COMMIT"),
     ("oracle", "BEGIN x := '/*'; COMMIT; END;", "COMMIT"),
     ("postgres", "BEGIN x := E'a\\'b'; PERFORM nextval('s'); END", "a sequence"),
+    ("postgres", "BEGIN x := E'a' -- c\n  'b\\''; PERFORM nextval('s'); x := 'c'; END", "a sequence"),
+    ("postgres", "BEGIN x := 'a'\n 'b\\'; PERFORM nextval('s'); x := 'c'; END", "a sequence"),
     # no blank after EXECUTE, a quoted name of a routine
     ("postgres", "BEGIN EXECUTE('select 1'); END", "dynamic SQL"),
     ("postgres", "BEGIN EXECUTE$x$select 1$x$; END", "dynamic SQL"),

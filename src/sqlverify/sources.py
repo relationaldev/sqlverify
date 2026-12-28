@@ -84,6 +84,9 @@ _BODY_DO = re.compile(r"(?:^|[^\w$.])do(?:\s+language\s+[\w\"]+)?\s*$")
 _CREATE_ROUTINE = re.compile(r"\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\b")
 
 
+_PLAIN = re.compile(r"[^$'\"/-]+")
+
+
 def _dollar_body(before: str) -> bool:
     """Whether a dollar-quoted string that follows `before` (the cleaned text so far) is the body of a routine or of
     a DO block: code, read as such; any other is a literal."""
@@ -129,11 +132,14 @@ def clean(src: str, engine: str = "") -> str:
             i = comment_end(s, i, engine)
             out.append(" ")
             continue
-        out.append(ch)
-        i += 1
+        m = _PLAIN.match(s, i + 1)  # up to the next character that may begin a literal, a comment or a quoted name
+        j = m.end() if m else i + 1
+        out.append(s[i:j])
+        i = j
     return "".join(out).lower()
 
 
+_CONTINUED = re.compile(r"(?:[ \t\f\v]|--[^\r\n]*)*[\r\n](?:\s|--[^\r\n]*[\r\n])*'")
 _Q_CLOSE = {"[": "]", "{": "}", "(": ")", "<": ">"}
 
 
@@ -151,7 +157,10 @@ def literal_end(s: str, i: int, engine: str = "") -> int:
         if s[j] == "\\" and kind == "e" and engine == "postgres" or s.startswith("''", j):
             j += 2
         elif s[j] == "'":
-            return j + 1
+            more = _CONTINUED.match(s, j + 1) if kind == "e" and engine == "postgres" else None
+            if more is None:
+                return j + 1
+            j = more.end()  # goes on behind a line break, with the same rules
         else:
             j += 1
     return len(s)
