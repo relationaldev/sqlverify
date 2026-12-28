@@ -51,7 +51,7 @@ from .naming import CONVENTIONS, Mapping, convention_name, split_name
 from .builtins import Resolver, resolver_for, unit_reasons
 from .plsql import BodyModel, Routine, Site, SpecModel, assigned, call_sites, calls_in, package_constants, \
     parse_body, parse_spec, tokens, without_defaults, wrapped
-from .sources import Units, catalog_closure, catalogs_named, closure, direct_reasons, synonyms_of, words
+from .sources import Units, catalog_closure, catalogs_named, closure, direct_reasons, shortened, synonyms_of, words
 
 PLSQL_ONLY = {"BOOLEAN": "BOOLEAN", "PL/SQL BOOLEAN": "BOOLEAN", "PL/SQL RECORD": "a record",
               "TABLE": "a collection", "VARRAY": "a collection", "PL/SQL TABLE": "a collection",
@@ -304,6 +304,8 @@ class Reach:
                 return [x for k in self.by_name[a] for x in self._pkg_call(k, parts[1:])]
             if a in self.scat.synonyms:
                 return self._synonym(a, site)
+            if self.units.get(a, "").lstrip()[:4].upper() == "TYPE":  # a static method of an object type: ty.g()
+                return [("unit", a)]
         why = self.outside.outside(site)
         return [why] if why else []
 
@@ -359,7 +361,7 @@ class Reach:
             if n != start:
                 if rs:
                     change.append("%s%s (%s)" % ("" if n[0] == "init" else "calls ", self.label(n),
-                                                 "; ".join(sorted(set(rs)))[:200]))
+                                                 shortened("; ".join(sorted(set(rs))), 200)))
                 if cs:
                     cats.append("%s%s (%s)" % ("" if n[0] == "init" else "calls ", self.label(n),
                                                "; ".join(sorted(set(cs)))[:200]))
@@ -420,10 +422,10 @@ def views_that_run(scat: Catalog) -> dict[str, str]:
             rs = [x for x in rs if _IN_A_QUERY.search(x)]
             for node in order[1:]:
                 own = sorted({x for x in reach.fact(node)[0] if _IN_A_QUERY.search(x)})
-                rs += ["calls %s (%s)" % (reach.label(node), "; ".join(own)[:200])] if own else []
+                rs += ["calls %s (%s)" % (reach.label(node), shortened("; ".join(own), 200))] if own else []
             if rs:
                 found[n] = "reads the %s %s, which runs code that must not run: %s" % (
-                    "table" if n in tables else "view", n.upper(), "; ".join(rs)[:300])
+                    "table" if n in tables else "view", n.upper(), shortened("; ".join(rs), 300))
         found.update({s: found[n] for s, n in synonyms.items() if n in found and s not in texts})
         if set(found) == set(bad):
             break

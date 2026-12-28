@@ -40,7 +40,7 @@ import re
 from typing import Any
 
 from .sources import (ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing, _search_path,
-                      _unq, clean, split_args, strip_comments, words)
+                      _unq, clean, shortened, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -219,6 +219,9 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
                        "ts_rewrite pg_input_is_valid pg_input_error_info domain_in domain_recv record_in record_recv "
                        "array_in array_recv range_in range_recv multirange_in multirange_recv crosstab crosstab2 crosstab3 "
                        "crosstab4 crosstab_hash connectby xpath_table".split())
+# random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
+_RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
+           "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
 _ATTRIBUTE = re.compile(r"(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])" % _PG_IDENT)
 _SYMBOLS = re.compile(r"[-+*/<>=~!@#%^&|`?]+")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
@@ -317,7 +320,7 @@ class Resolver:
 
     def _harmless(self, name: str) -> bool:
         """Whether no routine outside the application of this name may change anything (or there is none)."""
-        return all((s, name) in self.steady or (s, e) == ("pg_catalog", "") and name in _READS
+        return all((s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
                    for s, e in self.outside.get(name, []))
 
     def _call(self, qual: str, name: str, c: str, m: re.Match) -> str:
@@ -372,6 +375,9 @@ class Resolver:
                "%s" % (qual + "." if qual else "", name, NOT_READ)
 
     def _outside(self, name: str, hits: list[tuple[str, str]]) -> str:
+        hits = [h for h in hits if _RANDOM.get(name) != h[1]]
+        if not hits:
+            return ""
         if self.target:
             if name in NAMED and not _NOT_UNDONE.match(name):
                 return ""
@@ -428,7 +434,7 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units:
     out += [r for r in Resolver(cat).reasons(text) if r not in out]
     for w in sorted((units or Units(cat, "postgres")).calls(text)):
         if unit_closure.get(w):
-            out.append("calls %s (%s)" % (w, "; ".join(sorted(set(unit_closure[w])))[:200]))
+            out.append("calls %s (%s)" % (w, shortened("; ".join(sorted(set(unit_closure[w]))), 200)))
     return out
 
 
@@ -524,14 +530,14 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
     for v in sorted(views):
         rs = reasons("view " + v)
         if rs:
-            out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
+            out[v] = "reads the view %s, which runs code that must not run: %s" % (v, shortened("; ".join(rs), 300))
     places = []
     for n, h in hidden.items():
         # a table's default that takes a value of a sequence is ordinary: what is written is read as before
         rs = reasons(n, sequences=h.when != "write")
         if rs:
-            places.append((h, "; ".join(rs)[:300]))
-    refreshed = {k: "; ".join(rs)[:300] for n, k in stored.items() for rs in [reasons(n)] if rs}
+            places.append((h, shortened("; ".join(rs), 300)))
+    refreshed = {k: shortened("; ".join(rs), 300) for n, k in stored.items() for rs in [reasons(n)] if rs}
     cat.runs_when_read = (out, places, refreshed)
     return cat.runs_when_read
 

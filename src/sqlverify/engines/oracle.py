@@ -821,9 +821,12 @@ class OracleEngine(Engine):
         upd_of: dict[tuple, list] = {}
         for own, name, col in r.rows:
             upd_of.setdefault((own, name), []).append(col)
-        r = self.run("SELECT owner, trigger_name, table_owner, table_name, trigger_type, triggering_event, status, "
-                     "when_clause FROM sys.all_triggers WHERE table_owner IN %s AND base_object_type IN ('TABLE', 'VIEW') "
-                     "ORDER BY owner, trigger_name" % sin)
+        ask = ("SELECT owner, trigger_name, table_owner, table_name, trigger_type, triggering_event, status, when_clause "
+               "FROM %s WHERE table_owner IN %s AND base_object_type IN ('TABLE', 'VIEW') ORDER BY owner, trigger_name")
+        r = self.run(ask % ("sys.dba_triggers", sin))
+        if not r.ok:
+            r = self.run(ask % ("sys.all_triggers", sin))
+            self._unseen_triggers(cat, sin)
         _need(r)
         for own, name, town, tname, ttype, event, status, when in r.rows:
             ttype = (ttype or "").upper()
@@ -891,6 +894,27 @@ class OracleEngine(Engine):
         _need(r)
         cat.sequences = [(o, n) for o, n in r.rows]
         cat.effects_read = True
+
+    def _unseen_triggers(self, cat: Catalog, sin: str) -> None:
+        """Without DBA_TRIGGERS, ALL_TRIGGERS shows an account that is not the owner the triggers of the tables granted
+        to it one by one (or to its roles); of a table that it reads by READ ANY TABLE or SELECT ANY TABLE it shows
+        none, and does not say that it leaves them out."""
+        r = self.run("SELECT USER FROM sys.dual")
+        _need(r)
+        user = r.rows[0][0]
+        r = self.run("SELECT COUNT(*) FROM sys.session_privs WHERE privilege = 'CREATE ANY TRIGGER'")
+        _need(r)
+        if int(r.rows[0][0]):  # shown every trigger
+            return
+        r = self.run("SELECT DISTINCT table_schema, table_name FROM sys.all_tab_privs WHERE table_schema IN %s AND privilege "
+                     "IN ('SELECT', 'READ')" % sin)
+        _need(r)
+        granted = {(o.lower(), t.lower()) for o, t in r.rows}
+        for key, t in cat.tables.items():
+            if t.schema != user and key not in granted:
+                cat.facts.setdefault(key, TableFacts()).unseen_triggers = (
+                    "writes %s.%s: whether the table has a trigger, and what it does, is unknown to this account (GRANT "
+                    "READ ON SYS.DBA_TRIGGERS shows it)" % (t.schema, t.name))
 
     def _unseen_children(self, cat: Catalog, sin: str) -> None:
         """Without DBA_CONSTRAINTS, a table that refers to one read may exist unseen: to an account that is not the

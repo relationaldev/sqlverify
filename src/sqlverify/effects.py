@@ -209,16 +209,17 @@ class Reacher:
             i += 1
         return out
 
-    def _says(self, t: str) -> tuple[list, bool, list, list, list]:
+    def _says(self, t: str) -> tuple[list, bool, list, list, list, list]:
         """What a text says by itself, whoever reaches it: the reasons it is never called, whether it changes data, the
-        views it names whose reading runs code that must not run, the catalogs it reads, the names it writes."""
+        views it names whose reading runs code that must not run, the catalogs it reads, the names it writes, and the
+        statements that write a table whose name is not found."""
         if ("says", t) not in self._kept:
             eng = self.eng.engine
             self._kept["says", t] = (
                 list(writes.forbidden(t, eng)) + (self.resolver.reasons(t) if self.resolver is not None else []),
                 any(x in CHANGE_WORDS for x in direct_reasons(t, eng)),
                 sorted(set(self.bad_views) & words(t, eng)) if self.bad_views else [],
-                list(catalogs_named(t, eng)), list(writes.written(t, eng)))
+                list(catalogs_named(t, eng)), list(writes.written(t, eng)), writes.unplaced_writes(t, eng))
         return self._kept["says", t]
 
     def resolve(self, name: str, own_schema: str) -> tuple[str, Any]:
@@ -268,8 +269,9 @@ class Reacher:
             trig_table = ""
             if label.startswith("trigger "):
                 trig_table = label.split(" on ")[-1]
-            says, changing, bad, cats, written = self._says(t)
-            changes = changes or changing
+            says, changing, bad, cats, written, unplaced = self._says(t)
+            changes = changes or changing or bool(unplaced)
+            unknown += ["%s (%s)" % (r, label) for r in unplaced]
             own_text = label == "its own text"
             of_own = own_text or start is None and self._own != "" and label == "unit " + self._own.upper()
             key = ("of", label, trig_table, self.session_by_nature, t)
@@ -311,6 +313,7 @@ class Reacher:
                         if lab not in done_trig:
                             done_trig.add(lab)
                             texts.append((lab, x.text))
+                            texts[:] = self._closure(texts)
                 else:
                     unknown.append("%s (%s)" % (k, label))
             if trig_table and trig_table in fed:  # :NEW.c := a clock or a sequence in a trigger of that table
@@ -353,6 +356,8 @@ class Reacher:
                     elif deletes and dl in _CHANGES_CHILD or updates and up in _CHANGES_CHILD:
                         forbidden.append("changes %s.%s, a table of a schema that is not read, through a foreign key: what "
                                          "that runs is unknown (%s)" % (*(x.upper() for x in child), label))
+                if first and facts and facts.unseen_triggers:
+                    forbidden.append("%s (%s)" % (facts.unseen_triggers, label))
                 if deletes and facts and facts.unseen_children:
                     forbidden.append("%s (%s)" % (facts.unseen_children, label))
         if tables:

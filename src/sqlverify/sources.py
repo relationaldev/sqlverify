@@ -215,7 +215,9 @@ def code_of(src: str, engine: str) -> str:
 
 def direct_reasons(src: str, engine: str) -> list[str]:
     c = code_of(src, engine)
+    from .writes import unplaced_kinds  # writes reads with the rules of this module
     out = [name for name, pat in CHANGE if re.search(pat, c)]
+    out += [x for x in unplaced_kinds(c, engine) if x not in out]
     out += ["%s, which acts outside the call" % name for name, pat in OUTSIDE.get(engine, []) if re.search(pat, c)]
     if dynamic(c, engine):
         out.append("dynamic SQL")
@@ -547,7 +549,9 @@ class Units:
                 name = _unq(raw)
                 if name not in self.by_name and name not in self.aggregates:
                     continue
-                if not raw.startswith('"') and (name in PG_GRAMMAR or not self._pg_call_here(c, m.start(), name)):
+                # behind the name of a schema no word is one of the grammar: app.normalize(x) is a call
+                if not raw.startswith('"') and (not quals and name in PG_GRAMMAR or
+                                                not self._pg_call_here(c, m.start(), "" if quals else name)):
                     continue
                 found += [k for k in self.aggregates.get(name, []) if not quals or self.schema_of[k] == quals[-1]]
                 if name in self.by_name:
@@ -635,6 +639,18 @@ def units_of(src: object, engine: str) -> Units:
     return src if isinstance(src, Units) else Units(src, engine)
 
 
+# what the rules look for in the reasons of a routine or a view reached
+_TOLD = re.compile(r"an autonomous transaction|a sequence|dynamic SQL|unknown|outside the call|over a database link")
+
+
+def shortened(reasons: str, size: int) -> str:
+    """Reasons cut to a size for the reader. What a rule still looks for in them (`_TOLD`) is not lost by the cut: it
+    stands behind the text that was kept."""
+    kept = reasons[:size]
+    lost = [w for w in dict.fromkeys(_TOLD.findall(reasons)) if w not in kept]
+    return kept + (" ... " + ", ".join(lost) if lost else "")
+
+
 def _inherit(direct: dict[str, list[str]], calls: dict[str, list[str]]) -> dict[str, list[str]]:
     """Unit key -> its own reasons and those of the units it calls, to any depth. Units that call each other in a circle
     all get what any of them reaches: a reading made while the circle was open is not complete, so a unit left without
@@ -650,7 +666,7 @@ def _inherit(direct: dict[str, list[str]], calls: dict[str, list[str]]) -> dict[
         for m in calls[n]:
             sub = go(m, stack | {n})
             if sub:
-                rs.append("calls %s (%s)" % (m, "; ".join(sorted(set(sub)))[:200]))
+                rs.append("calls %s (%s)" % (m, shortened("; ".join(sorted(set(sub))), 200)))
         memo[n] = rs
         return rs
     out = {n: go(n, frozenset()) for n in direct}
@@ -660,7 +676,7 @@ def _inherit(direct: dict[str, list[str]], calls: dict[str, list[str]]) -> dict[
             new = [m for m in calls[k] if m not in seen]
             order += new
             seen.update(new)
-        out[n] = ["calls %s (%s)" % (m, "; ".join(sorted(set(direct[m])))[:200]) for m in order[1:] if direct[m]]
+        out[n] = ["calls %s (%s)" % (m, shortened("; ".join(sorted(set(direct[m]))), 200)) for m in order[1:] if direct[m]]
     return out
 
 

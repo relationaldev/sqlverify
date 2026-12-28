@@ -75,6 +75,8 @@ def forbidden(text: str, engine: str) -> list[str]:
     if engine == "postgres":
         out += ["%s, which acts outside the transaction" % label for label, pat in PG_OUTSIDE
                 if re.search(pat, c)]
+    if engine == "oracle" and re.search(r"\blog\s+errors\b", c):
+        out.append("LOG ERRORS (the rows it writes to the error table stay after a rollback)")
     if dynamic(c, engine):
         out.append(dynamic_reason(text, engine))
     return out + unplaced(c, engine)
@@ -164,6 +166,56 @@ def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
     return out
 
 
+_AFTER_INSERT = re.compile(r"\s*(%s)" % _NAME)
+_AFTER_UPDATE = re.compile(r"\s*(?:only\s+)?(%s)(?:\s+(?:as\s+)?%s)?\s*\bset\b" % (_NAME, ANY_NAME))
+_AFTER_DELETE = re.compile(r"\s*(from\b\s*)?(?:only\s+)?(%s)" % _NAME)
+
+
+def unplaced_writes(text: str, engine: str) -> list[str]:
+    """The reasons of `unplaced_kinds`: such a text writes a table that no one can name."""
+    return ["writes by a form of %s that this version does not read: the table it writes is not found" % k
+            for k in unplaced_kinds(clean(text, engine), engine)]
+
+
+def unplaced_kinds(c: str, engine: str) -> list[str]:
+    """The kinds of the statements (INSERT, UPDATE, DELETE, MERGE) of a cleaned Oracle or PostgreSQL text that write a
+    table whose name `written` does not find (an inline view, a partition, a collection of a row, ONLY with
+    parentheses: the grammar has more forms than the rules above read), each once."""
+    if engine not in ("oracle", "postgres"):
+        return []
+    out: list[str] = []
+
+    def named(m: re.Match | None, group: int, words: set) -> bool:
+        return m is not None and _name(m.group(group)) not in words
+
+    def add(what: str) -> None:
+        if what not in out:
+            out.append(what)
+    for m in re.finditer(r"(?<![\w.$#])(insert|merge)\s+into\b", c):
+        if not named(_AFTER_INSERT.match(c, m.end()), 1, _NO_TABLE):
+            add(m.group(1).upper())
+    for m in re.finditer(r"(?<![\w.$#])insert\s+(?:all|first)\b", c):
+        end = re.search(r"\bselect\b(?![^;]*\binto\b)", c[m.end():])
+        for m2 in re.finditer(r"\binto\b", c[m.end(): m.end() + end.start() if end else len(c)]):
+            if not named(_AFTER_INSERT.match(c, m.end() + m2.end()), 1, _NO_TABLE):
+                add("INSERT")
+    for m in re.finditer(r"(?<![\w.$#])update\b(?!\s*(?:set|on|of|or)\b)(?=[^;]*\bset\b)", c):
+        if re.search(r"\b(?:for|key)\s+$", c[max(0, m.start() - 20):m.start()]) or \
+                not re.match(r"\s*(?:\(|%s)" % ANY_NAME, c[m.end():]):
+            continue  # FOR UPDATE; a name of the application
+        if not named(_AFTER_UPDATE.match(c, m.end()), 1, _NO_TABLE):
+            add("UPDATE")
+    # DELETE without FROM is Oracle's: in PostgreSQL delete(h, k) is a call
+    begins = r"(?:from\b|\(|(?:only|table|the)\s*\()" if engine != "postgres" else r"from\b"
+    for m in re.finditer(r"(?<![\w.$#])delete\b(?=\s*%s)" % begins, c):
+        if re.search(r"\b(?:procedure|function)\s+$", c[max(0, m.start() - 20):m.start()]):
+            continue
+        a = _AFTER_DELETE.match(c, m.end())
+        if not named(a, 2, _NO_TABLE if a and a.group(1) else _NO_TABLE_ALONE):
+            add("DELETE")
+    return out
+
+
 # the session's identity: the two sides are reached by two different logins, so a value of these differs by the
 # connection, not by the code (a trigger that stamps the user who changed a row)
 SESSION = frozenset(("user", "uid", "sys_context", "ora_login_user", "current_user", "session_user", "current_role",
@@ -237,4 +289,4 @@ def default_by_nature(expr: str, session: bool = False, engine: str = "") -> boo
     return _clocky(clean(expr or "", engine), session)
 
 
-__all__ = ["forbidden", "written", "written_events", "fed_by_nature", "default_by_nature", "EFFECTS_ALLOWED"]
+__all__ = ["forbidden", "written", "unplaced_writes", "written_events", "fed_by_nature", "default_by_nature", "EFFECTS_ALLOWED"]

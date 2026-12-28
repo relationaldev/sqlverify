@@ -162,6 +162,7 @@ class TableFacts:
     generation gives (with that expression, lower case)."""
     primary_key: list = field(default_factory=list)  # column names, in key order
     referred_by: list = field(default_factory=list)  # [(referring table key, delete rule, update rule)]
+    unseen_triggers: str = ""  # why a trigger of this table may exist without being seen
     unseen_children: str = ""  # why a table that a foreign key makes refer to this one may exist without being seen
     defaults: dict = field(default_factory=dict)  # column name (lower) -> default expression (lower case)
     identity: set = field(default_factory=set)  # column names (lower) of identity (or serial) columns

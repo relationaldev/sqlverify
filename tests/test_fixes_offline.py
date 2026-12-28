@@ -1178,3 +1178,175 @@ def test_the_headline_says_what_the_result_is_not_about(verdicts: list, left: in
     assert "\n".join(report._signoff(res)).startswith("## Sign-off summary\n\n**%s.**" % first)
     line = cli.summary_line(res, "o")
     assert line.startswith("sqlverify: %s: " % first) if left else line.startswith("sqlverify: 1 views compared; 0")
+
+
+# ---------------------------------------------------------------- what the readers of texts missed
+
+def _reacher(cat: Catalog, engine: str) -> Any:
+    from sqlverify import effects
+    return effects.Reacher(type("E", (), {"engine": engine, "read_only": False})(), cat)
+
+
+def _with_table(engine: str, *triggers: tuple, units: dict | None = None, views: tuple = ()) -> Catalog:
+    """A table T (id, a) of the application, views on it, units, and triggers (table, timing, text)."""
+    from sqlverify.engines.base import Column, Table, Trigger, View
+    cat = _cat(units=units) if engine == "oracle" else _tcat(units or {})
+    cat.tables[("app", "t")] = Table("app", "t", [Column("id", "int"), Column("a", "int")])
+    for v in views:
+        cat.views[("app", v)] = View("app", v, "select id, a from t")
+    for i, (tab, timing, text) in enumerate(triggers):
+        cat.triggers.append(Trigger("app", "g%d" % i, ("app", tab), timing, "INSERT OR UPDATE OR DELETE", "ROW", True, text))
+    return cat
+
+
+@pytest.mark.parametrize("engine,statement", [
+    ("oracle", "update (select id, a from t) set a = 1;"), ("oracle", "delete (select id, a from t) where id = 1;"),
+    ("oracle", "delete from (select id, a from t) where id = 1;"), ("oracle", "delete from (t) where id = 1;"),
+    ("oracle", "insert into (select id, a from t) values (5, 1);"), ("oracle", "update t partition (p1) set a = 1;"),
+    ("oracle", "update only (v) set a = 1;"), ("oracle", "update (t) set a = 1 where id = 1;"),
+    ("oracle", "merge into (select id, a from t) z using dual on (z.id = 1) when matched then update set z.a = 2;"),
+    ("oracle", "insert into table(select ns from v where id = 1) values (5);"),
+    ("oracle", "insert all into (select id, a from t) values (1, 2) select 1 from dual;"),
+    ("oracle", "delete table(select ns from v where id = 1);"), ("oracle", "delete the (select ns from v);"),
+    ("oracle", "update/**/\"T\" subpartition for (3) x set x.a = 1;"),
+    ("postgres", "update only (app.t) set a = 1 where id = 1;"), ("postgres", "update app.t * set a = 1 where id = 1;"),
+    ("postgres", "delete from only (app.t) where id = 1;"),
+    ("postgres", "merge into only app.t t using (select 1 id) s on s.id = t.id when matched then update set a = 1;"),
+    ("postgres", "with u as (update only(app.t) set a = 1 returning id) select id from u;")])
+def test_a_write_whose_table_is_not_found_leaves_the_routine_out(engine: str, statement: str) -> None:
+    head = "PROCEDURE p IS BEGIN %s END;" if engine == "oracle" else "begin %s end"
+    got = _reacher(_with_table(engine), engine).read(head % statement, "app")
+    assert got["changes"] and any("the table it writes is not found" in x for x in got["unknown"]), got
+    assert any(x in ("INSERT", "UPDATE", "DELETE", "MERGE") for x in sources.direct_reasons(head % statement, engine))
+
+
+@pytest.mark.parametrize("engine,statement", [
+    ("oracle", "update t set a = 1; update t x set x.a = 1; update app.t x set a = 1; delete t; delete t where id = 1; "
+               "delete from t x where x.id = 1; insert into t values (1, 2); insert into t partition (p) values (1, 2); "
+               "insert first when 1 = 1 then into t values (1, 2) else into t (id) values (3) select 1 from dual;"),
+    ("oracle", "merge into t z using dual on (z.id = 1) when matched then update set z.a = 2 delete where z.a = 3 when "
+               "not matched then insert (id) values (1);"),
+    ("oracle", "for r in (select id from t for update) loop update t set a = 1 where current of c; end loop; select id "
+               "into x from t where id = 1 for update of a nowait; names.delete; names.delete(3); if updating then null; "
+               "end if; delete from t;"),
+    ("oracle", "cursor c is select a from t for update skip locked; forall i in 1..3 save exceptions update t set a = 1 "
+               "where id = z(i); delete from t returning id bulk collect into z;"),
+    ("postgres", "update t set a = 1; update only t set a = 1; update only app.t as x set (a, id) = (1, 2); delete from t; "
+                 "delete from only t; delete from t * where id = 1; insert into t values (1, 2) on conflict (id) do "
+                 "update set a = excluded.a;"),
+    ("postgres", "merge into t using s on true when matched and s.a > 1 then delete when matched then update set a = 1 "
+                 "when not matched then insert values (1, 2);"),
+    ("postgres", "perform 1 from t for update; perform 1 from t for no key update of t skip locked; for r in select id "
+                 "from t for update loop null; end loop; if tg_op = 'UPDATE' then null; end if; h := delete(h, 'a'); "
+                 "delete from t using u where t.id = u.id;")])
+def test_a_write_whose_table_is_found_says_nothing_more(engine: str, statement: str) -> None:
+    from sqlverify import writes
+    head = "PROCEDURE p IS BEGIN %s END;" if engine == "oracle" else "begin %s end"
+    assert writes.unplaced_writes(head % statement, engine) == []
+    assert _reacher(_with_table(engine), engine).read(head % statement, "app")["unknown"] == []
+
+
+@pytest.mark.parametrize("engine", ["oracle", "postgres"])
+def test_what_the_trigger_of_a_view_calls_is_read(engine: str) -> None:
+    logs = COMMITS % "log_it" if engine == "oracle" else "begin perform dblink_exec('x', 'y'); end"
+    text = "TRIGGER g INSTEAD OF UPDATE ON v FOR EACH ROW BEGIN log_it('x'); END;" if engine == "oracle" else \
+        "begin perform log_it('x'); return new; end"
+    cat = _with_table(engine, ("v", "INSTEAD OF", text), units={"log_it": logs}, views=("v",))
+    body = "PROCEDURE p IS BEGIN update v set a = 1; END;" if engine == "oracle" else "begin update v set a = 1; end"
+    why = _reacher(cat, engine).read(body, "app")["forbidden"]
+    assert any(x in r for r in why for x in ("COMMIT", "dblink")), why
+
+
+def test_rows_kept_by_log_errors_leave_the_routine_out() -> None:
+    from sqlverify import writes
+    for text in ("insert into t select id, 1 from s log errors into err$_t reject limit unlimited;",
+                 "delete from t where id = 1 LOG /* x */\n ERRORS;"):
+        assert any("LOG ERRORS" in r for r in writes.forbidden("PROCEDURE p IS BEGIN %s END;" % text, "oracle")), text
+    assert writes.forbidden("PROCEDURE p IS log errors_t; BEGIN insert into log values ('log errors'); END;", "oracle") == []
+
+
+@pytest.mark.parametrize("user,any_trigger,direct,told", [
+    ("READER", 0, [], {"t", "u"}), ("READER", 0, ["T"], {"u"}), ("READER", 1, [], set()), ("APP", 0, [], set())])
+def test_triggers_that_the_account_cannot_see_are_unknown(user: str, any_trigger: int, direct: list, told: set) -> None:
+    from sqlverify.engines.base import Table
+    cat = _cat()
+    cat.tables = {("app", n): Table("APP", n.upper()) for n in ("t", "u")}
+    eng = object.__new__(OracleEngine)
+
+    def run(sql: str, *a: Any, **k: Any) -> Result:
+        if "FROM sys.dual" in sql:
+            return Result(rows=[[user]])
+        return Result(rows=[["APP", x] for x in direct] if "all_tab_privs" in sql else [[any_trigger]])
+    eng.run = run  # type: ignore[method-assign]
+    eng._unseen_triggers(cat, "('APP')")
+    assert {k[1] for k, f in cat.facts.items() if f.unseen_triggers} == told
+    for name in ("t", "u"):
+        why = _reacher(cat, "oracle").read("PROCEDURE p IS BEGIN update %s set a = 1; END;" % name, "app")["forbidden"]
+        assert any("SYS.DBA_TRIGGERS" in x for x in why) == (name in told), (name, why)
+
+
+@pytest.mark.parametrize("call", ["ty.g()", "\"TY\".g()", "ty/* c */ . g ( )", "app.ty.g()"])
+def test_a_static_method_called_in_a_view_is_a_call(call: str) -> None:
+    ty = "TYPE ty AS OBJECT (a NUMBER, STATIC FUNCTION g RETURN NUMBER);\nTYPE BODY ty IS STATIC FUNCTION g RETURN " \
+         "NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN COMMIT; RETURN 1; END; END;"
+    f = "FUNCTION f RETURN NUMBER IS BEGIN SELECT MAX(z) INTO x FROM v; RETURN x; END;"
+    pk = _solo("RETURN %s;" % call)
+    for text in ("SELECT id, %s z FROM item", "SELECT id, CASE WHEN id > 0 THEN %s END z FROM item",
+                 "SELECT id, 1 z FROM item WHERE %s > 0", "SELECT id, solo.g(1) z FROM item"):
+        cat = _seen({"TY": ty, "F": f}, {("F", "FUNCTION"): [("V", "VIEW")], ("V", "VIEW"): [("TY", "TYPE")]},
+                    {"TY": ["TYPE", "TYPE BODY"], "F": ["FUNCTION"], "V": ["VIEW"]},
+                    views={"V": text % call if "%s" in text else text}, own=True)
+        cat.packages[pk.key] = pk
+        spec, body = ty.split("\n")
+        cat.unread.texts.update({("APP", "TY", "TYPE"): spec, ("APP", "TY", "TYPE BODY"): body})
+        cat.unread.objects[("APP", "SOLO")] = {"PACKAGE": "VALID", "PACKAGE BODY": "VALID"}
+        cat.unread.texts.update({("APP", "SOLO", "PACKAGE"): pk.spec, ("APP", "SOLO", "PACKAGE BODY"): pk.body})
+        assert set(packages.views_that_run(cat)) == {"v"} and "autonomous" in packages.views_that_run(cat)["v"], text
+        assert _reasons_of(cat, "f"), text
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 4, 7])
+@pytest.mark.parametrize("engine", ["oracle", "postgres"])
+def test_a_reason_is_not_lost_on_a_long_way(engine: str, depth: int) -> None:
+    from sqlverify.engines.base import View
+    pad = "customer_account_summary_of_the_month"
+    acts = "PRAGMA AUTONOMOUS_TRANSACTION; BEGIN COMMIT; RETURN 1; END;"
+    units = {"f0_" + pad: "FUNCTION f0_%s RETURN NUMBER IS %s" % (pad, acts) if engine == "oracle" else
+             "begin perform dblink_exec('x', 'y'); return 1; end"}
+    views = {}
+    for d in range(1, depth + 1):
+        views["v%d_%s" % (d, pad)] = "select id, f%d_%s() as z from item" % (d - 1, pad)
+        q = "select max(z) into x from v%d_%s; return x; end;" % (d, pad)
+        units["f%d_%s" % (d, pad)] = "FUNCTION f%d_%s RETURN NUMBER IS x NUMBER; BEGIN %s" % (d, pad, q) \
+            if engine == "oracle" else "declare x int; begin " + q
+    cat = _cat(units=units) if engine == "oracle" else _tcat(units)
+    for n, t in views.items():
+        cat.views[("app", n)] = View("app", n, t)
+    runs = packages.views_that_run(cat) if engine == "oracle" else pg_builtins.views_that_run(cat)
+    assert set(runs) == set(views)
+    if engine == "oracle":
+        assert _reasons_of(cat, "f%d_%s" % (depth, pad))
+
+
+def test_a_name_behind_its_schema_is_no_word_of_the_grammar() -> None:
+    words = ("normalize position values overlay extract row check coalesce trim time user hash list range").split()
+    cat = _tcat({**{w: "begin perform dblink_exec('x', 'y'); return 1; end" for w in words},
+                 **{"f_" + w: "begin return app.%s('a'); end" % w for w in words},
+                 **{"o_" + w: "begin return (select id from t order by app . %s (id) limit 1); end" % w for w in words},
+                 **{"n_" + w: "begin return %s(a from b); end" % w for w in words[:9]}})
+    got = sources.closure(cat, "postgres")
+    assert [w for w in words if not got["f_" + w] or not got["o_" + w]] == []
+    assert [w for w in words[:9] if got["n_" + w]] == []
+
+
+@pytest.mark.parametrize("name,ext", [("uuid_generate_v4", "uuid-ossp"), ("uuid_generate_v1", "uuid-ossp"),
+                                      ("gen_salt", "pgcrypto"), ("gen_random_bytes", "pgcrypto"),
+                                      ("normal_rand", "tablefunc")])
+def test_random_values_of_an_extension_change_nothing_on_the_target(name: str, ext: str) -> None:
+    for sch in ("public", "app"):
+        cat = _tcat({"f": "begin return %s(8)::text; end" % name, "g": "begin return %s.%s(8)::text; end" % (sch, name)},
+                    **{name: [(sch, ext)]})
+        got = pg_builtins.unit_reasons(cat, target=True)
+        assert got == {"f": [], "g": []}, got
+        cat = _tcat({"f": "begin return %s(8)::text; end" % name}, **{name: [("public", "")]})
+        assert pg_builtins.unit_reasons(cat, target=True)["f"]  # a function of that name that is no extension's

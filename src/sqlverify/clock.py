@@ -40,8 +40,8 @@ CLOCK = frozenset((
     "rand", "crypt_gen_random",
     # Db2
     "generate_unique",
-    # PostgreSQL extensions and later versions: pgcrypto's random bytes, the random UUIDs of PostgreSQL 18
-    "gen_random_bytes", "uuidv4", "uuidv7",
+    # PostgreSQL extensions and later versions: pgcrypto's random bytes and salts, tablefunc's normal_rand, the random UUIDs of PostgreSQL 18
+    "gen_random_bytes", "gen_salt", "normal_rand", "uuidv4", "uuidv7",
 ))
 SPECIAL = frozenset(("now", "today", "tomorrow", "yesterday"))  # PostgreSQL's special date inputs, as literals
 NOTE = "its values depend on the clock or on chance (its text, or a routine or view it reaches, names a clock or a " \
