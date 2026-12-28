@@ -146,6 +146,9 @@ class Plan:
 
 # ---------------------------------------------------------------- reading the texts
 
+_CHANGES_CHILD = ("CASCADE", "SET NULL", "SET DEFAULT")  # what a foreign key does to the rows that refer to a row
+
+
 class Reacher:
     """The texts one side's routine reaches, the tables they can write, what in them is never called, and the
     columns they feed by nature."""
@@ -257,6 +260,7 @@ class Reacher:
         nature: dict = collections.defaultdict(set)
         changes = False
         done_trig: set = set()
+        seen_events: set = set()  # (table, whether a DELETE, whether an UPDATE reaches it)
         i = 0
         while i < len(texts):
             label, t = texts[i]
@@ -315,22 +319,27 @@ class Reacher:
                 nature[""] |= fed[""]
             # a write fires the table's triggers, and a foreign key with an action changes the referring tables
             frontier = list(new_tables)
+            events = {ev for _, ev in writes.written_events(t, self.eng.engine)} if new_tables else set()
+            deletes, updates = "DELETE" in events and "delete" in t.lower(), "UPDATE" in events
             while frontier:
                 k = frontier.pop()
-                if k in tables:
+                if (k, deletes, updates) in seen_events:
                     continue
-                tables.append(k)
-                if self.eng.engine == "postgres":
+                seen_events.add((k, deletes, updates))
+                first = k not in tables
+                if first:
+                    tables.append(k)
+                if first and self.eng.engine == "postgres":
                     forbidden += ["%s (%s)" % (x, label) for x in self.resolver.on_write(k)]
                 unread = getattr(self.cat, "unread", None)
-                for ix, expression in unread.indexes.get(k, []) if unread is not None else []:
+                for ix, expression in unread.indexes.get(k, []) if first and unread is not None else []:
                     lab = "index %s on %s.%s" % (ix, *k)
                     if lab not in done_trig:
                         done_trig.add(lab)
                         texts.append((lab, expression))
                         texts[:] = self._closure(texts)
                 fired = fires[k] if (fires is not None and own_text and k in fires) else self.triggers.get(k, [])
-                for x in fired:
+                for x in fired if first else []:
                     lab = "trigger %s.%s on %s" % (x.schema, x.name, "%s.%s" % k)
                     if lab not in done_trig:
                         done_trig.add(lab)
@@ -338,8 +347,14 @@ class Reacher:
                         texts[:] = self._closure(texts)
                 facts = self.cat.facts.get(k)
                 for child, dl, up in (facts.referred_by if facts else []):
-                    if dl in ("CASCADE", "SET NULL", "SET DEFAULT") or up in ("CASCADE", "SET NULL", "SET DEFAULT"):
-                        frontier.append(child)
+                    if child in self.cat.tables:
+                        if dl in _CHANGES_CHILD or up in _CHANGES_CHILD:
+                            frontier.append(child)
+                    elif deletes and dl in _CHANGES_CHILD or updates and up in _CHANGES_CHILD:
+                        forbidden.append("changes %s.%s, a table of a schema that is not read, through a foreign key: what "
+                                         "that runs is unknown (%s)" % (*(x.upper() for x in child), label))
+                if deletes and facts and facts.unseen_children:
+                    forbidden.append("%s (%s)" % (facts.unseen_children, label))
         if tables:
             changes = True
         if fires is not None:

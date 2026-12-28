@@ -856,10 +856,14 @@ class OracleEngine(Engine):
                 uk.setdefault((own.lower(), tab.lower(), con), []).append(col)
             for (own, tab, _), cols in uk.items():
                 cat.facts.setdefault((own, tab), TableFacts()).unique_keys.append(cols)
-        r = self.run("SELECT c.owner, c.table_name, p.owner, p.table_name, c.delete_rule FROM all_constraints c JOIN "
-                     "all_constraints p ON p.owner = c.r_owner AND p.constraint_name = c.r_constraint_name WHERE "
-                     "c.constraint_type = 'R' AND c.owner IN %s" % sin)
-        _need(r)
+        # the tables that refer to these, in every schema: ALL_CONSTRAINTS shows those the account may read
+        ask = ("SELECT c.owner, c.table_name, p.owner, p.table_name, c.delete_rule FROM %s c JOIN %s p ON p.owner = "
+               "c.r_owner AND p.constraint_name = c.r_constraint_name WHERE c.constraint_type = 'R' AND p.owner IN %s")
+        r = self.run(ask % ("sys.dba_constraints", "sys.dba_constraints", sin))
+        if not r.ok:
+            r = self.run(ask % ("all_constraints", "all_constraints", sin))
+            _need(r)
+            self._unseen_children(cat, sin)
         for own, tab, pown, ptab, rule in r.rows:
             cat.facts.setdefault((pown.lower(), ptab.lower()), TableFacts()).referred_by.append(
                 ((own.lower(), tab.lower()), rule or "NO ACTION", "NO ACTION"))
@@ -887,6 +891,22 @@ class OracleEngine(Engine):
         _need(r)
         cat.sequences = [(o, n) for o, n in r.rows]
         cat.effects_read = True
+
+    def _unseen_children(self, cat: Catalog, sin: str) -> None:
+        """Without DBA_CONSTRAINTS, a table that refers to one read may exist unseen: to an account that is not the
+        owner, any; to the owner, one of a schema that was granted REFERENCES."""
+        r = self.run("SELECT USER FROM dual")
+        _need(r)
+        user = r.rows[0][0]
+        r = self.run("SELECT DISTINCT table_schema, table_name FROM all_tab_privs WHERE table_schema IN %s AND privilege = "
+                     "'REFERENCES'" % sin)
+        _need(r)
+        granted = {(o.lower(), t.lower()) for o, t in r.rows}
+        for key, t in cat.tables.items():
+            if t.schema != user or key in granted:
+                cat.facts.setdefault(key, TableFacts()).unseen_children = (
+                    "deletes from %s.%s: whether a foreign key makes that change a table which this account cannot see is "
+                    "unknown (GRANT READ ON SYS.DBA_CONSTRAINTS shows it)" % (t.schema, t.name))
 
     def _plsql(self, block: str, binds: dict) -> None:
         cur = self.con.cursor()

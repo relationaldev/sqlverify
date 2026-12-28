@@ -883,7 +883,7 @@ class PostgresEngine(Engine):
         r = self.run("""SELECT n.nspname, c.relname, pn.nspname, pc.relname, k.confdeltype, k.confupdtype
             FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_class pc ON pc.oid = k.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
-            WHERE k.contype = 'f' AND n.nspname IN %s""" % sin)
+            WHERE k.contype = 'f' AND (n.nspname IN %s OR pn.nspname IN %s)""" % (sin, sin))
         _need(r)
         for sch, tab, psch, ptab, dl, up in r.rows:
             cat.facts.setdefault((psch.lower(), ptab.lower()), TableFacts()).referred_by.append(

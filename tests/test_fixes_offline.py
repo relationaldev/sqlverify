@@ -441,8 +441,8 @@ def _bodied(inner: str, found: list | None, **more: Any) -> tuple[Catalog, list]
 
     def run(sql: str, *a: Any, **k: Any) -> Result:
         asked.append(sql)
-        return Result(False, error="ORA-00942") if found is None else Result(
-            True, rows=[[1]] if "COUNT(*)" in sql else [list(x) for x in found])
+        return Result(error="ORA-00942") if found is None else Result(
+            rows=[[1]] if "COUNT(*)" in sql else [list(x) for x in found])
     eng.run = run  # type: ignore[method-assign]
     eng._bodies(cat.unread)
     return cat, asked
@@ -495,7 +495,7 @@ def test_a_package_of_oracle_that_the_account_may_not_execute_is_still_a_package
             "session_privs": [[0]]}
     eng = object.__new__(OracleEngine)
     eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
-        True, rows=next((v for n, v in rows.items() if n in sql), []))
+        rows=next((v for n, v in rows.items() if n in sql), []))
     cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS n NUMBER; BEGIN n := dbms_pipe.send_message('x'); RETURN 1; END;",
                       "g": "FUNCTION g RETURN NUMBER IS BEGIN sys.dbms_alert.signal('x', 'y'); RETURN 1; END;"})
     cat.supplied = builtins.Supplied(known=True, users={"sys"})
@@ -715,6 +715,42 @@ def test_a_routine_that_takes_a_sequence_is_compared_by_its_effects_and_a_hidden
     assert got["ADD_ROW"] == [], got
     assert "whose text this account cannot see" in got["CALLS_H"][0], got  # also when H itself was read before
     assert got["ODD"] == ["a sequence (APP.S1, which its text does not show it use) (its own text)"], got
+
+
+@pytest.mark.parametrize("engine", ["oracle", "postgres"])
+def test_a_foreign_key_that_changes_a_table_not_read_leaves_out_what_deletes(engine: str) -> None:
+    from sqlverify import effects
+    from sqlverify.engines.base import Table, TableFacts
+    texts = {"ins": "BEGIN INSERT INTO par VALUES (1); END;", "del": "BEGIN DELETE FROM par; END;",
+             "upd": "BEGIN UPDATE par SET id = 2; END;", "both": "BEGIN INSERT INTO par VALUES (1); %s del(); END;" % ("PERFORM" if engine == "postgres" else ""),
+             "other": "BEGIN DELETE FROM lone; END;"}
+
+    def read(facts: TableFacts) -> set:
+        cat = _cat(units=dict(texts)) if engine == "oracle" else _tcat(dict(texts))
+        cat.tables = {("app", n): Table("APP", n.upper()) for n in ("par", "lone")}
+        cat.facts = {("app", "par"): facts}
+        r = effects.Reacher(type("E", (), {"engine": engine, "read_only": False})(), cat)
+        got = {n: r.read(t, "app", name=n)["forbidden"] for n, t in texts.items()}
+        assert all("what that runs is unknown" in x or "is unknown (GRANT" in x for v in got.values() for x in v), got
+        return {n for n, v in got.items() if v}
+    kid = ("oth", "kid")
+    assert read(TableFacts(referred_by=[(kid, "CASCADE", "NO ACTION")])) == {"del", "both"}
+    assert read(TableFacts(referred_by=[(kid, "NO ACTION", "SET NULL")])) == {"upd"}
+    assert read(TableFacts(referred_by=[(kid, "NO ACTION", "NO ACTION")])) == set()
+    assert read(TableFacts(unseen_children="whether ... is unknown (GRANT ...)")) == {"del", "both"}
+
+
+def test_who_may_have_a_table_that_refers_to_one_read_without_being_seen() -> None:
+    from sqlverify.engines.base import Result, Table
+    from sqlverify.engines.oracle import OracleEngine
+    for user, told in (("APP", {"par"}), ("READER", {"par", "lone"})):
+        cat = _cat()
+        cat.tables = {("app", n): Table("APP", n.upper()) for n in ("par", "lone")}
+        eng = object.__new__(OracleEngine)
+        eng.run = lambda sql, *a, u=user, **k: Result(  # type: ignore[method-assign]
+            rows=[[u]] if "FROM dual" in sql else [["APP", "PAR"]])
+        eng._unseen_children(cat, "('APP')")
+        assert {k[1] for k, f in cat.facts.items() if f.unseen_children} == told
 
 
 def test_a_package_routine_is_not_charged_with_what_another_routine_of_the_package_takes() -> None:

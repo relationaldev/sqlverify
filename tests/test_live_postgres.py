@@ -595,12 +595,18 @@ def test_a_table_whose_writing_runs_what_is_not_read_is_not_written(pg, other, t
                            "VALUES (p, 1)'" % (t, t)]:
                     r = eng.run(st) if st else None
                     assert r is None or r.ok, (st, r.error)
+            for st in ["CREATE TABLE sqlverify_t.par (id int primary key)", "INSERT INTO sqlverify_t.par VALUES (1)",
+                       "CREATE TABLE sqlverify_u.kid (id int REFERENCES sqlverify_t.par ON DELETE CASCADE)",
+                       "CREATE PROCEDURE sqlverify_t.p_del(p int) LANGUAGE sql AS 'DELETE FROM sqlverify_t.par'",
+                       "CREATE PROCEDURE sqlverify_t.p_ins(p int) LANGUAGE sql AS 'INSERT INTO sqlverify_t.par VALUES (p)'"]:
+                assert eng.run(st).ok, st
         _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects", "--source-is-a-copy")
         moved = [e.run("SELECT is_called FROM sqlverify_u.s").rows for e in (pg, other)]
     finally:
         pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
     objs, left = {o["name"] for o in res["objects"]}, {x["name"]: x["reason"] for x in res["left_out"]}
-    assert {"p_" + t for t in PLACES_OK} <= objs, (objs, left)
+    assert {"p_" + t for t in PLACES_OK} | {"p_ins"} <= objs, (objs, left)
+    assert "p_del" not in objs and "changes SQLVERIFY_U.KID, a table of a schema that is not read" in left["p_del"], left
     for t in PLACES:
         assert "p_" + t not in objs and ("language internal" if t == "w_lang" else "sqlverify_u.ran") in left["p_" + t], (t, left)
     assert moved == [[[False]], [[False]]]

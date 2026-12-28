@@ -71,6 +71,15 @@ With default options:
 
 - **Oracle: a helper the account cannot see was taken for nothing** (added 2026-12-28; see the security notice):
   functions, procedures, package bodies, types, views, tables, operators and synonyms. **Repaired in 0.4.1.**
+- **Oracle: an empty answer of the catalog about a body was taken for "uses nothing"** (added 2026-12-28; reproduced on
+  Oracle AI Database 26ai Free). To an account with privileges on single objects `ALL_DEPENDENCIES` lists nothing of the
+  bodies of packages and types, nor of triggers, and a package of Oracle's that the account may not execute itself
+  (`DBMS_PIPE`, `DBMS_ALERT`) is in no list it sees. Of 18 functions that reach a message in a pipe through the method
+  of a type, 18 were called, with and without the door, and messages stayed in the pipes; a rollback does not take them
+  back. The same held for a function that calls such a package directly, for the function of an index on a table that is
+  written, and for a table of another schema that an `ON DELETE CASCADE` changes, whose trigger ran (both with the
+  door; the last on PostgreSQL too). **Repaired in 0.4.1:** what cannot be seen leaves the function out, and the reason
+  names the grant that shows it.
 - **More code that was not seen** (added 2026-12-28). On Oracle: comment signs inside comments (`--/*` ... `--*/`),
   private synonyms of the application's own code, packages that call each other in a circle, the initialisation of a
   package that is only used for a variable, the methods of object types, virtual columns (also when the tool itself

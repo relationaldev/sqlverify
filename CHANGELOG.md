@@ -13,6 +13,12 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   type, view, table or synonym that the account may not see (`ALL_DEPENDENCIES` and the names in its text) is left
   out: `whether it changes data is unknown: ... whose text this account cannot see`. The README says which grant
   shows the texts.
+- **Oracle: a body of which the catalog shows the account nothing is unknown, not empty.** The names in the bodies of
+  packages and types and in triggers are looked up in `DBA_OBJECTS` when the account may read it; without that, and
+  without `DEBUG ANY PROCEDURE` on the schema, their callers are left out, with both grants named. A package of Oracle's
+  that the account may not execute is recognised. A unit that uses a body which did not compile is left out.
+- With `--compare-effects`: on Oracle the function of an index of a table that is written is read; on both engines a
+  routine is not called when a foreign key makes its `DELETE` or `UPDATE` change a table of a schema that is not read.
 - Oracle: private synonyms, packages that call each other in a circle, the first use of a package (its initialisation
   part and the initial values of its variables), the methods of object types, virtual columns, and the views a
   function reads are followed. A view, or a table with a virtual column or a column of an object type, whose reading

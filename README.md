@@ -370,7 +370,9 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   the production server. On Oracle such an account does not see the text of the helpers, package bodies and types
   behind the functions it may execute: a function that uses one is left out with that reason, and to have them read
   the account needs `GRANT DEBUG ANY PROCEDURE ON SCHEMA app TO account` (Oracle Database 23ai and later; before that
-  the system privilege `DEBUG ANY PROCEDURE`, which holds for every schema).
+  the system privilege `DEBUG ANY PROCEDURE`, which holds for every schema). An account with `DEBUG` on single
+  packages and types needs `GRANT READ ON SYS.DBA_OBJECTS TO account` besides: Oracle does not show it what their
+  bodies use.
 - With both options it writes on both sides, inside transactions it rolls back: give them only against a copy.
   Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
   could do what a rollback does not undo (see Known limits).
@@ -887,6 +889,11 @@ named, when it reaches (directly or through any routine it reaches, in a package
 - anything over a database link (`NAME@LINK`), a wrapped unit, or a package body the verifier may not read;
 - anything else the account cannot see, by `ALL_DEPENDENCIES` and by the names in the text: a function, procedure,
   view, type or table, or what a synonym leads to;
+- a package or type whose body the account can read but of which `ALL_DEPENDENCIES` shows it nothing, as it is with
+  privileges on single objects. With `GRANT READ ON SYS.DBA_OBJECTS` the names in the body are looked up there, and only
+  a body that names something the account cannot see leaves its callers out; `DEBUG ANY PROCEDURE` on the schema shows
+  the dependencies themselves. The reason names both grants. The same holds for a trigger;
+- a unit that uses a body which did not compile (`ALL_ERRORS`);
 - a view, or a table with a virtual column or a column of an object type, whose reading runs code that commits on its
   own, moves a sequence, runs dynamic SQL, acts outside the call or cannot be read (such a view or table is not read
   itself either);
@@ -1058,8 +1065,11 @@ reports what it reported before, and pairs no standalone procedure).
 
 What each routine reaches is read from texts: its own, every unit it calls (to any depth; for a routine of an Oracle
 package, the package routines and initialisations it reaches), the triggers of every table it can write and what
-they call, and the tables that a foreign key with `ON DELETE` or `ON UPDATE` `CASCADE`, `SET NULL` or `SET DEFAULT`
-makes it write. A routine is **never called, whatever the options**, and is listed with the text that holds the
+they call, on Oracle the functions of their indexes, and the tables that a foreign key with `ON DELETE` or `ON UPDATE`
+`CASCADE`, `SET NULL` or `SET DEFAULT` makes it write. When that table is in a schema that is not read, or (on Oracle)
+may exist without the account seeing it, a routine that deletes from (or updates) the table it refers to is not called:
+on Oracle `GRANT READ ON SYS.DBA_CONSTRAINTS TO account` shows every such table; without it, the owner of a table is
+only in doubt when another schema was granted `REFERENCES` on it, and any other account always. A routine is **never called, whatever the options**, and is listed with the text that holds the
 reason, when anything it reaches (`writes.forbidden`):
 
 - can end or leave the transaction: `COMMIT`, `ROLLBACK` (`ROLLBACK TO` a savepoint stays inside it and is allowed),
