@@ -41,7 +41,10 @@ class Parser(argparse.ArgumentParser):
                 name = x.split("=")[0]
                 near = difflib.get_close_matches(name, list(self._option_string_actions), 1, 0.75) \
                     if x.startswith("--") else []
-                told.append("%s (no option; %s is one)" % (name, near[0]) if near else "argument number %d" % at)
+                # the name as typed only when it is an option with letters left out: with letters added it may hold more
+                rest = iter(near[0] if near else "")
+                shown = name if near and all(ch in rest for ch in name) else "argument number %d" % at
+                told.append("%s (no option; %s is one)" % (shown, near[0]) if near else shown)
             self.error("unrecognized arguments: %s (what else was typed is not shown; options are written in full)" %
                        ", ".join(told))
         return a

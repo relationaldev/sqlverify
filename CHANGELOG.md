@@ -43,7 +43,8 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
 
 - The password of a URL that is mistyped or stands in the wrong option is no longer shown or stored, nor is what stands
   behind an unknown option. A value that looks like it holds a password is refused with exit code 2 in every option but
-  `--source` and `--target`. What can still be shown is in `docs/KNOWN_ISSUES.md` (Secrets and files).
+  `--source` and `--target`. This does not hold everywhere: a bare password in the place of a file's name, a time zone or
+  a part of a URL is still shown (`docs/KNOWN_ISSUES.md`, Secrets and files).
 - Options must be written in full: `--source-password X` was taken for `--source-password-env X`, and `X` was printed.
 - A URL with a second `@` before the host (`postgresql://user@password@host`) is refused. An `@` inside a user's name is
   written `%40`.
@@ -58,13 +59,10 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
 - With `--compare-effects`: changes in a table named like a word of SQL (`statement`, `first`, `row`, `values`) are
   seen.
 
-### Known
-
-- More is read before anything is called. A run over a dictionary of some thousand objects can take longer than with
-  0.4.0.
-
 ### Changed
 
+- Each text is read once for all the routines that reach it: a run over a dictionary of some thousand objects takes a
+  fraction of the time that 0.4.0 took.
 - The package's description on the package index shows the security notice and the link to the known issues.
 
 ## 0.4.0 (2026-12-11): upgrades, PostgreSQL to PostgreSQL

@@ -84,7 +84,7 @@ def test_ordinary_values_are_still_named_in_the_messages(capsys: pytest.CaptureF
 
 @pytest.mark.parametrize("given", [
     ["--source-password", "%s"], ["--source-password=%s"], ["--target-password", "%s"], ["-p%s"], ["-p", "%s"], ["-v%s"],
-    ["--%s"], ["--source-password-env", "%s"], ["--target-password-env=%s"], ["--package-naming", "%s"],
+    ["--%s"], ["--source-password%s"], ["--sorce%s"], ["--source-password-env", "%s"], ["--target-password-env=%s"], ["--package-naming", "%s"],
     ["--call-timeout", "%s"], ["--copy-rows=%s"], ["%s"], ["--source", "postgresql://u@%s@127.0.0.1:1/d"],
     ["--source", "postgresql://postgres@%s@127.0.0.1:1/d?schema=a"], ["--only", "u@%s@h"], ["--out", "u@%s@h"],
     ["--source", "postgresql://u;%s@127.0.0.1:1/d"], ["--source", "postgresql://127.0.0.1:1/d", "--source-password", "%s"],
