@@ -376,8 +376,11 @@ _STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 def views_that_run(cat: Any) -> dict[str, str]:
     """The views (lower-case name) whose reading moves a sequence, acts outside the call, runs dynamic SQL or reaches
-    code that is not read, through a routine they call, to any depth and through other views, with the reason."""
+    code that is not read, through a routine they call, to any depth and through other views, with the reason. Kept with
+    the catalog once found."""
     from .sources import direct_reasons, words
+    if cat.runs_when_read is not None:
+        return cat.runs_when_read
     views: dict[str, str] = {}
     for k, v in cat.views.items():
         if getattr(v, "kind", "view") == "view":
@@ -402,6 +405,7 @@ def views_that_run(cat: Any) -> dict[str, str]:
               for n in sorted(order, key=lambda n: own[n] == ["a sequence"]) if own[n]]
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
+    cat.runs_when_read = out
     return out
 
 

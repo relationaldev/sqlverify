@@ -166,7 +166,10 @@ class Reach:
         else:
             rs, cs = direct_reasons(text, "oracle"), catalogs_named(text, "oracle")
             pk = self.models[n[1]].pkg
-            rs += self.outside.unnamed(n[1][1], pk.spec + "\n" + pk.body, ("PACKAGE", "PACKAGE BODY"))
+            ck = ("unnamed", n[1])  # of the package as a whole: read once, not for each of its routines
+            if ck not in self.cache:
+                self.cache[ck] = self.outside.unnamed(n[1][1], pk.spec + "\n" + pk.body, ("PACKAGE", "PACKAGE BODY"))
+            rs += self.cache[ck]
             if n[0] in ("r", "init", "own") and wrapped(pk.body):
                 rs.append("the package body of %s is wrapped: what it does is unknown" % pk.name)
             elif n[0] == "r" and pk.body_status and not pk.body.strip():

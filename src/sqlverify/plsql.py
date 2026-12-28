@@ -20,6 +20,7 @@ LOOP close nothing that is counted. A text that does not follow this structure i
 """
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -458,6 +459,11 @@ class Site:
 def call_sites(text: str) -> list[Site]:
     """Every name a text uses, in order: ('f',), ('pkg', 'f'), ('owner', 'pkg', 'f'), with what follows it. A name
     preceded by a '.' is part of the name before it, not a name of its own. Comments and literals are skipped."""
+    return list(_call_sites(text))
+
+
+@functools.lru_cache(maxsize=2048)  # a text is asked for by several rules
+def _call_sites(text: str) -> tuple[Site, ...]:
     t = tokens(text)
     out: list[Site] = []
     i = 0
@@ -479,7 +485,7 @@ def call_sites(text: str) -> list[Site]:
                 j += 2
         out.append(Site(tuple(parts), t[j].v if j < len(t) else "", link))
         i = j
-    return out
+    return tuple(out)
 
 
 def calls_in(text: str) -> list[tuple[str, ...]]:

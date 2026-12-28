@@ -189,6 +189,7 @@ class Catalog:
     outside_routines: dict | None = None
     steady_routines: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
+    runs_when_read: dict | None = None  # the views whose reading runs code that must not run, once found
     whole: Any = None  # the catalog this one is a part of (the target's schemas without those named after packages)
     # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
     triggers: list = field(default_factory=list)  # [Trigger]
