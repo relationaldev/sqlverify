@@ -19,9 +19,11 @@ S, T = "oracle://A@h:1521/S", "postgresql://a@h:5432/d"
 
 # ---------------------------------------------------------------- the door
 
-@pytest.mark.parametrize("extra", [["--compare-effects"], ["--source-is-a-copy"], ["--effects-max-rows", "10"],
-                                   ["--objects", "views,procedures"],
-                                   ["--source-is-a-copy", "--effects-max-rows", "10"]])
+@pytest.mark.parametrize("extra", [["--compare-effects"], ["--compare-effects", "--source-is-a-copy"],
+                                   ["--compare-effects", "--target-is-a-copy"], ["--effects-max-rows", "10"],
+                                   ["--copy-rows"], ["--copy-rows", "--source-is-a-copy"],
+                                   ["--copy-rows", "--plan-only"], ["--objects", "views,procedures"],
+                                   ["--source-is-a-copy", "--target-is-a-copy", "--effects-max-rows", "10"]])
 def test_one_option_without_the_other_stops_with_exit_code_2(extra: list, monkeypatch: pytest.MonkeyPatch,
                                                               tmp_path: os.PathLike,
                                                               capsys: pytest.CaptureFixture) -> None:
@@ -31,10 +33,12 @@ def test_one_option_without_the_other_stops_with_exit_code_2(extra: list, monkey
     assert cli.main(["--source", S, "--target", T, "--out", "out"] + extra) == 2
     assert not called, "nothing may connect when the door is half open"
     err = capsys.readouterr().err
-    assert "--compare-effects" in err or "--source-is-a-copy" in err
+    assert "--compare-effects" in err or "--copy-rows" in err
+    if "--compare-effects" in extra or "--copy-rows" in extra:
+        assert "cut off from mail, database links, jobs" in err and "never production" in err
 
 
-def test_both_options_open_the_door_and_add_procedures(monkeypatch: pytest.MonkeyPatch, tmp_path: os.PathLike) -> None:
+def test_the_three_options_open_the_door_and_add_procedures(monkeypatch: pytest.MonkeyPatch, tmp_path: os.PathLike) -> None:
     seen = {}
 
     def fake(src: object, tgt: object, s: object) -> dict:
@@ -44,11 +48,16 @@ def test_both_options_open_the_door_and_add_procedures(monkeypatch: pytest.Monke
     monkeypatch.setattr(cli.report, "write_json", lambda r, p: None)
     monkeypatch.setattr(cli.report, "markdown", lambda r: "")
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["--source", S, "--target", T, "--out", "o", "--compare-effects", "--source-is-a-copy"]) == 0
+    assert cli.main(["--source", S, "--target", T, "--out", "o", "--compare-effects", "--source-is-a-copy",
+                     "--target-is-a-copy"]) == 0
     assert seen["s"].effects is True and seen["s"].objects == ("views", "functions", "procedures", "triggers")
     assert seen["s"].effects_max_rows == cli.EFFECTS_MAX_ROWS
     assert cli.main(["--source", S, "--target", T, "--out", "o"]) == 0
-    assert seen["s"].effects is False and seen["s"].objects == ("views", "functions")
+    assert seen["s"].effects is False and seen["s"].objects == ("views", "functions") and not seen["s"].copies
+    assert cli.main(["--source", S, "--target", T, "--out", "o", "--source-is-a-copy"]) == 0
+    assert not seen["s"].copies and seen["s"].command.endswith(" --out o --source-is-a-copy --target-is-a-copy")
+    assert cli.main(["--source", S, "--target", T, "--out", "o", "--source-is-a-copy", "--target-is-a-copy"]) == 0
+    assert seen["s"].copies and seen["s"].effects is False
 
 
 def test_without_the_door_the_settings_say_so() -> None:

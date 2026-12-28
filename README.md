@@ -419,6 +419,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | option | what |
 |---|---|
 | `--source URL`, `--target URL` | the two databases (both required); a PostgreSQL source with a PostgreSQL target is an upgrade comparison (Upgrades: PostgreSQL to PostgreSQL, below) |
+| `--source-is-a-copy`, `--target-is-a-copy` | state that the source, and that the target, is a copy: a server that may be changed or lost, cut off from mail, database links, jobs and other systems, never production. Without both, only the catalogs are read, nothing is compared, and the exit code is 2 (Two copies, or the catalogs only, below) |
 | `--out DIR` | where `report.md` and `report.json` are written (required; made if missing) |
 | `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS` |
 | `--objects views,functions` | what to compare: `views`, `functions`, `procedures`, `triggers` (default views and functions; with `--compare-effects` also procedures and triggers, which need it) |
@@ -434,7 +435,6 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--recheck REPORT` | run only the objects that were not in agreement in that `report.json`; it is also the previous report unless `--previous` names another |
 | `--write-acceptance FILE` | after the run, write an acceptance file with one entry per difference not accepted, each with an empty reason; FILE must not exist |
 | `--compare-effects` | also compare procedures, functions that change data and triggers, by their effects: every call or statement runs on both sides inside a transaction that is rolled back (needs `--source-is-a-copy`; see Procedures and functions that change data, and Triggers) |
-| `--source-is-a-copy` | state that the source is a copy of the database that may be written to (needs `--compare-effects`); one of the two without the other is exit code 2 |
 | `--effects-max-rows 100000` | with the two options: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |

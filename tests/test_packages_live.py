@@ -126,7 +126,8 @@ def oracle_loaded() -> Iterator[str]:
 
 def _run(tmp_path: os.PathLike, target: str, *extra: str) -> tuple[int, dict]:
     out = os.path.join(str(tmp_path), "out")
-    code = cli.main(["--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows", "--out", out] +
                     list(extra))
     return code, json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
@@ -203,7 +204,8 @@ def test_plan_only_shows_the_pairing_and_calls_nothing(oracle_loaded: str, tmp_p
     base = load_postgres(PG, "SQLVERIFY_TEST_PG_PASSWORD", database, "dollar", "app")
     try:
         out = os.path.join(str(tmp_path), "out")
-        code = cli.main(["--source", ORA, "--target", base + "?schema=app", "--source-password-env",
+        code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                         "--source", ORA, "--target", base + "?schema=app", "--source-password-env",
                          "SQLVERIFY_TEST_ORA_PASSWORD", "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                          "--plan-only", "--out", out])
         assert code == 0

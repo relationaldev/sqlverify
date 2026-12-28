@@ -104,6 +104,8 @@ def load(path: str) -> Previous:
         raise HistoryError("%s is not a report.json written by sqlverify (no tool.name \"sqlverify\")" % path)
     if doc.get("plan_only"):
         raise HistoryError("the previous report %s was written by --plan-only: it holds no verdicts" % path)
+    if doc.get("catalogs_only"):
+        raise HistoryError("the previous report %s is of a run that read the catalogs only: it holds no verdicts" % path)
     objs = doc.get("objects")
     if not isinstance(objs, list):
         raise HistoryError("the previous report %s holds no list of objects" % path)

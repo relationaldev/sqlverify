@@ -44,7 +44,7 @@ NEW = os.environ.get("SQLVERIFY_TEST_PG_NEW")
 pytestmark = pytest.mark.skipif(not (OLD and NEW), reason="SQLVERIFY_TEST_PG_OLD and SQLVERIFY_TEST_PG_NEW not set")
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "pg_upgrade.sql")
 DB = pg_database("sqlverify_upgrade")
-OPEN = ["--compare-effects", "--source-is-a-copy"]
+OPEN = ["--compare-effects"]
 
 
 def _admin(url: str, env: str):  # noqa: ANN202
@@ -80,7 +80,8 @@ def servers() -> tuple[str, str]:
 def _run(src: str, tgt: str, out: str, extra: list, monkeypatch: pytest.MonkeyPatch) -> tuple[int, dict]:
     monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ.get("SQLVERIFY_TEST_PG_OLD_PASSWORD", ""))
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ.get("SQLVERIFY_TEST_PG_NEW_PASSWORD", ""))
-    code = cli.main(["--source", src, "--target", tgt, "--out", out] + extra)
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", src, "--target", tgt, "--out", out] + extra)
     path = os.path.join(out, "report.json")
     return code, (json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {})
 
@@ -184,10 +185,10 @@ def test_an_upgrade_run_without_the_door(servers: tuple[str, str], tmp_path: os.
     assert not [o for o in res["objects"] if o["name"] in DENIED or o["name"] in ("f_through_view", "f_lock_row")]
     # without the door every procedure and every table's triggers are listed, by the names a door run gives them
     for name in ("p_add_order", "p_remove_parent", "p_commits"):
-        assert left.get(name, "").startswith("a procedure: compared only with --compare-effects and "
-                                             "--source-is-a-copy"), (name, left.get(name))
+        assert left.get(name, "").startswith("a procedure: compared only with --compare-effects, "
+                                             "--source-is-a-copy and --target-is-a-copy"), (name, left.get(name))
     for name in ("orders:insert", "orders:update"):
-        assert "--compare-effects and --source-is-a-copy" in left.get(name, ""), (name, left.get(name))
+        assert "--compare-effects, --source-is-a-copy and --target-is-a-copy" in left.get(name, ""), (name, left.get(name))
 
 
 def test_the_source_refuses_writes_in_its_read_only_transactions(servers: tuple[str, str]) -> None:
@@ -377,8 +378,8 @@ def test_the_fix_round_without_the_door(servers: tuple[str, str], tmp_path: os.P
     left = {x["name"]: x["reason"] for x in res["left_out"]}
     assert left["f_free"].startswith("changes data")
     for name in ("p_set_amount", "p_xpath"):
-        assert left[name] == "a procedure: compared only with --compare-effects and --source-is-a-copy, which were " \
-                             "not given", (name, left.get(name))
+        assert left[name] == "a procedure: compared only with --compare-effects, --source-is-a-copy and " \
+                             "--target-is-a-copy, which were not all given", (name, left.get(name))
     assert res["summary"]["differ"] == res["summary"]["differ_with_cause"]
 
 
@@ -514,8 +515,8 @@ def test_the_second_fix_round_without_the_door(servers: tuple[str, str], tmp_pat
     # 4. without the door a function that changes data names the two options, whatever it returns
     for name in R2_CHANGERS + ("f_regrade",):
         assert left.get(name, "").startswith("changes data: source: "), (name, left.get(name))
-        assert left[name].endswith("compared by its effects only with --compare-effects and --source-is-a-copy, "
-                                   "which were not given"), (name, left[name])
+        assert left[name].endswith("compared by its effects only with --compare-effects, --source-is-a-copy and "
+                                   "--target-is-a-copy, which were not all given"), (name, left[name])
     # another reason governs, with and without the door (last fix round, point 4)
     assert left["f_dyn_log"].startswith("dynamic SQL: "), left["f_dyn_log"]
     assert left["f_notify_log"].startswith("not called on a PostgreSQL source (default deny): source: sends a "
@@ -713,7 +714,7 @@ def test_without_the_door_nothing_that_may_write_is_called_on_either_side(server
         assert name in left and name not in v, (name, left.get(name))
         assert not left[name].startswith("writes data: the"), (name, left[name])  # left out before any call
     assert left["f_touch"] == "changes data: source: UPDATE; target: UPDATE; compared by its effects only with " \
-                              "--compare-effects and --source-is-a-copy, which were not given"
+                              "--compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given"
     for name in ("f_drop_queue", "f_send_one"):  # DDL and dynamic SQL reached: the two options are not named
         assert "--compare-effects" not in left[name], (name, left[name])
 

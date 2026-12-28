@@ -6,6 +6,7 @@ import collections
 import datetime as dt
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,14 +38,36 @@ class Settings:
     previous: Any = None  # history.Previous (--previous, or the report given to --recheck): the last run's report
     recheck: Any = None  # history.Previous (--recheck): only the objects not in agreement in it are run
     exit_on_new: bool = False  # --exit-on-new: the exit code counts only differences new or changed since previous
-    # phase 3, the door: True only with --compare-effects AND --source-is-a-copy (cli checks that both are given).
-    # Without it nothing that changes data is called, on either side, as before this phase.
+    # the gate (`copies`): the user's statement that each side is a copy (COPY_MEANS); without both, catalogs only
+    source_is_a_copy: bool = False
+    target_is_a_copy: bool = False
+    command: str = ""  # the command line of a run without both statements, with both added (cli.go_on_command)
+    # phase 3, the door: True only with --compare-effects and both statements (cli checks that they are given).
+    # Without it no routine whose text is seen to change data is called, on either side, as before this phase.
     effects: bool = False
     effects_max_rows: int = 100_000  # --effects-max-rows: tables larger than this are not read (their writers left out)
 
     @property
+    def copies(self) -> bool:
+        """THE GATE: whether anything but the catalogs may be read. What code does is told from its text, and that can
+        miss; so no view is read, no function called and no row of a table read or copied before the user has stated
+        that both databases are copies. `_run` asks once, before its first statement that is not a catalog read.
+        --plan-only reads the tables' rows without it, and copies none."""
+        return self.source_is_a_copy and self.target_is_a_copy
+
+    @property
+    def smap(self) -> dict:
+        """The schema names the mapping file gives."""
+        return self.mapping.schemas if self.mapping is not None else {}
+
+    @property
     def rules(self) -> tolerance.Rules | None:
         return self.acceptance.rules if self.acceptance is not None and self.acceptance.rules.active else None
+
+
+# what --source-is-a-copy and --target-is-a-copy state (the options' help, the messages, the README)
+COPY_MEANS = "a server that may be changed or lost, cut off from mail, database links, jobs and other systems, " \
+    "never production"
 
 
 class CannotRun(Exception):
@@ -109,6 +132,10 @@ def run(src_ep: Endpoint, tgt_ep: Endpoint, s: Settings) -> dict[str, Any]:
         res["settings"]["previous"] = s.previous.describe()
     if s.exit_on_new:
         res["settings"]["exit_on_new"] = True
+    if s.effects and not s.copies:
+        raise CannotRun("comparing by effects needs both databases to be copies; nothing was run")
+    if s.copies:
+        res["settings"]["copies"] = {"source_is_a_copy": True, "target_is_a_copy": True}
     if s.effects:
         res["settings"]["compare_effects"] = {"source_is_a_copy": True, "max_rows": s.effects_max_rows}
     src_ep.time_zone = tgt_ep.time_zone = s.time_zone
@@ -243,8 +270,9 @@ def _qual(obj: Any) -> str:
     return "%s.%s" % (obj.schema, obj.name)
 
 
-DOOR_OPEN = "compared by its effects (--compare-effects and --source-is-a-copy are given)"
-DOOR_SHUT = "not compared: procedures are compared only with --compare-effects and --source-is-a-copy"
+DOOR_OPEN = "compared by its effects (--compare-effects, --source-is-a-copy and --target-is-a-copy are given)"
+DOOR_SHUT = "not compared: procedures are compared only with --compare-effects, --source-is-a-copy and " \
+    "--target-is-a-copy"
 
 
 def _pair_list(tp: Pairing, vp: Pairing, fpp: Pairing | None, scat: Catalog, tcat: Catalog,
@@ -331,8 +359,9 @@ def _package_summary(psel: packages.Selection, res: dict) -> dict:
         elif r.get("left_out"):
             if not r.get("private"):
                 c["left out"] += 1
-        elif res.get("plan_only"):
-            r["plan"] = "paired: compared in a run (plan only, nothing was compared)"
+        elif res.get("plan_only") or res.get("catalogs_only"):
+            r["plan"] = "paired: compared in a run (%s, nothing was compared)" % (
+                "plan only" if res.get("plan_only") else "only the catalogs were read")
             c["to be compared"] += 1
         else:
             # paired and eligible, yet not run: the reason is the one recorded when it was not chosen
@@ -405,8 +434,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     if pkg_schemas:
         res["target"]["package_schemas"] = pkg_schemas
     res["catalog_seconds"] = round(time.time() - t0, 1)
-    mapping = s.mapping
-    smap = mapping.schemas if mapping is not None else {}
+    mapping, smap = s.mapping, s.smap
     ex_t = ex_v = ex_f = None
     if mapping is not None:
         sl, tl = {x.lower() for x in scat.schemas}, {x.lower() for x in tcat.schemas}
@@ -427,6 +455,36 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                                  "target_only": tp.target_only, "ambiguous": tp.ambiguous},
                       "views": {"on_both": len(vp.pairs), "source_only": vp.source_only,
                                 "target_only": vp.target_only, "ambiguous": vp.ambiguous}}
+    other: list = []
+
+    def s_other() -> set:
+        """The source's schema names (read once, only when it has packages): code outside the application."""
+        if not other:
+            other.append(set(src.schema_names()) if scat.packages else set())
+        return other[0]
+
+    def select_functions() -> tuple:
+        fout: dict = {}
+        fe, fl, fc = functions.select(src, tgt, scat, tcat, smap, ex_f, fout)
+        claimed_groups = {tk for _, tk in fout["pairing"].pairs.values()}
+        psel = packages.select(src.engine, tgt.engine, scat, tcat_all, main, pkg_schemas, claimed_groups,
+                               s.package_naming, mapping, s_other(),
+                               smap, src.boolean_note, s.effects and "procedures" in s.objects)
+        return fe, fl, fc, fout["pairing"], psel
+
+    def finish_mapping() -> None:
+        if mapping is not None:
+            res["mapping"] = {"file": mapping.path, "entries": [e.as_dict() for e in mapping.entries],
+                              "not_applied": len(mapping.unmatched())}
+
+    routines = "functions" in s.objects or "procedures" in s.objects
+    # ---- THE GATE (`Settings.copies`): every statement up to here reads the catalogs, or is about the session itself;
+    # what follows reads rows and views and calls functions. This is the one place that decides
+    if not s.copies and (s.copy_rows or not s.plan_only):
+        _catalogs_only(src, tgt, scat, tcat, tcat_all, s, res, tp, vp, select_functions, s_other)
+        finish_mapping()
+        _summarise(res)
+        return
     # ---- same rows
     t0 = time.time()
     copy_states = {}
@@ -456,29 +514,6 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
                    "tables": [x.as_dict() for _, x in sorted(states.items())]}
     ok_tables = {m for m, x in states.items() if x.status == rows.IDENTICAL}
 
-    other: list = []
-
-    def s_other() -> set:
-        """The source's schema names (read once, only when it has packages): code outside the application."""
-        if not other:
-            other.append(set(src.schema_names()) if scat.packages else set())
-        return other[0]
-
-    def select_functions() -> tuple:
-        fout: dict = {}
-        fe, fl, fc = functions.select(src, tgt, scat, tcat, smap, ex_f, fout)
-        claimed_groups = {tk for _, tk in fout["pairing"].pairs.values()}
-        psel = packages.select(src.engine, tgt.engine, scat, tcat_all, main, pkg_schemas, claimed_groups,
-                               s.package_naming, mapping, s_other(),
-                               smap, src.boolean_note, s.effects and "procedures" in s.objects)
-        return fe, fl, fc, fout["pairing"], psel
-
-    def finish_mapping() -> None:
-        if mapping is not None:
-            res["mapping"] = {"file": mapping.path, "entries": [e.as_dict() for e in mapping.entries],
-                              "not_applied": len(mapping.unmatched())}
-
-    routines = "functions" in s.objects or "procedures" in s.objects
     if s.plan_only:
         res["plan_only"] = True  # set first: the package summary below says what a run would do
         fpp = psel = None
@@ -525,47 +560,10 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     # ---- views
     t0 = time.time()
     if "views" in s.objects:
-        for m in vp.source_only:
-            res["left_out"].append({"kind": "view", "name": m, "reason": "only on the source"})
-        for m in vp.target_only:
-            res["left_out"].append({"kind": "view", "name": m, "reason": "only on the target"})
-        for m in vp.ambiguous:
-            res["left_out"].append({"kind": "view", "name": m, "reason": "the name occurs in more than one schema"})
-        s_clock_views = _clock_views(src, scat, s_other())
-        t_clock_views = clock.reaching(tcat, tgt.engine)[0]
-        v_deny = _view_denial(src, tgt, scat)
-        views_run = packages.views_that_run(scat) if src.engine == "oracle" else {}
-        t_views_run = pg_builtins.views_that_run(tcat_all) if tgt.engine == "postgres" else {}
-        for m, (sk, tk) in sorted(vp.pairs.items()):
-            if not _chosen("view", m, s, res):
-                continue
+        for m, sk, tk, by_clock in _views_to_read(src, tgt, scat, tcat, tcat_all, vp, s, res, bad_tables, s_other):
             sv, tv = scat.views[sk], tcat.views[tk]
-            if not sv.valid or not tv.valid:
-                res["left_out"].append({"kind": "view", "name": m, "reason": "not valid on the %s (%s)" % (
-                    "source" if not sv.valid else "target", sv.status if not sv.valid else tv.status)})
-                continue
-            bad = bad_tables(sk, tk)
-            if bad:
-                res["left_out"].append({"kind": "view", "name": m, "reason": "reads tables whose rows are not the "
-                                        "same on both sides: %s" % ", ".join(bad[:10])})
-                continue
-            ran = views_run.get(sk[1])
-            if ran:
-                res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
-                                        "the source that must not run: %s" % ran.split("must not run: ", 1)[-1]})
-                continue
-            why = v_deny(sv.text) if v_deny is not None else []
-            if why:
-                res["left_out"].append({"kind": "view", "name": m, "reason": "not read on a PostgreSQL source "
-                                        "(default deny): %s" % "; ".join(why)})
-                continue
-            ran = t_views_run.get(tk[1])
-            if ran:
-                res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
-                                        "the target that must not run: %s" % ran.split("must not run: ", 1)[-1]})
-                continue
             _refused(src, tgt)
-            rec = views.compare_view(src, tgt, sv, tv, s.rules, sk in s_clock_views or tk in t_clock_views)
+            rec = views.compare_view(src, tgt, sv, tv, s.rules, by_clock)
             refused = _refused(src, tgt)
             if refused:
                 res["left_out"].append({"kind": "view", "name": m, "reason": refused})
@@ -692,22 +690,93 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     _summarise(res)
 
 
-def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
-            left: dict, fpp: Pairing, psel: packages.Selection, smap: dict, mapping: Any, tp: Pairing, cache: dict,
-            identical_src: set, bad_tables: Any, s_other: Any = set, p3: dict | None = None) -> tuple[int, Any]:
-    """The routines of phase 3 (`effects`): selected, called and judged; returns how many were compared, and the plan
-    (`effects.Plan`); p3 receives the run (`effects.Run`), for the triggers. With the
-    door open (s.effects) the catalogs' triggers, keys, defaults and sequences are read first, the sequences of both
-    sides are read before and after every routine compared by its effects, and a routine that ends the transaction
-    stops the run (CannotRun, exit code 2)."""
+def _catalogs_only(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
+                   tp: Pairing, vp: Pairing, select_functions: Any, s_other: Any) -> None:
+    """A run without the statement that both sides are copies: what a run with it would compare and what it would
+    leave out, told from the catalogs by the code that such a run uses. Nothing is compared. Whether the tables hold
+    the same rows is not known here: a run also leaves out what reads or writes a table whose rows differ."""
+    from . import signoff
+    would: list[dict] = []
+    res["catalogs_only"] = {
+        "not_stated": [o for o, given in (("--source-is-a-copy", s.source_is_a_copy),
+                                          ("--target-is-a-copy", s.target_is_a_copy)) if not given],
+        "a_copy_is": COPY_MEANS, "tables_to_read": len(tp.pairs), "would_compare": would, "go_on_with": s.command}
+    res["rows"] = {"mode": signoff.ROWS_NOT_READ, "seconds": 0.0, "summary": {}, "rows_held_identically": None,
+                   "tables": []}
+
+    def no_rows_known(*_: Any) -> list[str]:
+        return []
+    fpp = psel = None
+    if "views" in s.objects:
+        would += [{"kind": "view", "name": v[0]} for v in _views_to_read(src, tgt, scat, tcat, tcat_all, vp, s, res,
+                                                                         no_rows_known, s_other)]
+    if "functions" in s.objects:
+        eligible, left, res["functions"], fpp, psel = select_functions()
+        res["left_out"] += [{"kind": "function", "name": m, "reason": why} for m, why in sorted(left.items())]
+        res["left_out"] += psel.left_out
+        plan, want = _phase3_plan(src, tgt, scat, tcat, tcat_all, s, res, left, fpp, psel, s.smap, s.mapping)
+        would += [{"kind": kind_, "name": name} for kind_, name in
+                  [("function", fp.name) for fp in eligible + psel.eligible] +
+                  [(rp.kind, rp.name) for rp in plan.pairs if want.get(rp.kind)] if _chosen(kind_, name, s, res)]
+        _procedures_without_door(src, tgt, scat, tcat, fpp, psel, s.smap, s.mapping, s, res)
+        if psel.rows:
+            res["packages"] = _package_summary(psel, res)
+    _triggers_without_door(src, tgt, scat, tcat, tcat_all, s, res, tp, set(tp.pairs))
+    res["pairing"]["objects"] = _pair_list(tp, vp, fpp, scat, tcat_all, psel)
+    res["unmatched"] = _unmatched(tp, vp, fpp, tcat_all, psel)
+
+
+def _views_to_read(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, vp: Pairing, s: Settings,
+                   res: dict, bad_tables: Any, s_other: Any) -> Iterator[tuple]:
+    """The views to read, one after the other: (name, source key, target key, whether it reaches a clock or a random
+    value); every other view goes into left_out with its reason. No statement is run."""
+    for m in vp.source_only:
+        res["left_out"].append({"kind": "view", "name": m, "reason": "only on the source"})
+    for m in vp.target_only:
+        res["left_out"].append({"kind": "view", "name": m, "reason": "only on the target"})
+    for m in vp.ambiguous:
+        res["left_out"].append({"kind": "view", "name": m, "reason": "the name occurs in more than one schema"})
+    s_clock_views = _clock_views(src, scat, s_other())
+    t_clock_views = clock.reaching(tcat, tgt.engine)[0]
+    v_deny = _view_denial(src, tgt, scat)
+    views_run = packages.views_that_run(scat) if src.engine == "oracle" else {}
+    t_views_run = pg_builtins.views_that_run(tcat_all) if tgt.engine == "postgres" else {}
+    for m, (sk, tk) in sorted(vp.pairs.items()):
+        if not _chosen("view", m, s, res):
+            continue
+        sv, tv = scat.views[sk], tcat.views[tk]
+        if not sv.valid or not tv.valid:
+            res["left_out"].append({"kind": "view", "name": m, "reason": "not valid on the %s (%s)" % (
+                "source" if not sv.valid else "target", sv.status if not sv.valid else tv.status)})
+            continue
+        bad = bad_tables(sk, tk)
+        if bad:
+            res["left_out"].append({"kind": "view", "name": m, "reason": "reads tables whose rows are not the "
+                                    "same on both sides: %s" % ", ".join(bad[:10])})
+            continue
+        ran = views_run.get(sk[1])
+        if ran:
+            res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
+                                    "the source that must not run: %s" % ran.split("must not run: ", 1)[-1]})
+            continue
+        why = v_deny(sv.text) if v_deny is not None else []
+        if why:
+            res["left_out"].append({"kind": "view", "name": m, "reason": "not read on a PostgreSQL source "
+                                    "(default deny): %s" % "; ".join(why)})
+            continue
+        ran = t_views_run.get(tk[1])
+        if ran:
+            res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
+                                    "the target that must not run: %s" % ran.split("must not run: ", 1)[-1]})
+            continue
+        yield m, sk, tk, sk in s_clock_views or tk in t_clock_views
+
+
+def _phase3_plan(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
+                 left: dict, fpp: Pairing, psel: packages.Selection, smap: dict, mapping: Any) -> tuple[Any, dict]:
+    """The selection of phase 3 (`effects.select`), its reasons in left_out: (the plan, the kinds asked for). No
+    statement is run."""
     from . import effects
-    door = s.effects and src.supports_effects and tgt.supports_effects
-    if door:
-        for eng, cat in ((src, scat), (tgt, tcat_all)):
-            if not cat.effects_read:
-                eng.effects_catalog(cat)
-        if tcat is not tcat_all:
-            tcat.triggers, tcat.facts, tcat.sequences = tcat_all.triggers, tcat_all.facts, tcat_all.sequences
     plan = effects.select(src, tgt, scat, tcat, tcat_all, left, fpp, psel, bool(s.effects), smap, mapping,
                           getattr(psel, "reach", None))
     want = {"function": "functions" in s.objects, "procedure": "procedures" in s.objects}
@@ -724,6 +793,26 @@ def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Ca
             for r in psel.rows:
                 if r["name"] == x["name"]:
                     r["left_out"] = x["reason"]
+    return plan, want
+
+
+def _phase3(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Catalog, s: Settings, res: dict,
+            left: dict, fpp: Pairing, psel: packages.Selection, smap: dict, mapping: Any, tp: Pairing, cache: dict,
+            identical_src: set, bad_tables: Any, s_other: Any = set, p3: dict | None = None) -> tuple[int, Any]:
+    """The routines of phase 3 (`effects`): selected, called and judged; returns how many were compared, and the plan
+    (`effects.Plan`); p3 receives the run (`effects.Run`), for the triggers. With the
+    door open (s.effects) the catalogs' triggers, keys, defaults and sequences are read first, the sequences of both
+    sides are read before and after every routine compared by its effects, and a routine that ends the transaction
+    stops the run (CannotRun, exit code 2)."""
+    from . import effects
+    door = s.effects and src.supports_effects and tgt.supports_effects
+    if door:
+        for eng, cat in ((src, scat), (tgt, tcat_all)):
+            if not cat.effects_read:
+                eng.effects_catalog(cat)
+        if tcat is not tcat_all:
+            tcat.triggers, tcat.facts, tcat.sequences = tcat_all.triggers, tcat_all.facts, tcat_all.sequences
+    plan, want = _phase3_plan(src, tgt, scat, tcat, tcat_all, s, res, left, fpp, psel, smap, mapping)
 
     def names(side: str, k: tuple) -> str:
         idx = tp.index_s if side == "source" else tp.index_t
@@ -844,7 +933,7 @@ def _plan_procedures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, fpp
             "door": bool(s.effects)}, pp
 
 
-NO_DOOR = "compared only with --compare-effects and --source-is-a-copy, which were not given"
+NO_DOOR = "compared only with --compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given"
 
 
 def _procedures_without_door(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, fpp: Pairing, psel: Any,

@@ -120,7 +120,8 @@ def _run(target: str, out: str, extra: list, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     t0 = time.time()
-    code = cli.main(["--source", ORA, "--target", target, "--out", out, "--only", "^to_", "--call-timeout",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--out", out, "--only", "^to_", "--call-timeout",
                      str(TIMEOUT), "--verbose"] + extra + edges_rule(os.path.join(out, "rule")))
     took = time.time() - t0
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
@@ -169,8 +170,7 @@ def test_a_scalar_function_is_stopped_after_three_time_limits(estate: str, tmp_p
 def test_a_procedure_compared_by_effects_is_stopped_and_leaves_nothing_behind(
         estate: str, tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch) -> None:
     before = _rows()
-    code, res, md, took = _run(estate, str(tmp_path), ["--objects", "procedures", "--compare-effects",
-                                                       "--source-is-a-copy"], monkeypatch)
+    code, res, md, took = _run(estate, str(tmp_path), ["--objects", "procedures", "--compare-effects"], monkeypatch)
     assert code == 0, res.get("summary")
     o = [x for x in res["objects"] if x["name"] == "to_set_window"][0]
     assert o["compared_by"] == "effects"

@@ -1,5 +1,5 @@
-"""Triggers compared by their effects (phase 3), only with the two options of the door (`--compare-effects` and
-`--source-is-a-copy`).
+"""Triggers compared by their effects (phase 3), only with the door (`--compare-effects`, both
+sides stated to be copies).
 
 The unit compared is a TABLE AND AN EVENT (insert, update, delete), never a trigger by its name: what one engine does
 with one trigger for several events the other may do with several triggers, or with one, at other timing points. For

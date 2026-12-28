@@ -135,7 +135,8 @@ def test_rows_are_read_with_a_bound_and_the_run_ends(estate: str, small_bound: N
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     out = str(tmp_path)
     t0 = time.time()
-    code = cli.main(["--source", ORA, "--target", estate, "--out", out, "--only", "^rb_", "--objects", "functions",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", estate, "--out", out, "--only", "^rb_", "--objects", "functions",
                      "--call-timeout", str(TIMEOUT), "--verbose"] + edges_rule(os.path.join(out, "rule")))
     took = time.time() - t0
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))

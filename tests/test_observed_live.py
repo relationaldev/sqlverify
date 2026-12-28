@@ -166,8 +166,9 @@ def run(estate: str, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, st
     mp.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     mp.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     try:
-        cli.main(["--source", ORA, "--target", estate, "--out", out, "--only", "^ob_", "--objects", "procedures",
-                  "--compare-effects", "--source-is-a-copy", "--call-timeout", "10"])
+        cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                  "--source", ORA, "--target", estate, "--out", out, "--only", "^ob_", "--objects", "procedures",
+                  "--compare-effects", "--call-timeout", "10"])
     finally:
         mp.undo()
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))

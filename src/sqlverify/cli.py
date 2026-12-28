@@ -3,7 +3,8 @@
 Exit codes: 0 nothing differs that is not accepted (under the tolerance rules in force); 1 something differs
 (DIFFERENT, SHAPE or ERROR ON ONE SIDE) and no entry of the acceptance file accepts it (with --exit-on-new: and it is
 new or changed since the previous report); 2 the run could not be made (a connection failed, an argument or a file
-is wrong, one and the same database on both sides, an unexpected error) or it compared nothing."""
+is wrong, one and the same database on both sides, an unexpected error) or it compared nothing: without
+--source-is-a-copy and --target-is-a-copy only the catalogs are read, nothing is compared, and the exit code is 2."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +12,7 @@ import difflib
 import logging
 import os
 import re
+import shlex
 import sys
 import traceback
 import urllib.parse
@@ -18,7 +20,7 @@ from typing import Any, NoReturn
 
 from . import __version__, acceptance, history, naming, report, signoff
 from .endpoint import check_time_zone, holds_password, parse
-from .runner import CannotRun, Settings, run
+from .runner import COPY_MEANS, CannotRun, Settings, run
 
 EFFECTS_MAX_ROWS = 100_000
 OBJECTS = ("views", "functions", "procedures", "triggers")
@@ -101,7 +103,8 @@ def without_passwords(text: str, a: argparse.Namespace) -> str:
 def build_parser() -> argparse.ArgumentParser:
     ap = Parser(
         prog="sqlverify", allow_abbrev=False, description="Run the views and functions that exist under the same name in two databases "
-        "on both, over the same rows, and report one verdict per object.")
+        "on both, over the same rows, and report one verdict per object. Without --source-is-a-copy and "
+        "--target-is-a-copy only the catalogs of both are read, and the report says what would be compared.")
     ap.add_argument("--source", required=True, help="the database migrated from, e.g. oracle://USER@HOST:1521/SERVICE")
     ap.add_argument("--target", required=True, help="the database migrated to, e.g. postgresql://USER@HOST:5432/DB")
     ap.add_argument("--source-password-env", default="SQLVERIFY_SOURCE_PASSWORD",
@@ -109,11 +112,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--target-password-env", default="SQLVERIFY_TARGET_PASSWORD",
                     help="environment variable holding the target password (default %(default)s)")
     ap.add_argument("--out", required=True, help="folder for report.md and report.json (created if missing)")
+    ap.add_argument("--source-is-a-copy", action="store_true", help="state that the source is a copy: " + COPY_MEANS +
+                    ". Without this and --target-is-a-copy only the catalogs are read: no view, no function, no row "
+                    "of a table; nothing is compared (exit code 2)")
+    ap.add_argument("--target-is-a-copy", action="store_true", help="state that the target is a copy, in the same "
+                    "sense: " + COPY_MEANS)
     ap.add_argument("--objects", default=None, help="views, functions, procedures, triggers: what to compare (default "
                     "views,functions; with --compare-effects also procedures and triggers)")
     ap.add_argument("--copy-rows", action="store_true",
                     help="first copy every table's rows from the source into the target (PostgreSQL target only; "
-                         "the target tables are emptied first)")
+                         "the target tables are emptied first); needs --source-is-a-copy and --target-is-a-copy")
     ap.add_argument("--only", action="append", default=[], metavar="REGEX", help="compare only objects whose name "
                     "matches (repeatable)")
     ap.add_argument("--exclude", action="append", default=[], metavar="REGEX", help="leave out objects whose name "
@@ -144,13 +152,11 @@ def build_parser() -> argparse.ArgumentParser:
                     "agreement in the report.json given; it is also the previous report unless --previous names one")
     so.add_argument("--write-acceptance", default=None, metavar="FILE", help="after the run, write an acceptance file "
                     "with one entry per difference not accepted, each with an empty reason (FILE must not exist)")
-    fx = ap.add_argument_group("effects (off unless BOTH --compare-effects and --source-is-a-copy are "
-                               "given; see the README: The door: two options, both required)")
+    fx = ap.add_argument_group("effects (off unless --compare-effects is given; see the README: Procedures and "
+                               "functions that change data)")
     fx.add_argument("--compare-effects", action="store_true", help="also compare procedures, functions that change "
                     "data and triggers, by their effects: every call or statement runs on BOTH sides inside a "
-                    "transaction that is rolled back")
-    fx.add_argument("--source-is-a-copy", action="store_true", help="state that the source is a copy of the "
-                    "database that may be written to (needed with --compare-effects)")
+                    "transaction that is rolled back; needs --source-is-a-copy and --target-is-a-copy")
     fx.add_argument("--effects-max-rows", type=int, default=None, metavar="N", help="tables of more than N rows are "
                     "not read before and after each call; the routines that write them are left out (default %d)" %
                     EFFECTS_MAX_ROWS)
@@ -222,7 +228,8 @@ def model_settings(a: argparse.Namespace) -> object | None:
 
 
 def summary_line(res: dict, out: str) -> str:
-    """The one line printed when a run ends. Objects that differ (the exit code) are counted apart from those
+    """The one line printed when a run ends: when objects were left out, first the headline of the sign-off summary
+    with their number (`signoff.headline`). Objects that differ (the exit code) are counted apart from those
     undefined on this data and those that cannot be told. With --accept, how many of those that differ are accepted
     and how many objects agree only under a rule; with --previous or --recheck, the counts since the last run."""
     sm = res["summary"]
@@ -240,8 +247,10 @@ def summary_line(res: dict, out: str) -> str:
         mm = "model mode: %d functions to the proposer, %d proposed calls made, %d rejected, %d gained a " \
              "difference; " % (m["functions_sent"], m["proposed_made"], m["rejected"],
                                len(m["functions_gained_difference"]))
-    return ("sqlverify: %s compared; %d differ (%s); %s%d undefined on this data, %d cannot tell; "
+    head = signoff.headline(res) + ": " if res["left_out"] and res.get("signoff") else ""
+    return ("sqlverify: %s%s compared; %d differ (%s); %s%d undefined on this data, %d cannot tell; "
             "%d left out; %sexit code %d; reports in %s" % (
+                head,
                 ", ".join("%d %ss" % (n, k) for k, n in sm["compared"].items()) or "nothing", sm["differ"],
                 differ_detail(sm), so, sm.get("undefined", 0), sm.get("cannot_tell", 0),
                 len(res["left_out"]), mm, res["exit_code"], out))
@@ -260,21 +269,34 @@ def differ_detail(sm: dict) -> str:
 
 
 def effects_door(a: argparse.Namespace) -> bool:
-    """The door of phase 3: True only when both --compare-effects and --source-is-a-copy are given. One without the
-    other, or --effects-max-rows without them, is a usage error (exit code 2): nothing that writes runs unless the
-    user both asks for it and states that the source may be written to."""
-    if a.compare_effects and not a.source_is_a_copy:
-        raise ValueError("--compare-effects calls routines that change data, on the source too (each call in a "
-                         "transaction that is rolled back): give --source-is-a-copy as well, to state that the source "
-                         "is a copy that may be written to; nothing was run")
-    if a.source_is_a_copy and not a.compare_effects:
-        raise ValueError("--source-is-a-copy is used only with --compare-effects; nothing was run")
+    """The door of phase 3: True only with --compare-effects and the statement that both sides are copies. What writes
+    (--compare-effects, --copy-rows) without that statement, or --effects-max-rows without --compare-effects, is a
+    usage error (exit code 2), before anything is connected to. Every other run without it reads the catalogs only:
+    that is decided in one place, `runner.Settings.copies`."""
+    missing = [o for o, given in (("--source-is-a-copy", a.source_is_a_copy), ("--target-is-a-copy", a.target_is_a_copy))
+               if not given]
+    for opt, given, does in (("--compare-effects", a.compare_effects, "calls routines that change data, on both sides "
+                              "(each call in a transaction that is rolled back)"),
+                             ("--copy-rows", a.copy_rows, "empties the target's tables, writes them, and reads the "
+                              "source's")):
+        if given and missing:
+            raise ValueError("%s %s: give %s as well, to state that both databases are copies. A copy is %s; nothing "
+                             "was run" % (opt, does, " and ".join(missing), COPY_MEANS))
     if a.effects_max_rows is not None:
         if not a.compare_effects:
-            raise ValueError("--effects-max-rows is used only with --compare-effects and --source-is-a-copy")
+            raise ValueError("--effects-max-rows is used only with --compare-effects")
         if a.effects_max_rows < 0:
             raise ValueError("--effects-max-rows takes a number of rows, 0 or more")
-    return bool(a.compare_effects and a.source_is_a_copy)
+    return bool(a.compare_effects)
+
+
+def go_on_command(argv: list[str], a: argparse.Namespace) -> str:
+    """The command line given, with the statements that are missing: the line to go on with after a run that read the
+    catalogs only. It is made after the URLs were read (`parse` refuses one that holds a password) and the other
+    options' values were looked at (`refuse_passwords`)."""
+    return "sqlverify " + shlex.join(argv + [o for o, given in (("--source-is-a-copy", a.source_is_a_copy),
+                                                                ("--target-is-a-copy", a.target_is_a_copy))
+                                             if not given])
 
 
 def signoff_settings(a: argparse.Namespace) -> dict:
@@ -301,6 +323,7 @@ def signoff_settings(a: argparse.Namespace) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
     a = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(message)s")
@@ -318,8 +341,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for x in ("procedures", "triggers"):
         if x in objects and not door:
-            print("sqlverify: %s are compared only by their effects: --objects %s needs --compare-effects and "
-                  "--source-is-a-copy" % (x, x), file=sys.stderr)
+            print("sqlverify: %s are compared only by their effects: --objects %s needs --compare-effects, "
+                  "--source-is-a-copy and --target-is-a-copy" % (x, x), file=sys.stderr)
             return 2
     try:
         so = signoff_settings(a)
@@ -329,7 +352,8 @@ def main(argv: list[str] | None = None) -> int:
                      model=model_settings(a), mapping=naming.load(a.mapping) if a.mapping else None,
                      package_naming=a.package_naming, time_zone=check_time_zone(a.time_zone), effects=door,
                      effects_max_rows=a.effects_max_rows if a.effects_max_rows is not None else EFFECTS_MAX_ROWS,
-                     **so)
+                     source_is_a_copy=a.source_is_a_copy, target_is_a_copy=a.target_is_a_copy,
+                     command=go_on_command(argv, a), **so)
         res = run(src, tgt, s)
     except (CannotRun, ValueError) as e:
         print("sqlverify: could not run: %s" % without_passwords(str(e), a), file=sys.stderr)
@@ -353,6 +377,12 @@ def main(argv: list[str] | None = None) -> int:
     if res.get("plan_only"):
         print(md)
         return 0
+    if res.get("catalogs_only"):
+        print("\n".join(report.catalogs_only(res) + [""]))
+        if a.write_acceptance:
+            print("sqlverify: no acceptance file was written: nothing was compared")
+        print(summary_line(res, a.out))
+        return int(res["exit_code"])
     print(summary_line(res, a.out))
     if a.write_acceptance:
         try:

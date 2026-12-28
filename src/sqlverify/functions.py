@@ -448,7 +448,8 @@ def target_reasons(tcat: Catalog, engine: str) -> dict[str, list[str]]:
     return out
 
 
-NO_DOOR_TAIL = "compared by its effects only with --compare-effects and --source-is-a-copy, which were not given"
+NO_DOOR_TAIL = "compared by its effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy, " \
+    "which were not all given"
 # a transaction-level advisory lock (on the default deny's lists, `pg_builtins`): the routine is called, and says so
 XACT_LOCK = re.compile(r"\bpg_(?:try_)?advisory_xact_lock(?:_shared)?\s*\(")
 XACT_LOCK_NOTE = "takes a transaction-level advisory lock (pg_advisory_xact_lock or the like): called all the same, " \

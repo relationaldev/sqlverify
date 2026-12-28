@@ -220,8 +220,9 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, str]:
     mp.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     mp.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     try:
-        cli.main(["--source", ORA, "--target", estate, "--out", out, "--only", "^jv_", "--objects",
-                  "functions,procedures,triggers", "--compare-effects", "--source-is-a-copy", "--call-timeout", "10"])
+        cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                  "--source", ORA, "--target", estate, "--out", out, "--only", "^jv_", "--objects",
+                  "functions,procedures,triggers", "--compare-effects", "--call-timeout", "10"])
         res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
         md = open(os.path.join(out, "report.md"), encoding="utf-8").read()
         # L2: the same procedure again, with the rule that sets the calls at the edges of the number types aside
@@ -229,8 +230,9 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, str]:
         with open(acc, "w", encoding="utf-8") as f:
             f.write("[rules]\nnumber_edges_set_aside = true\n")
         out2 = os.path.join(out, "rule")
-        cli.main(["--source", ORA, "--target", estate, "--out", out2, "--only", "^jv_set_amt$", "--objects",
-                  "procedures", "--compare-effects", "--source-is-a-copy", "--call-timeout", "10", "--accept", acc])
+        cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                  "--source", ORA, "--target", estate, "--out", out2, "--only", "^jv_set_amt$", "--objects",
+                  "procedures", "--compare-effects", "--call-timeout", "10", "--accept", acc])
         res["rule_run"] = json.load(open(os.path.join(out2, "report.json"), encoding="utf-8"))
         res["rule_run_md"] = open(os.path.join(out2, "report.md"), encoding="utf-8").read()
     finally:

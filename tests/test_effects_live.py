@@ -26,7 +26,7 @@ from sqlverify.engines.base import TransactionEscaped
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
-OPEN = ["--compare-effects", "--source-is-a-copy"]
+OPEN = ["--compare-effects"]
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +42,8 @@ def _run(target: str, out: str, extra: list, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     only = [] if "--only" in extra else ["--only", "^ef_"]
-    code = cli.main(["--source", ORA, "--target", target, "--out", out] + only + extra)
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--out", out] + only + extra)
     path = os.path.join(out, "report.json")
     return code, (json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {})
 
@@ -75,9 +76,13 @@ def test_without_the_door_nothing_that_changes_data_is_called(estate: str, tmp_p
 
 def test_one_option_alone_stops_before_connecting(estate: str, tmp_path: os.PathLike,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    for extra in (["--compare-effects"], ["--source-is-a-copy"]):
-        code, res = _run(estate, os.path.join(str(tmp_path), "half"), extra, monkeypatch)
-        assert code == 2 and res == {}
+    monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ.get("SQLVERIFY_TEST_ORA_PASSWORD", "x"))
+    monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ.get("SQLVERIFY_TEST_PG_PASSWORD", "x"))
+    for extra in (["--compare-effects"], ["--compare-effects", "--source-is-a-copy"], ["--copy-rows"],
+                  ["--copy-rows", "--target-is-a-copy"]):
+        out = os.path.join(str(tmp_path), "half")
+        assert cli.main(["--source", ORA, "--target", estate, "--out", out] + extra) == 2
+        assert not os.path.exists(out)
 
 
 EXPECTED = {

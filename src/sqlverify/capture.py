@@ -1,7 +1,7 @@
 """Running something that writes, inside a transaction that is rolled back, and capturing the rows it changed.
 
 This is the one place where the tool lets a statement or a routine change data, and only with the two options of
-the door (`--compare-effects` and `--source-is-a-copy`). It serves the routines compared by their effects
+the door (`--compare-effects`). It serves the routines compared by their effects
 (`effects`) and is meant to serve any other statement run the same way (the statements run against a table to
 compare its triggers): `Capturer.run` takes any action, `Capturer.run_statement` one SQL statement.
 

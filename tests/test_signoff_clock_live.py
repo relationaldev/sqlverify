@@ -100,7 +100,8 @@ def _at_a_window_start(after: float = 0.0) -> float:
 def _run(tmp_path: os.PathLike, target: str, name: str, *extra: str) -> tuple[int, dict, str, float]:
     start = _at_a_window_start()
     out = os.path.join(str(tmp_path), name)
-    code = cli.main(["--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows", "--only", "^sg_",
                      "--out", out] + list(extra))
     assert time.time() < start + WINDOW, "the run took longer than one window: its reads may span two codes"

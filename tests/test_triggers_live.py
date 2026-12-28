@@ -24,7 +24,7 @@ from sqlverify.engines.base import TransactionEscaped  # noqa: F401  (the guard'
 ORA = os.environ.get("SQLVERIFY_TEST_ORA")
 PG = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not (ORA and PG), reason="SQLVERIFY_TEST_ORA and SQLVERIFY_TEST_PG not both set")
-OPEN = ["--compare-effects", "--source-is-a-copy"]
+OPEN = ["--compare-effects"]
 # the statement counts include, since the fifth round, the character columns at their declared sizes (N and N + 1
 # characters; the fixture's text is declared in CHAR, as its port counts it)
 EXPECTED = {
@@ -57,7 +57,8 @@ def estate() -> str:
 def _run(target: str, out: str, extra: list, monkeypatch: pytest.MonkeyPatch) -> tuple[int, dict]:
     monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
-    code = cli.main(["--source", ORA, "--target", target, "--out", out, "--only", "^tg_"] + extra)
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--out", out, "--only", "^tg_"] + extra)
     path = os.path.join(out, "report.json")
     return code, (json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {})
 
@@ -81,8 +82,8 @@ def test_without_the_door_no_trigger_statement_is_run(estate: str, tmp_path: os.
     # the door gives them, with a reason that names the two options; nothing is run and no verdict changes
     listed = {x["name"]: x["reason"] for x in res["left_out"] if x["kind"] == "trigger"}
     assert set(EXPECTED) <= set(listed), sorted(set(EXPECTED) - set(listed))
-    assert all("--compare-effects and --source-is-a-copy" in r for r in listed.values()), listed
-    assert all("--compare-effects and --source-is-a-copy" in x["reason"] for x in res["left_out"]
+    assert all("--compare-effects, --source-is-a-copy and --target-is-a-copy" in r for r in listed.values()), listed
+    assert all("--compare-effects, --source-is-a-copy and --target-is-a-copy" in x["reason"] for x in res["left_out"]
                if x["kind"] == "procedure")
 
 
@@ -201,8 +202,8 @@ def test_plan_only_lists_the_procedure_pairs_with_the_door(estate: str, tmp_path
     code, res = _run(estate, os.path.join(str(tmp_path), "plan"), ["--plan-only"], monkeypatch)
     assert code == 0
     pairs = {o["name"]: o for o in res["pairing"]["objects"] if o["kind"] == "procedure"}
-    assert pairs["tg_acc_list"]["how"].endswith("not compared: procedures are compared only with --compare-effects "
-                                                "and --source-is-a-copy")
+    assert pairs["tg_acc_list"]["how"].endswith("not compared: procedures are compared only with --compare-effects, "
+                                                "--source-is-a-copy and --target-is-a-copy")
     assert res["pairing"]["procedures"]["on_both"] >= 2
     assert any(x["name"] == "tg_only_here" for x in res["unmatched"]["target_only"])
 

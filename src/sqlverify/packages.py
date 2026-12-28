@@ -2,7 +2,7 @@
 
 Every routine a package specification declares (Oracle's catalog: ALL_PROCEDURES, ALL_ARGUMENTS) is accounted for:
 either it is compared, or it is listed as left out with one reason, in this order:
-  1. a procedure (compared by its effects, `effects`, only with --compare-effects and --source-is-a-copy);
+  1. a procedure (compared by its effects, `effects`, only with --compare-effects);
   2. a pipelined table function (it returns rows, not one value);
   3. an OUT or IN OUT parameter;
   4. a PL/SQL-only type as a parameter or the result (a record, a collection declared in a package, a cursor; BOOLEAN
@@ -58,8 +58,8 @@ PLSQL_ONLY = {"BOOLEAN": "BOOLEAN", "PL/SQL BOOLEAN": "BOOLEAN", "PL/SQL RECORD"
               "PL/SQL INDEX TABLE": "a collection", "REF CURSOR": "a cursor"}
 SQL_COLLECTION = {"TABLE": "collection", "VARRAY": "collection"}  # of a schema-level SQL type (CREATE TYPE)
 re_type = re.compile(r"^\s*([A-Z/ ]+?)\s*\((.+)\)\s*$")  # 'TABLE (PKG.NUM_TAB)': the data type and the type named
-REASON_PROCEDURE = "a procedure (procedures are compared by their effects only with --compare-effects and " \
-    "--source-is-a-copy)"
+REASON_PROCEDURE = "a procedure (procedures are compared by their effects only with --compare-effects, " \
+    "--source-is-a-copy and --target-is-a-copy)"
 REASON_PRIVATE = "private to the package body (not declared in the specification)"
 REASON_NO_COUNTERPART = "no counterpart on the target"
 REASON_DOUBT = "an overload that cannot be paired without doubt"

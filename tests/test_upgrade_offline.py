@@ -738,7 +738,7 @@ def test_functions_that_change_data_are_not_left_out_for_what_they_return(door: 
         assert not modes.get("f_void") and not modes.get("f_setof")
         for n in changers:
             assert lo[n] == "changes data: source: INSERT; target: INSERT; compared by its effects only with " \
-                            "--compare-effects and --source-is-a-copy, which were not given", (n, lo.get(n))
+                            "--compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given", (n, lo.get(n))
         # without the door the reason that governs too, not the shape of what they return (last fix round, point 4)
         assert lo["f_dyn"] == "dynamic SQL: source: dynamic SQL; target: dynamic SQL"
         assert lo["f_note"].startswith("not called on a PostgreSQL source (default deny): source: sends a "

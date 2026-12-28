@@ -1,9 +1,12 @@
 """The two reports of a run: JSON for tools (everything), Markdown for people."""
 from __future__ import annotations
 
+import collections
 import json
 from typing import Any
 
+from . import signoff
+from .acceptance import KINDS
 from .compare import REL_TOL
 from .functions import origin_of
 from .timeouts import FIELD as STOPPED, NOT_MADE, TIMEOUTS_TO_STOP
@@ -123,6 +126,14 @@ def markdown(res: dict) -> str:
         L += _packages(res)
         L += _unmatched(res)
         L += _mapping(res)
+        return "\n".join(L) + "\n"
+    if res.get("catalogs_only"):
+        L += ["## Nothing was compared", ""] + catalogs_only(res) + [""] + _left_out(res)
+        L += _pairs(res)
+        L += _packages(res)
+        L += _unmatched(res)
+        L += _mapping(res)
+        L += _could_not(res)
         return "\n".join(L) + "\n"
     sm = res["summary"]
     signing = bool(st.get("acceptance") or st.get("exit_on_new"))
@@ -287,15 +298,11 @@ def markdown(res: dict) -> str:
         if o.get("float_tolerance"):
             note = (note + "; " if note else "") + float_note(o["float_tolerance"])
         L.append("| %s | %s | %s | %s |" % (o["name"], o["kind"], o["verdict_text"], _cell(note, 400)))
-    L += ["", "## Left out (%d)" % len(res["left_out"]), "", "| object | kind | reason |", "|---|---|---|"]
-    for x in res["left_out"]:
-        L.append("| %s | %s | %s |" % (x["name"], x["kind"] if not x.get("package") else "package " + x["kind"],
-                                       _cell(x["reason"], 240)))
+    L += _left_out(res)
     L += _packages(res)
     L += _unmatched(res)
     L += _mapping(res)
-    if res.get("could_not"):
-        L += ["", "## What could not be done", ""] + ["- %s" % x for x in res["could_not"]]
+    L += _could_not(res)
     if res.get("model_mode"):
         L += _model_mode(res)
     if res.get("effects") or any(o.get("compared_by") and o["kind"] != "trigger" for o in res["objects"]):
@@ -312,6 +319,39 @@ def markdown(res: dict) -> str:
         for o in fns:
             L += _calls(o)
     return "\n".join(L) + "\n"
+
+
+def _left_out(res: dict) -> list[str]:
+    L = ["", "## Left out (%d)" % len(res["left_out"]), "", "| object | kind | reason |", "|---|---|---|"]
+    for x in res["left_out"]:
+        L.append("| %s | %s | %s |" % (x["name"], x["kind"] if not x.get("package") else "package " + x["kind"],
+                                       _cell(x["reason"], 240)))
+    return L
+
+
+def _could_not(res: dict) -> list[str]:
+    return ["", "## What could not be done", ""] + ["- %s" % x for x in res["could_not"]] if res.get("could_not") else []
+
+
+def _kinds(entries: list) -> str:
+    """'12 views, 1 function' of entries with a kind; 'no object' without any."""
+    n = collections.Counter(x["kind"] for x in entries)
+    return ", ".join("%d %s%s" % (n[k], k, "" if n[k] == 1 else "s") for k in KINDS if n[k]) or "no object"
+
+
+def catalogs_only(res: dict) -> list[str]:
+    """What a run without the statement that both sides are copies tells (`runner.Settings.copies`), on the screen and
+    in report.md: what would be compared, what would be left out, what a copy is, and the command to go on with."""
+    c = res["catalogs_only"]
+    return ["Only the catalogs were read, on both sides: no view was read, no function was called and no row of a table "
+            "was read. Which code acts beyond its own result is told from its text, and that can miss: so nothing runs "
+            "before both databases are stated to be copies.", "",
+            "- would be compared: %s; for that, the rows of %d tables would be read on both sides" % (
+                _kinds(c["would_compare"]), c["tables_to_read"]),
+            "- would be left out: %s, each with its reason under Left out in report.md, and every object that reads or "
+            "writes a table whose rows are not the same on both sides" % _kinds(res["left_out"]),
+            "- not given: %s. A copy is %s" % (" and ".join(c["not_stated"]), c["a_copy_is"]), "",
+            "When both databases are copies, go on with:", "", "    " + c["go_on_with"]]
 
 
 MAX_ROWS = 2000  # rows of one table in report.md (report.json holds all)
@@ -395,9 +435,9 @@ def _plan_summary(res: dict) -> list[str]:
             fc.get("eligible", 0), fc.get("left_out", 0)))
     if pc:
         L.append("Standalone procedures: %d paired on both sides; %s." % (
-            pc.get("on_both", 0), "they would be compared by their effects (--compare-effects and "
-            "--source-is-a-copy are given)" if pc.get("door") else "they are compared only with --compare-effects "
-            "and --source-is-a-copy, which are not given: not compared"))
+            pc.get("on_both", 0), "they would be compared by their effects (--compare-effects, --source-is-a-copy and "
+            "--target-is-a-copy are given)" if pc.get("door") else "they are compared only with --compare-effects, "
+            "--source-is-a-copy and --target-is-a-copy, which are not all given: not compared"))
     pk = pr.get("package_routines")
     if pk:
         L.append("Package routines: %d public, %d of them paired with a function of the target; %d private to a "
@@ -808,13 +848,13 @@ def _effects(res: dict) -> list[str]:
                   key=lambda o: (o["kind"], o["name"]))
     L = ["", "## Procedures and functions compared by their effects, outputs or rows (%d)" % len(objs), ""]
     if e.get("door"):
-        L.append("Compared with --compare-effects and --source-is-a-copy: every call ran on both sides inside a "
+        L.append("Compared with --compare-effects: every call ran on both sides inside a "
                  "transaction that was rolled back, and the transaction was checked to be the same one, uncommitted, "
                  "after every call. Tables of more than %d rows were not read." % e.get("max_rows", 0))
     else:
-        L.append("Without --compare-effects and --source-is-a-copy: no procedure and no function that changes data "
-                 "was called; the routines below change no data (functions that only PL/SQL can call, and functions "
-                 "that return rows).")
+        L.append("Without --compare-effects: no procedure and no function whose text was seen to change data was "
+                 "called; in the texts of the routines below (functions that only PL/SQL can call, and functions that "
+                 "return rows) no change of data was found.")
     L.append("")
     if e.get("door"):
         mv = e.get("sequences_moved") or []
@@ -860,7 +900,7 @@ def _signoff(res: dict) -> list[str]:
         return []
     rec = so["record"]
     L = ["## Sign-off summary", "",
-         "**%s.**%s" % ("Clean for sign-off" if so["clean"] else "Not clean for sign-off",
+         "**%s.**%s" % (signoff.headline(res),
                         (" " + "; ".join(so["why_not_clean"]) + ".") if so["why_not_clean"] else ""), "",
          "| | |", "|---|---|",
          "| differences not accepted | %d%s |" % (so["differences_not_accepted"], (": " + _cell(", ".join(
@@ -926,9 +966,10 @@ def _signoff(res: dict) -> list[str]:
                                                               rec["previous_report"]["file"],
                                                               rec["previous_report"]["sha256"]))
                                       if rec["previous_report"] else "none"),
-         "| rows held identically | %s rows in %d of %d tables |" % (rec["rows_held_identically"],
-                                                                      rec["tables_held_identically"],
-                                                                      rec["tables_on_both_sides"]), ""]
+         "| rows held identically | %s |" % (signoff.ROWS_NOT_READ if res.get("catalogs_only") else
+                                             "%s rows in %d of %d tables" % (rec["rows_held_identically"],
+                                                                             rec["tables_held_identically"],
+                                                                             rec["tables_on_both_sides"])), ""]
     return L
 
 

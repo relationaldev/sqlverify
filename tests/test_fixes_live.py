@@ -86,7 +86,8 @@ def estate() -> str:
 
 def _run(tmp_path: os.PathLike, target: str, name: str, *extra: str) -> tuple[int, dict, str]:
     out = os.path.join(str(tmp_path), name)
-    code = cli.main(["--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows", "--objects", "functions",
                      "--only", "^fx_", "--out", out] + list(extra))
     md = open(os.path.join(out, "report.md"), encoding="utf-8").read()
@@ -305,7 +306,8 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
     source, env = (ORA, "SQLVERIFY_TEST_ORA_PASSWORD") if who == "owner" else \
         (READER.split("?")[0] + "?schema=" + parse(ORA, "NONE").user.upper(), "SQLVERIFY_TEST_ORA_READER_PASSWORD")
     out = os.path.join(str(tmp_path), "out")
-    code = cli.main(["--source", source, "--target", hidden, "--source-password-env", env, "--target-password-env",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", source, "--target", hidden, "--source-password-env", env, "--target-password-env",
                      "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", out])
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
     assert _oracle(["SELECT who FROM hc_l"]) == [[]], "a call or a read wrote on the source"
@@ -326,7 +328,8 @@ def _hc_run(who: str, target: str, out: str, *extra: str) -> tuple[set, dict]:
     """The hc_ functions compared, and the reason of each one left out."""
     source, env = (ORA, "SQLVERIFY_TEST_ORA_PASSWORD") if who == "owner" else \
         (READER.split("?")[0] + "?schema=" + parse(ORA, "NONE").user.upper(), "SQLVERIFY_TEST_ORA_READER_PASSWORD")
-    cli.main(["--source", source, "--target", target, "--source-password-env", env, "--target-password-env",
+    cli.main(["--source-is-a-copy", "--target-is-a-copy",
+              "--source", source, "--target", target, "--source-password-env", env, "--target-password-env",
               "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", out, *extra])
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
     return {o["name"] for o in res["objects"]}, {x["name"]: x["reason"] for x in res["left_out"]}
@@ -353,6 +356,6 @@ def test_a_body_whose_dependencies_the_account_cannot_see_is_unknown_until_a_gra
 
 
 def test_a_table_with_an_index_on_a_function_that_writes_is_not_written(hidden: str, tmp_path: os.PathLike) -> None:
-    objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "c"), "--compare-effects", "--source-is-a-copy")
+    objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "c"), "--compare-effects")
     assert "hc_index" not in objs and "autonomous transaction" in left["hc_index"], left
     assert _oracle(["SELECT who FROM hc_l"]) == [[]]

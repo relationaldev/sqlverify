@@ -140,8 +140,9 @@ def test_a_call_that_loses_the_connection_on_one_side(estate: str, oracle_sessio
     monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", os.environ["SQLVERIFY_TEST_ORA_PASSWORD"])
     monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", os.environ["SQLVERIFY_TEST_PG_PASSWORD"])
     out = str(tmp_path)
-    code = cli.main(["--source", ORA, "--target", estate, "--out", out, "--only", "^lc_", "--objects",
-                     "functions,procedures", "--compare-effects", "--source-is-a-copy", "--call-timeout", "10"] +
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", estate, "--out", out, "--only", "^lc_", "--objects",
+                     "functions,procedures", "--compare-effects", "--call-timeout", "10"] +
                     edges_rule(os.path.join(out, "rule")))
     res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
     only_edges_set_aside(res)

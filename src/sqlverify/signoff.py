@@ -6,7 +6,8 @@ Exit code (the last step of a run that could be made):
     1  at least one object differs and is not accepted; with --exit-on-new, at least one object differs, is not
        accepted, and is NEW, CHANGED or APPEARED since the previous report;
     2  the run could not be made (set by the command line: a usage or file error, a connection that failed, one and
-       the same database on both sides), or it was made and compared nothing (its reports are written).
+       the same database on both sides), or it was made and compared nothing (its reports are written): so ends every
+       run without the statement that both databases are copies (`runner.Settings.copies`).
 Without --accept and --exit-on-new this is the exit code of 0.1.0: 1 when an object differs.
 
 The run is clean for sign-off when something was compared, no object differs that is not accepted, every object paired
@@ -15,11 +16,15 @@ function calls.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from typing import Any
 
 from . import acceptance, functions, history, timeouts
 from .verdicts import CANNOT, DIFFERS, UNDEFINED
+
+
+ROWS_NOT_READ = "not read"  # rows.mode of a run that read the catalogs only
 
 
 def _day(stamp: str) -> dt.date:
@@ -31,6 +36,8 @@ def _day(stamp: str) -> dt.date:
 
 def finish(res: dict, s: Any) -> None:
     objs = res["objects"]
+    if res.get("catalogs_only"):  # nothing was compared: no entry to apply, no last run to compare with
+        s = dataclasses.replace(s, acceptance=None, previous=None)
     if s.acceptance is not None:
         acceptance.apply(s.acceptance, res, _day(res["started"]))
     if s.previous is not None:
@@ -53,6 +60,10 @@ def nothing_compared(res: dict) -> str:
     (CANNOT TELL) is not compared. Tables that hold the same rows on both sides, at least one row, in schemas without
     any object to compare or to leave out, are something compared. With --recheck, the objects not run again were in
     agreement in the report rechecked: that nothing is left of them is no failure."""
+    if res.get("catalogs_only"):
+        return "nothing was compared: only the catalogs were read, because %s %s not given" % (
+            " and ".join(res["catalogs_only"]["not_stated"]),
+            "was" if len(res["catalogs_only"]["not_stated"]) == 1 else "were")
     if any(o["verdict"] != CANNOT for o in res["objects"]) or nothing_left(res):
         return ""
     if res["objects"]:
@@ -77,7 +88,29 @@ def nothing_left(res: dict) -> bool:
     return any(x["why"].startswith("--recheck") for x in res.get("not_selected", []))
 
 
+def not_covered(res: dict) -> str:
+    """'; 23 objects were left out and are not covered', or '' when none was left out: said with every result."""
+    n = len(res.get("left_out", []))
+    return "; %d object%s left out and %s not covered" % (n, " was" if n == 1 else "s were", "is" if n == 1 else "are") \
+        if n else ""
+
+
+def headline(res: dict) -> str:
+    """The first line of the sign-off summary and of the line on the screen: the result with the objects it is about
+    and the number of those it is not about."""
+    n, clean = len(res["objects"]), res["signoff"]["clean"]
+    about = " for the %d object%s compared" % (n, "" if n == 1 else "s") if not_covered(res) and clean else ""
+    return ("Clean for sign-off" if clean else "Not clean for sign-off") + about + not_covered(res)
+
+
 def exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
+    """What the exit code says (`_exit_meaning`), with the number of the objects left out, about which it says
+    nothing."""
+    said = _exit_meaning(res, s, not_accepted, counted)  # a run that compared nothing gives that number itself
+    return said if res["exit_code"] == 2 and not res.get("catalogs_only") else said + not_covered(res)
+
+
+def _exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
     """What the exit code says, for the options in force: with --exit-on-new, the differences not accepted that it
     does not count are named by their category in Since the last run (never "nothing differs")."""
     code = res["exit_code"]

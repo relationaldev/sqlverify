@@ -198,7 +198,7 @@ def test_without_the_door_every_procedure_is_listed_by_its_door_name() -> None:
     left = {x["name"]: x["reason"] for x in res["left_out"]}
     assert left["p_one"] == "a procedure: " + runner.NO_DOOR
     assert left["p_gone"].startswith("no counterpart on the target; a procedure is " + runner.NO_DOOR)
-    assert "--compare-effects and --source-is-a-copy" in runner.NO_DOOR
+    assert "--compare-effects, --source-is-a-copy and --target-is-a-copy" in runner.NO_DOOR
     res2: dict = {"left_out": [], "not_selected": []}
     runner._procedures_without_door(eng_s, eng_t, s, t, pair([], [], ["APP"], ["app"]), None, {}, None,
                                     runner.Settings(exclude=["one"]), res2)

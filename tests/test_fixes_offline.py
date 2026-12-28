@@ -491,7 +491,7 @@ def test_a_package_of_oracle_that_the_account_may_not_execute_is_still_a_package
     from sqlverify.engines.oracle import OracleEngine
     rows = {"all_dependencies": [["APP", "F", "FUNCTION", "PUBLIC", "DBMS_PIPE", "SYNONYM", None],
                                  ["APP", "G", "FUNCTION", "SYS", "DBMS_ALERT", "PACKAGE", None]],
-            "all_synonyms": [["PUBLIC", "DBMS_PIPE", "SYS", "DBMS_PIPE", None]], "FROM dual": [["APP"]],
+            "all_synonyms": [["PUBLIC", "DBMS_PIPE", "SYS", "DBMS_PIPE", None]], "FROM sys.dual": [["APP"]],
             "session_privs": [[0]]}
     eng = object.__new__(OracleEngine)
     eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
@@ -748,7 +748,7 @@ def test_who_may_have_a_table_that_refers_to_one_read_without_being_seen() -> No
         cat.tables = {("app", n): Table("APP", n.upper()) for n in ("par", "lone")}
         eng = object.__new__(OracleEngine)
         eng.run = lambda sql, *a, u=user, **k: Result(  # type: ignore[method-assign]
-            rows=[[u]] if "FROM dual" in sql else [["APP", "PAR"]])
+            rows=[[u]] if "FROM sys.dual" in sql else [["APP", "PAR"]])
         eng._unseen_children(cat, "('APP')")
         assert {k[1] for k, f in cat.facts.items() if f.unseen_children} == told
 
@@ -1012,3 +1012,169 @@ def test_a_routine_that_runs_a_statement_given_to_it_as_text_is_not_called_on_a_
     got = pg_builtins.unit_reasons(cat, target=True)
     assert all(any("that a text given to it names" in x for x in got["u_" + n])
                for n in names), got
+
+
+# ---------------------------------------------------------------- the gate: both sides stated to be copies, or catalogs only
+
+class _CatalogsOnly:
+    """An engine that gives its catalogs, and fails the test at whatever else it is asked for."""
+    supports_effects = True
+    boolean_note = None
+    version = "1"
+    length_semantics = ""
+    session: dict = {}
+
+    def __init__(self, engine: str, cat: Catalog) -> None:
+        self.engine, self.cat, self.asked = engine, cat, []
+
+    def catalog(self, schemas: list) -> Catalog:
+        self.asked.append("catalog")
+        return self.cat
+
+    def effects_catalog(self, cat: Catalog) -> None:
+        cat.effects_read = True
+
+    def make_read_only(self, side: str = "source") -> str:
+        return ""
+
+    def default_schemas(self) -> list:
+        return list(self.cat.schemas)
+
+    def schema_names(self) -> list:
+        return []
+
+    def same_database(self, other: Any) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.asked.append("close")
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("run", "read", "stream", "raw_stream", "run_rolled_back", "run_rows_rolled_back", "call_sql",
+                    "effects_begin", "effects_exec", "sequence_values"):
+            self.asked.append(name)
+            raise AssertionError("asked for %s before both sides were stated to be copies" % name)
+        raise AttributeError(name)
+
+
+def _two_sides(monkeypatch: pytest.MonkeyPatch, source: str = "oracle") -> list:
+    """A source and a target with a table, two views and two functions, one view and one function of them only on the
+    source, and a procedure; `runner.connect` gives them."""
+    from sqlverify import runner
+    from sqlverify.engines.base import Column, Table, View
+    out = []
+    for engine, sch in ((source, "APP"), ("postgres", "app2")):
+        c = Catalog(schemas=[sch])
+        t = Table(sch, "ITEM" if engine == "oracle" else "item", [Column("ID", "NUMBER")])
+        c.tables[t.key] = t
+        for name in ("v_item", "v_old")[:2 if not out else 1]:
+            v = View(sch, name, "SELECT id FROM item")
+            c.views[v.key], c.view_deps[v.key] = v, {t.key}
+        for name in ("f_one", "f_old")[:2 if not out else 1]:
+            text = "FUNCTION %s(p NUMBER) RETURN NUMBER IS BEGIN RETURN p; END;" % name if engine == "oracle" else \
+                "select p"
+            c.functions.append(_fn(name, [("p", "NUMBER" if engine == "oracle" else "numeric")], "NUMBER" if engine ==
+                                   "oracle" else "numeric", source=text, schema=sch))
+            c.functions[-1].language = "plsql" if engine == "oracle" else "sql"
+            c.units[name] = text
+        out.append(_CatalogsOnly(engine, c))
+    given = iter(out)
+    monkeypatch.setattr(runner, "connect", lambda ep: next(given))
+    return out
+
+
+@pytest.mark.parametrize("source", ["oracle", "postgres"])
+@pytest.mark.parametrize("extra", [[], ["--source-is-a-copy"], ["--target-is-a-copy"], ["--objects", "views"],
+                                   ["--objects", "functions"], ["--only", "one"], ["--exclude", "one"],
+                                   ["--model-mode"], ["--write-acceptance", "a.toml"], ["--call-timeout", "5"],
+                                   ["--time-zone", "+05:30"], ["--verbose"]])
+def test_without_both_statements_only_the_catalogs_are_read(extra: list, source: str, tmp_path: Any,
+                                                            monkeypatch: pytest.MonkeyPatch,
+                                                            capsys: pytest.CaptureFixture) -> None:
+    import os
+    import shlex
+    sides = _two_sides(monkeypatch, source)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SQLVERIFY_SOURCE_PASSWORD", "x1y2z3")
+    monkeypatch.setenv("SQLVERIFY_TARGET_PASSWORD", "x1y2z3")
+    base = ["--source", "oracle://A@h:1521/S" if source == "oracle" else "postgresql://a@h:1/s?schema=APP", "--target",
+            "postgresql://a@h:5432/d?schema=app2", "--out", "o"]
+    assert cli.main(base + extra) == 2
+    assert [e.asked for e in sides] == [["catalog", "close"]] * 2
+    shown = capsys.readouterr().out
+    res = json.load(open("o/report.json", encoding="utf-8"))
+    md = open("o/report.md", encoding="utf-8").read()
+    kinds = [x["kind"] for x in res["catalogs_only"]["would_compare"]]
+    views, fns = "functions" not in extra, "views" not in extra
+    one = "--only" in extra or "--exclude" in extra
+    assert kinds == ["view"] * (views and "--only" not in extra) + ["function"] * (fns and "--exclude" not in extra)
+    assert res["objects"] == [] and res["exit_code"] == 2 and res["signoff"]["clean"] is False
+    left = {(x["kind"], x["name"]): x["reason"] for x in res["left_out"]}
+    assert (("view", "v_old") in left) == views and (("function", "f_old") in left) == fns, (left, one)
+    not_given = [o for o in ("--source-is-a-copy", "--target-is-a-copy") if o not in extra]
+    assert res["catalogs_only"]["not_stated"] == not_given
+    line = "sqlverify " + shlex.join(base + extra + not_given)
+    for text in (shown, md):
+        assert line in text and "Nothing was compared" in md and "never production" in text
+        assert "would be compared: %s;" % (", ".join("1 " + k for k in kinds) or "no object") in text, text
+    assert "**Not clean for sign-off; %d object" % len(left) in md and "x1y2z3" not in md + shown
+    last = shown.strip().splitlines()[-1]
+    assert last.startswith("sqlverify: Not clean for sign-off; %d object" % len(left)) and "exit code 2" in last
+    assert "nothing was compared: only the catalogs were read, because %s" % " and ".join(not_given) in \
+        res["exit_code_meaning"]
+    assert not os.path.exists("a.toml")
+    assert cli.main(base + ["--source-is-a-copy", "--target-is-a-copy", "--previous", "o/report.json"]) == 2
+    assert "read the catalogs only: it holds no verdicts" in capsys.readouterr().err
+
+
+def test_the_gate_opens_with_both_statements_and_a_plan_reads_the_rows_without_them(monkeypatch: pytest.MonkeyPatch,
+                                                                                   tmp_path: Any) -> None:
+    from sqlverify import runner
+    from sqlverify.endpoint import Endpoint
+    src, tgt = (Endpoint(e, "h", 1, "u", "p", "d", []) for e in ("oracle", "postgres"))
+    for s, opens in ((runner.Settings(), False), (runner.Settings(source_is_a_copy=True), False),
+                     (runner.Settings(copy_rows=True), False), (runner.Settings(plan_only=True, copy_rows=True), False),
+                     (runner.Settings(plan_only=True), True),
+                     (runner.Settings(source_is_a_copy=True, target_is_a_copy=True), True)):
+        sides = _two_sides(monkeypatch)
+        read: list = []
+
+        def verify(*a: Any, **k: Any) -> dict:
+            read.append(1)
+            raise runner.CannotRun("the rows were asked for")
+        monkeypatch.setattr(runner.rows, "verify_tables", verify)
+        monkeypatch.setattr(runner.rows, "copy_tables", verify)
+        if opens:
+            with pytest.raises(runner.CannotRun, match="the rows were asked for"):
+                runner.run(src, tgt, s)
+        else:
+            assert runner.run(src, tgt, s)["exit_code"] == 2 and sides[0].asked == ["catalog", "close"]
+        assert bool(read) == opens, s
+    with pytest.raises(runner.CannotRun, match="copies"):
+        runner.run(src, tgt, runner.Settings(effects=True))
+
+
+@pytest.mark.parametrize("verdicts,left,first,meaning", [
+    (["SAME", "SAME"], 3, "Clean for sign-off for the 2 objects compared; 3 objects were left out and are not covered",
+     "nothing differs; 3 objects were left out and are not covered"),
+    (["SAME"], 1, "Clean for sign-off for the 1 object compared; 1 object was left out and is not covered",
+     "nothing differs; 1 object was left out and is not covered"),
+    (["SAME"], 0, "Clean for sign-off", "nothing differs"),
+    (["SAME", "DIFFERENT"], 2, "Not clean for sign-off; 2 objects were left out and are not covered",
+     "1 objects differ; 2 objects were left out and are not covered")])
+def test_the_headline_says_what_the_result_is_not_about(verdicts: list, left: int, first: str, meaning: str) -> None:
+    from sqlverify import runner, signoff
+    res: dict = {"tool": {"name": "sqlverify", "version": "0"}, "started": "2026-01-01", "finished": "2026-01-01",
+                 "settings": {"objects": ["views", "functions"]}, "could_not": [], "rules_in_force": [],
+                 "source": {"endpoint": "s", "version": "1"}, "target": {"endpoint": "t", "version": "1"},
+                 "objects": [{"kind": "view", "name": "v%d" % i, "verdict": v, "verdict_text": v}
+                             for i, v in enumerate(verdicts)],
+                 "left_out": [{"kind": "view", "name": "x%d" % i, "reason": "r"} for i in range(left)]}
+    runner._summarise(res)
+    signoff.finish(res, runner.Settings())
+    differs = "DIFFERENT" in verdicts
+    assert res["exit_code"] == int(differs) and res["signoff"]["clean"] is not differs
+    assert res["exit_code_meaning"] == res["signoff"]["exit_code_meaning"] == meaning
+    assert "\n".join(report._signoff(res)).startswith("## Sign-off summary\n\n**%s.**" % first)
+    line = cli.summary_line(res, "o")
+    assert line.startswith("sqlverify: %s: " % first) if left else line.startswith("sqlverify: 1 views compared; 0")

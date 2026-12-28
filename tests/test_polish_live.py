@@ -88,7 +88,8 @@ def estate() -> str:
 def run(estate: str, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, str]:
     out = os.path.join(str(tmp_path_factory.mktemp("polish")), "out")
     (before,) = _oracle(["SELECT COUNT(*) FROM px_days"])
-    code = cli.main(["--source", ORA, "--target", estate, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", estate, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows", "--objects", "functions",
                      "--only", "^px_", "--out", out] + edges_rule(out + "-rule"))
     (after,) = _oracle(["SELECT COUNT(*) FROM px_days"])

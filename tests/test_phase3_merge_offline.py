@@ -83,6 +83,6 @@ def test_standalone_procedures_are_paired_for_the_plan_and_counted_in_its_summar
                                                     "door": False}}, "rows": {}}
     text = "\n".join(report._plan_summary(res))
     assert "| procedures | 1 | 1 | 1 | - |" in text
-    assert "not given: not compared" in text
+    assert "not all given: not compared" in text
     res["pairing"]["procedures"]["door"] = True
     assert "would be compared by their effects" in "\n".join(report._plan_summary(res))

@@ -80,7 +80,8 @@ def target() -> str:
 
 
 def _run(target: str, out: str, *extra: str) -> dict:
-    code = cli.main(["--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", ORA, "--target", target, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--objects", "functions",
                      "--only", "^mg_", "--out", out, *extra])
     assert code == 1

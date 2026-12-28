@@ -32,7 +32,7 @@ class Endpoint:
     schemas: list[str] = field(default_factory=list)
     time_zone: str = "UTC"  # the session time zone set on connecting (`check_time_zone`)
     read_only_source: bool = False  # upgrade mode: a PostgreSQL source, whose reads at connecting are read only
-    # upgrade mode without the door (--compare-effects and --source-is-a-copy): the PostgreSQL target too
+    # upgrade mode without the door (--compare-effects): the PostgreSQL target too
     read_only_target: bool = False
 
     def describe(self) -> str:

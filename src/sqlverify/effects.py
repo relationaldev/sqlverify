@@ -6,13 +6,13 @@ Three ways of comparing, one record per routine pair:
            rolled back (`capture`), and what is compared is everything the call did: its OUT and IN OUT values, its
            result, the rows of any cursor it hands back, the error it raised, and the rows it inserted, updated and
            deleted in every table its text (and what it reaches, triggers and foreign keys with an action
-           included) can write. Only with the two options of the door (`--compare-effects`, `--source-is-a-copy`).
+           included) can write. Only with the door (`--compare-effects`, both sides stated to be copies).
   outputs  a function that changes no data but that SQL cannot call (an OUT or IN OUT parameter, a cursor, a BOOLEAN
            on an Oracle server whose SQL has none): called from a PL/SQL block on Oracle (`engines.oracle.
-           plsql_block`), compared by its values. No option is needed: it changes no data, as read from its texts by
-           the rules of phase 1.
+           plsql_block`), compared by its values. --compare-effects is not needed: no change of data is found
+           in its texts by the rules of phase 1.
   rows     a function that returns rows (an Oracle pipelined or table function, a PostgreSQL set-returning
-           function): compared by its rows, like a view with arguments. No option is needed.
+           function): compared by its rows, like a view with arguments. --compare-effects is not needed.
 
 Which routines (`select`), each either compared or left out with one reason:
   - pairing: standalone routines by name (and the [functions] table of the mapping file), routines of Oracle
@@ -92,7 +92,7 @@ MAX_ROUTINE_CALLS_ALL = MAX_ROUTINE_CALLS + unusual.MAX_UNUSUAL  # 112: and the 
 PASS_GAP_S = 1.1  # seconds between the two passes (a clock of whole seconds moves)
 MAX_SHOWN = 5  # differences shown per call
 EFFECTS, OUTPUTS, ROWS = "effects", "outputs", "rows"
-DOOR = "--compare-effects and --source-is-a-copy"
+DOOR = "--compare-effects, --source-is-a-copy and --target-is-a-copy"
 CHANGE_WORDS = ("INSERT", "UPDATE", "DELETE", "MERGE", "a sequence")
 REASON_NOT_SUPPORTED = "comparing by effects is implemented for Oracle and PostgreSQL only"
 TOO_MANY_ROWS = "too_many_rows"  # the outcome of a call not compared: both sides returned more than MAX_CALL_ROWS rows
@@ -869,8 +869,7 @@ def select(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat_all: Cat
             if upgrade and old_reason and not unknown:
                 # upgrade mode: a function that changes data is compared by its effects with the door; say so
                 why = old_reason if old_reason.startswith("changes data") else governing or "changes data"
-                return out("%s; compared by its effects only with --compare-effects and --source-is-a-copy, which "
-                           "were not given" % why)
+                return out("%s; %s" % (why, functions.NO_DOOR_TAIL))
             return  # without the door: not called, and listed as before this phase (if at all)
         gate = no_door_gate(sf, tf)
         if gate:  # upgrade mode without the door: what the texts may do is never called, on either side

@@ -185,7 +185,8 @@ def test_model_mode_with_a_hostile_proposer_runs_only_typed_calls(pg, tmp_path, 
     script.write_text(HOSTILE_PROPOSER)
     base = URL.split("?")[0]
     try:
-        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
+        code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                         "--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
                          "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                          "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--objects", "functions",
                          "--out", str(tmp_path / "out"), "--model-mode",
@@ -236,7 +237,8 @@ def test_copy_rows_when_a_table_not_copied_references_a_copied_one(pg, tmp_path)
         assert r.ok, r.error
     base = URL.split("?")[0]
     try:
-        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
+        code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                         "--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
                          "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                          "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--objects", "views",
                          "--copy-rows", "--out", str(tmp_path / "out")])
@@ -293,7 +295,8 @@ def test_a_mapping_file_pairs_renamed_tables_views_and_functions(pg, tmp_path, c
     mp.write_text(MAPPING)
     base = URL.split("?")[0]
     try:
-        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base,
+        code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                         "--source", base + "?schema=sqlverify_t", "--target", base,
                          "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                          "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--copy-rows",
                          "--mapping", str(mp), "--out", str(tmp_path / "out")])
@@ -321,7 +324,8 @@ def test_without_the_mapping_file_the_renamed_objects_are_unmatched_with_their_n
     _mapping_estate(pg)
     base = URL.split("?")[0]
     try:
-        code = cli.main(["--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
+        code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                         "--source", base + "?schema=sqlverify_t", "--target", base + "?schema=sqlverify_t2",
                          "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                          "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--plan-only",
                          "--out", str(tmp_path / "out")])
@@ -350,7 +354,8 @@ def test_the_catalog_reads_parameter_defaults_and_the_schemas(pg):
 def _cli(tmp_path, source: str, target: str, *extra: str) -> tuple[int, dict]:
     from sqlverify import cli
     out = tmp_path / "out"
-    code = cli.main(["--source", source, "--target", target, "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
+    code = cli.main(["--source-is-a-copy", "--target-is-a-copy",
+                     "--source", source, "--target", target, "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
                      "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--out", str(out), *extra])
     path = out / "report.json"
     return code, json.load(open(path)) if path.exists() else {}
@@ -452,7 +457,7 @@ READ = {"f_ok": "PERFORM sqlverify_t.größe(1), sqlverify_t.\"Is Ok\"(1), upper
         "f_words": "WITH q(a, b) AS (SELECT 1, 2) SELECT a INTO p FROM q u(a, b); p := p::numeric(10, 0)"}
 
 
-@pytest.mark.parametrize("extra", [[], ["--compare-effects", "--source-is-a-copy"]])
+@pytest.mark.parametrize("extra", [[], ["--compare-effects"]])
 def test_what_is_not_read_on_the_target_is_not_called(pg, other, tmp_path, extra):
     function = "CREATE OR REPLACE FUNCTION sqlverify_t.%s(p int) RETURNS int LANGUAGE plpgsql AS $x$ BEGIN %s; " \
                "RETURN 1; END $x$"
@@ -535,7 +540,7 @@ UNNAMED_DDL = [
     "CREATE FUNCTION sqlverify_t.a_result(p int) RETURNS sqlverify_t.\"Log T\" LANGUAGE sql AS 'SELECT 1'"]
 
 
-@pytest.mark.parametrize("extra", [[], ["--compare-effects", "--source-is-a-copy"]])
+@pytest.mark.parametrize("extra", [[], ["--compare-effects"]])
 def test_what_runs_without_a_call_by_its_name_is_not_run_on_either_side(pg, other, tmp_path, extra):
     pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
     try:
@@ -600,7 +605,7 @@ def test_a_table_whose_writing_runs_what_is_not_read_is_not_written(pg, other, t
                        "CREATE PROCEDURE sqlverify_t.p_del(p int) LANGUAGE sql AS 'DELETE FROM sqlverify_t.par'",
                        "CREATE PROCEDURE sqlverify_t.p_ins(p int) LANGUAGE sql AS 'INSERT INTO sqlverify_t.par VALUES (p)'"]:
                 assert eng.run(st).ok, st
-        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects", "--source-is-a-copy")
+        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
         moved = [e.run("SELECT is_called FROM sqlverify_u.s").rows for e in (pg, other)]
     finally:
         pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
