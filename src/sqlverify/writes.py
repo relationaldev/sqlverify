@@ -30,12 +30,16 @@ from __future__ import annotations
 import re
 
 from .clock import CLOCK
-from .sources import DYNAMIC, OUTSIDE, _closing, clean, split_args, strip_comments
+from .sources import COPY, DYNAMIC, OUTSIDE, _closing, called_names, clean, split_args, strip_comments
 
 _NAME = r'[a-z_"][\w$#".@]*'
 _KEYWORDS = {"on", "of", "or", "where", "set", "from", "returning", "when", "into", "for", "table", "only", "each",
              "row", "statement", "values", "select", "using", "as", "and", "the", "with", "default", "all", "first",
              "current", "then", "else", "end", "is", "not", "null", "in", "by", "nowait", "skip"}
+# of these, what follows INSERT INTO, UPDATE ... SET, DELETE FROM or MERGE INTO without being a table's name; any other
+# word there is one (a table may be named statement, first, row or values)
+_NO_TABLE = {"table", "only", "the", "select"}
+_NO_TABLE_ALONE = _KEYWORDS - {"statement", "first", "row", "values"}  # after DELETE without FROM
 
 FORBIDDEN = [
     ("COMMIT", r"\bcommit\b"),
@@ -52,7 +56,8 @@ FORBIDDEN = [
             r"flashback\s+table\b|purge\s+(?:table|recyclebin|dba_recyclebin)\b)"),
     ("ALTER SESSION (a setting the rollback does not undo)", r"\balter\s+session\b"),
 ]
-PG_EXTRA = [("COPY to or from a file or a program of the server", r"\bcopy\s+[\w\".]+(?:\s*\([^)]*\))?\s+(?:from|to)\b")]
+PG_OUTSIDE = [x for x in OUTSIDE["postgres"] if x[1] is not COPY] + \
+    [("COPY to or from a file or a program of the server", COPY)]
 # Oracle-supplied routines that change data only through the transaction: allowed in a routine compared by its
 # effects (every call is rolled back), never in a function of phase 1 (which must change no data at all)
 EFFECTS_ALLOWED = {"dbms_lob": {"write", "writeappend", "append", "copy", "erase", "trim", "converttoclob",
@@ -62,10 +67,13 @@ EFFECTS_ALLOWED = {"dbms_lob": {"write", "writeappend", "append", "copy", "erase
 def forbidden(text: str, engine: str) -> list[str]:
     """What in a text makes a routine never called (see the module text), each once, in the order of FORBIDDEN."""
     c = re.sub(r"^\s*create\s+(or\s+(replace|alter)\s+)?(editionable\s+)?(function|procedure|trigger)\b", " ",
-               clean(text, engine), count=1)
+               called_names(clean(text, engine), engine), count=1)
     out = [label for label, pat in FORBIDDEN if re.search(pat, c)]
+    if engine == "oracle":
+        out += ["%s, which acts outside the transaction" % label for label, pat in OUTSIDE["oracle"]
+                if re.search(pat, c)]
     if engine == "postgres":
-        out += ["%s, which acts outside the transaction" % label for label, pat in OUTSIDE["postgres"] + PG_EXTRA
+        out += ["%s, which acts outside the transaction" % label for label, pat in PG_OUTSIDE
                 if re.search(pat, c)]
     if re.search(DYNAMIC.get(engine, DYNAMIC["oracle"]), c):
         out.append(dynamic_reason(text, engine))
@@ -75,7 +83,7 @@ def forbidden(text: str, engine: str) -> list[str]:
 # a dynamic statement whose text is one literal: EXECUTE IMMEDIATE '...' (Oracle), EXECUTE '...' (PL/pgSQL)
 _FIXED_DYNAMIC = {"oracle": r"(?is)\bexecute\s+immediate\s+('(?:[^']|'')*')\s*(?=;|\busing\b|\binto\b|\breturning\b|"
                             r"\bbulk\b)",
-                  "postgres": r"(?is)\bexecute\s+('(?:[^']|'')*')\s*(?=;|\busing\b|\binto\b)"}
+                  "postgres": r"(?is)\bexecute\b\s*\(?\s*('(?:[^']|'')*')\s*\)?\s*(?=;|\busing\b|\binto\b)"}
 
 
 def dynamic_reason(text: str, engine: str) -> str:
@@ -84,7 +92,7 @@ def dynamic_reason(text: str, engine: str) -> str:
     concatenation, DBMS_SQL), that what it runs cannot be read."""
     c = clean(text, engine)
     n_dyn = len(re.findall(DYNAMIC.get(engine, DYNAMIC["oracle"]), c))
-    fixed = [m.group(1) for m in re.finditer(_FIXED_DYNAMIC.get(engine, "(?!)"), strip_comments(text or ""))]
+    fixed = [m.group(1) for m in re.finditer(_FIXED_DYNAMIC.get(engine, "(?!)"), strip_comments(text or "", engine))]
     if fixed and len(fixed) >= n_dyn and "dbms_sql" not in c:
         lit = " ".join(fixed[0][1:-1].replace("''", "'").split())
         shown = lit if len(lit) <= 60 else lit[:57] + "..."
@@ -104,22 +112,22 @@ def written(text: str, engine: str = "") -> list[str]:
     c = clean(text, engine)
     out: list[str] = []
 
-    def add(raw: str) -> None:
+    def add(raw: str, words: set = _NO_TABLE) -> None:
         n = _name(raw)
-        if n and n.split(".")[-1].split("@")[0] not in _KEYWORDS and n not in out:
+        if n and n not in words and n not in out:
             out.append(n)
-    for m in re.finditer(r"\binsert\s+into\s+(%s)" % _NAME, c):
+    for m in re.finditer(r"\binsert\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1))
     for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
         end = re.search(r"\bselect\b", c[m.end():])
         part = c[m.end(): m.end() + (end.start() if end else len(c))]
-        for m2 in re.finditer(r"\binto\s+(%s)" % _NAME, part):
+        for m2 in re.finditer(r"\binto\b\s*(%s)" % _NAME, part):
             add(m2.group(1))
-    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
+    for m in re.finditer(r"(?<![\w.$#])update\b\s*(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
         add(m.group(1))
-    for m in re.finditer(r"(?<![\w.$#])delete\s+(?:from\s+)?(?:only\s+)?(%s)" % _NAME, c):
-        add(m.group(1))
-    for m in re.finditer(r"\bmerge\s+into\s+(%s)" % _NAME, c):
+    for m in re.finditer(r"(?<![\w.$#])delete\b\s*(from\b\s*)?(?:only\s+)?(%s)" % _NAME, c):
+        add(m.group(2), _NO_TABLE if m.group(1) else _NO_TABLE_ALONE)
+    for m in re.finditer(r"\bmerge\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1))
     return out
 
@@ -130,24 +138,24 @@ def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
     c = clean(text, engine)
     out: list[tuple[str, str]] = []
 
-    def add(raw: str, *events: str) -> None:
+    def add(raw: str, *events: str, words: set = _NO_TABLE) -> None:
         n = _name(raw)
-        if n and n.split(".")[-1].split("@")[0] not in _KEYWORDS:
+        if n and n not in words:
             for ev in events:
                 if (n, ev) not in out:
                     out.append((n, ev))
-    for m in re.finditer(r"\binsert\s+into\s+(%s)" % _NAME, c):
+    for m in re.finditer(r"\binsert\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1), "INSERT")
     for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
         end = re.search(r"\bselect\b", c[m.end():])
         part = c[m.end(): m.end() + (end.start() if end else len(c))]
-        for m2 in re.finditer(r"\binto\s+(%s)" % _NAME, part):
+        for m2 in re.finditer(r"\binto\b\s*(%s)" % _NAME, part):
             add(m2.group(1), "INSERT")
-    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
+    for m in re.finditer(r"(?<![\w.$#])update\b\s*(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\b" % _NAME, c):
         add(m.group(1), "UPDATE")
-    for m in re.finditer(r"(?<![\w.$#])delete\s+(?:from\s+)?(?:only\s+)?(%s)" % _NAME, c):
-        add(m.group(1), "DELETE")
-    for m in re.finditer(r"\bmerge\s+into\s+(%s)" % _NAME, c):
+    for m in re.finditer(r"(?<![\w.$#])delete\b\s*(from\b\s*)?(?:only\s+)?(%s)" % _NAME, c):
+        add(m.group(2), "DELETE", words=_NO_TABLE if m.group(1) else _NO_TABLE_ALONE)
+    for m in re.finditer(r"\bmerge\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1), "INSERT", "UPDATE", "DELETE")
     return out
 
@@ -173,7 +181,7 @@ def fed_by_nature(text: str, trigger_table: str = "", out_params: list[str] | No
     engine whose text it is (`sources.clean`)."""
     c = clean(text, engine)
     out: dict[str, set] = {}
-    for m in re.finditer(r"\binsert\s+into\s+(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s*\(" % _NAME, c):
+    for m in re.finditer(r"\binsert\s+into\b\s*(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s*\(" % _NAME, c):
         close = _closing(c, m.end())
         cols = [_name(x.split(".")[-1]) for x in split_args(c[m.end():close])]
         rest = c[close + 1:]
@@ -185,7 +193,7 @@ def fed_by_nature(text: str, trigger_table: str = "", out_params: list[str] | No
         for col, val in zip(cols, vals):
             if _clocky(val, session):
                 out.setdefault(_name(m.group(1)), set()).add(col)
-    for m in re.finditer(r"(?<![\w.$#])update\s+(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\s+" % _NAME, c):
+    for m in re.finditer(r"(?<![\w.$#])update\b\s*(?:only\s+)?(%s)(?:\s+(?:as\s+)?[a-z_][\w$#]*)?\s+set\s+" % _NAME, c):
         depth, j, n = 0, m.end(), len(c)
         while j < n:
             ch = c[j]

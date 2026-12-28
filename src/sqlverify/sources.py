@@ -17,10 +17,10 @@ import re
 
 CHANGE = [
     ("INSERT", r"\binsert\s+(into|all|first)\b"),
-    ("UPDATE", r"\bupdate\s+[\w$#\".\[\]]+(\s+[\w$#\"]+)?\s+set\b"),
-    ("DELETE", r"\bdelete\s+from\b|\bdelete\s+[\w$#\".\[\]]+\s+(where\b|;)"),
+    ("UPDATE", r"\bupdate\b\s*[\w$#\".\[\]]+(\s+[\w$#\"]+)?\s*\bset\b"),
+    ("DELETE", r"\bdelete\s+from\b|\bdelete\b\s*[\w$#\".\[\]]+\s*(\bwhere\b|;)"),
     ("MERGE", r"\bmerge\s+into\b"),
-    ("TRUNCATE", r"\btruncate\s+(table\s+)?[\w\"\[]"),
+    ("TRUNCATE", r"\btruncate\b\s*(table\b\s*)?[\w\"\[]"),
     ("a sequence", r"\.\s*nextval\b|\bnextval\s*\(|\bsetval\s*\(|\bnext\s+value\s+for\b"),
     ("COMMIT", r"\bcommit\b"),
     ("ROLLBACK", r"\brollback\b"),
@@ -28,6 +28,10 @@ CHANGE = [
     ("DDL", r"\b(create|alter|drop)\s+(or\s+replace\s+)?(global\s+|local\s+)?(temporary\s+|temp\s+)?"
             r"(table|index|sequence|view|function|procedure|trigger)\b"),
 ]
+# COPY inside a PostgreSQL routine always reads or writes the server's files or runs a program: STDIN and STDOUT are
+# refused there
+COPY = (r"(?<![\w$.])copy\b\s*(?:(?:\"[^\"]+\"|[\w$]+)(?:\s*\.\s*(?:\"[^\"]+\"|[\w$]+))*\s*(?:\([^)]*\))?\s*"
+        r"(?<![\w$])(?:from|to)\b|\(\s*(?:select|with|values|table|insert|update|delete|merge)\b)")
 # PostgreSQL routines whose effect outlives the rollback of the call's transaction (another database, files of the
 # server, session-level locks, other sessions, the server's configuration): a function that calls one is left out
 OUTSIDE = {
@@ -38,11 +42,17 @@ OUTSIDE = {
                   r"unlock|unlock_shared|unlock_all)\s*\("),
                  ("an action on other sessions or on the server", r"\bpg_(?:terminate_backend|cancel_backend|"
                   r"reload_conf|rotate_logfile|switch_wal|create_restore_point|promote|log_backend_memory_contexts)"
-                  r"\s*\(")],
+                  r"\s*\("),
+                 ("COPY (to or from a file or a program of the server)", COPY)],
+    "oracle": [("code in another language (C, Java or JavaScript; not read)", r"\blanguage\s+(?:c|java)\b|"
+                r"\bexternal\s+(?:name|library)\b|\bmle\s+(?:language|module)\b"),
+               ("a request to another server (HTTPURITYPE, URIFACTORY)", r"\b(?:http)?uritype\b|\burifactory\b")],
 }
 DYNAMIC = {
-    "oracle": r"\bexecute\s+immediate\b|\bdbms_sql\b",
-    "postgres": r"\bexecute\s+(?!procedure\b|function\b)",
+    # OPEN c FOR a text (OPEN c FOR SELECT or WITH is a statement of the source); an SQL macro returns SQL text
+    "oracle": r"\bexecute\s+immediate\b|\bdbms_sql\b|\bsql_macro\b|\bopen\b\s*[\w$#\".:]+(?:\s*\([^)]*\))?\s*\bfor\b"
+              r"(?!\s*(?:\(\s*)*(?:select|with)\b)",
+    "postgres": r"\bexecute\b(?!\s+(?:procedure|function)\b)",
     "mssql": r"\bsp_executesql\b|\bexec(ute)?\s*\(",
     "db2": r"\bexecute\s+immediate\b|\bprepare\b",
 }
@@ -73,7 +83,7 @@ def clean(src: str, engine: str = "") -> str:
     is code: its own text is read (cleaned the same way, so that a string inside it is a literal). On every other
     engine a $ is a character of the text: in Oracle text $$name is an inquiry directive and $if, $then, $elsif, $else,
     $end, $error those of conditional compilation, so every branch is read as code."""
-    s = re.sub(r"(?s)/\*.*?\*/", " ", src or "")
+    s = src or ""
     dollars = engine == "postgres"
     out, i, n = [], 0, len(s)
     while i < n:
@@ -89,32 +99,83 @@ def clean(src: str, engine: str = "") -> str:
                 i = j + len(m.group(0))
                 continue
         if ch == "'":
-            j = i + 1
-            while j < n:
-                if s[j] == "'" and j + 1 < n and s[j + 1] == "'":
-                    j += 2
-                    continue
-                if s[j] == "'":
-                    break
-                j += 1
+            i = literal_end(s, i, engine)
             out.append("''")
-            i = j + 1
             continue
-        if ch == "-" and s[i:i + 2] == "--":
-            j = s.find("\n", i)
-            i = n if j < 0 else j
+        if ch == '"' and s.find('"', i + 1) > 0:  # a quoted name: a quote or -- in it begins nothing
+            j = s.find('"', i + 1) + 1
+            out.append(s[i:j])
+            i = j
+            continue
+        if ch in "-/" and s[i:i + 2] in ("--", "/*"):
+            i = comment_end(s, i, engine)
+            out.append(" ")
             continue
         out.append(ch)
         i += 1
     return "".join(out).lower()
 
 
+_Q_CLOSE = {"[": "]", "{": "}", "(": ")", "<": ">"}
+
+
+def literal_end(s: str, i: int, engine: str = "") -> int:
+    """Where the string literal whose quote is s[i] ends: '' in it is a quote; so is \\' in a PostgreSQL E'...'; an
+    Oracle q'[...]' ends at its own closing pair."""
+    before = re.search(r"(?i)(?<![\w$#])(n?q|e)$", s[max(0, i - 3):i])
+    kind = before.group(1).lower() if before else ""
+    if kind in ("q", "nq") and engine in ("", "oracle") and i + 1 < len(s):
+        j = s.find(_Q_CLOSE.get(s[i + 1], s[i + 1]) + "'", i + 2)
+        if j >= 0:
+            return j + 2
+    j = i + 1
+    while j < len(s):
+        if s[j] == "\\" and kind == "e" and engine == "postgres" or s.startswith("''", j):
+            j += 2
+        elif s[j] == "'":
+            return j + 1
+        else:
+            j += 1
+    return len(s)
+
+
+_NESTED = re.compile(r"/\*|\*/")
+
+
+def comment_end(s: str, i: int, engine: str = "") -> int:
+    """Where the comment that begins at s[i] (-- or /*) ends. Whichever begins first is the comment: a /* behind a --
+    begins nothing, nor does a -- inside /* */. On PostgreSQL and SQL Server a /* inside /* */ opens a comment of its
+    own; on PostgreSQL a carriage return ends a -- comment as a new line does."""
+    if s.startswith("--", i):
+        m = re.compile(r"[\r\n]" if engine == "postgres" else r"\n").search(s, i)
+        return m.start() if m else len(s)
+    if engine not in ("postgres", "mssql"):
+        j = s.find("*/", i + 2)
+        return len(s) if j < 0 else j + 2
+    depth, j = 1, i + 2
+    while depth:
+        m = _NESTED.search(s, j)
+        if m is None:
+            return len(s)
+        depth += 1 if m.group(0) == "/*" else -1
+        j = m.end()
+    return j
+
+
 HEADER = re.compile(r"^\s*create\s+(or\s+(replace|alter)\s+)?(editionable\s+)?(function|procedure|trigger)\b")
+
+
+_QUOTED_CALL = re.compile(r'"([a-z_][a-z0-9_$]*)"(?=\s*\()')
+
+
+def called_names(c: str, engine: str) -> str:
+    """A cleaned text with the quotes of a called name taken off on PostgreSQL ("setval"( is setval()."""
+    return _QUOTED_CALL.sub(r"\1", c) if engine == "postgres" else c
 
 
 def direct_reasons(src: str, engine: str) -> list[str]:
     # the statement that created the unit (SQL Server and Db2 keep it with the source) is not a change of data
-    c = HEADER.sub(" ", clean(src, engine), count=1)
+    c = called_names(HEADER.sub(" ", clean(src, engine), count=1), engine)
     out = [name for name, pat in CHANGE if re.search(pat, c)]
     out += ["%s, which acts outside the call" % name for name, pat in OUTSIDE.get(engine, []) if re.search(pat, c)]
     if re.search(DYNAMIC.get(engine, DYNAMIC["oracle"]), c):
@@ -176,6 +237,25 @@ def _search_path(fn: object) -> list[str] | None:
     return None
 
 
+def synonyms_of(cat: object) -> dict[str, str]:
+    """The synonyms of an Oracle catalog (private, and public ones of code) that lead to an object of the schemas read,
+    also through another synonym: lower-case name -> the object's lower-case name."""
+    read = {s.lower() for s in (getattr(cat, "schemas", None) or [])}
+    public = getattr(getattr(cat, "supplied", None), "public", None) or {}
+    pairs = {**{k: v[:2] for k, v in public.items() if not v[3]}, **(getattr(cat, "synonyms", None) or {})}
+    out = {k: v[1].lower() for k, v in pairs.items() if v[0].lower() in read}
+    unread = getattr(cat, "unread", None)
+    for k in sorted({x[1].lower() for x in unread.synonyms} - set(out)) if unread is not None else []:
+        to = unread.leads_to(k)
+        if to is not None:
+            out[k] = to[1]
+    for k in out:
+        for _ in range(9):
+            if out[k] in out and out[k] != k:
+                out[k] = out[out[k]]
+    return out
+
+
 class Units:
     """The units of one side (functions, procedures, packages, by name) and which of them a text calls.
 
@@ -233,6 +313,10 @@ class Units:
                 self.by_name[n] = [n]
                 self.texts[n] = t
                 self.paths[n] = None
+        if engine == "oracle" and not isinstance(src, dict):  # a synonym is another name of the unit it leads to
+            for syn, unit in synonyms_of(src).items():
+                if syn not in self.by_name and unit in self.by_name:
+                    self.by_name[syn] = self.by_name[unit]
 
     def key(self, fn: object) -> str:
         """The key of a routine's unit."""
@@ -338,13 +422,10 @@ def units_of(src: object, engine: str) -> Units:
     return src if isinstance(src, Units) else Units(src, engine)
 
 
-def closure(units: object, engine: str, extra: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
-    """units: a catalog, or lower-case name -> source (`Units`). Returns unit key -> reasons, following the calls to
-    other units (`Units.calls`) to any depth. extra: reasons of a unit's own text found elsewhere (Oracle:
-    `builtins.unit_reasons`, calls outside the application; a PostgreSQL source: `pg_builtins.unit_reasons`)."""
-    u = units_of(units, engine)
-    direct = {n: direct_reasons(s, engine) + list((extra or {}).get(n, [])) for n, s in u.texts.items()}
-    calls = u.graph()
+def _inherit(direct: dict[str, list[str]], calls: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Unit key -> its own reasons and those of the units it calls, to any depth. Units that call each other in a circle
+    all get what any of them reaches: a reading made while the circle was open is not complete, so a unit left without
+    a reason is read once more over everything it reaches."""
     memo: dict[str, list[str]] = {}
 
     def go(n: str, stack: frozenset) -> list[str]:
@@ -359,7 +440,26 @@ def closure(units: object, engine: str, extra: dict[str, list[str]] | None = Non
                 rs.append("calls %s (%s)" % (m, "; ".join(sorted(set(sub)))[:200]))
         memo[n] = rs
         return rs
-    return {n: go(n, frozenset()) for n in u.texts}
+    out = {n: go(n, frozenset()) for n in direct}
+    for n in [n for n in direct if not out[n] and calls[n]]:
+        order, seen = [n], {n}
+        for k in order:  # grows while it is read
+            new = [m for m in calls[k] if m not in seen]
+            order += new
+            seen.update(new)
+        out[n] = ["calls %s (%s)" % (m, "; ".join(sorted(set(direct[m])))[:200]) for m in order[1:] if direct[m]]
+    return out
+
+
+def closure(units: object, engine: str, extra: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    """units: a catalog, or lower-case name -> source (`Units`). Returns unit key -> reasons, following the calls to
+    other units (`Units.calls`) to any depth. extra: reasons of a unit's own text found elsewhere (Oracle:
+    `builtins.unit_reasons`, calls outside the application; a PostgreSQL source: `pg_builtins.unit_reasons`)."""
+    u = units_of(units, engine)
+    direct = {n: direct_reasons(s, engine) for n, s in u.texts.items()}
+    for n, rs in direct.items():
+        rs += [x for x in (extra or {}).get(n, []) if x not in rs]
+    return _inherit(direct, u.graph())
 
 
 # The engines' own catalogs, as a function's source names them (comments removed, string literals emptied, lower
@@ -418,22 +518,7 @@ def catalog_closure(units: object, engine: str) -> dict[str, list[str]]:
     (USER_CONSTRAINTS)'."""
     u = units_of(units, engine)
     direct = {n: catalogs_named(s, engine) for n, s in u.texts.items()}
-    calls = u.graph()
-    memo: dict[str, list[str]] = {}
-
-    def go(n: str, stack: frozenset) -> list[str]:
-        if n in memo:
-            return memo[n]
-        if n in stack:
-            return []
-        rs = list(direct[n])
-        for m in calls[n]:
-            sub = go(m, stack | {n})
-            if sub:
-                rs.append("calls %s (%s)" % (m, "; ".join(sorted(set(sub)))[:200]))
-        memo[n] = rs
-        return rs
-    return {n: go(n, frozenset()) for n in u.texts}
+    return _inherit(direct, u.graph())
 
 
 def words(src: str, engine: str = "") -> set[str]:
@@ -553,31 +638,19 @@ def call_site_selects(fname: str, nparams: int, texts: list[tuple[str, str]], di
     return out
 
 
-def strip_comments(src: str) -> str:
+def strip_comments(src: str, engine: str = "") -> str:
     """Comments removed; string literals kept as written (case kept)."""
     out, i, n = [], 0, len(src or "")
     s = src or ""
     while i < n:
         ch = s[i]
         if ch == "'":
-            j = i + 1
-            while j < n:
-                if s[j] == "'" and j + 1 < n and s[j + 1] == "'":
-                    j += 2
-                    continue
-                if s[j] == "'":
-                    break
-                j += 1
-            out.append(s[i:j + 1])
-            i = j + 1
+            j = literal_end(s, i, engine)
+            out.append(s[i:j])
+            i = j
             continue
-        if s[i:i + 2] == "--":
-            j = s.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if s[i:i + 2] == "/*":
-            j = s.find("*/", i + 2)
-            i = n if j < 0 else j + 2
+        if s[i:i + 2] in ("--", "/*"):
+            i = comment_end(s, i, engine)
             out.append(" ")
             continue
         out.append(ch)

@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 
 from .engines.base import Catalog
-from .sources import clean
+from .sources import clean, comment_end
 
 CLOCK = frozenset((
     # Oracle
@@ -54,9 +54,9 @@ def _words(text: str, engine: str = "") -> set[str]:
     return set(_WORD.findall(clean(text or "", engine)))
 
 
-def literals(text: str) -> list[str]:
+def literals(text: str, engine: str = "") -> list[str]:
     """The string literals of a text (comments skipped; '' inside a literal read as one quote), as written."""
-    s = re.sub(r"(?s)/\*.*?\*/", " ", text or "")
+    s = text or ""
     out, i, n = [], 0, len(s)
     while i < n:
         ch = s[i]
@@ -74,9 +74,8 @@ def literals(text: str) -> list[str]:
             out.append("".join(buf))
             i = j + 1
             continue
-        if s.startswith("--", i):
-            j = s.find("\n", i)
-            i = n if j < 0 else j
+        if s.startswith(("--", "/*"), i):
+            i = comment_end(s, i, engine)
             continue
         i += 1
     return out
@@ -86,7 +85,7 @@ def _direct(text: str, engine: str = "") -> bool:
     c = clean(text or "", engine)
     if CLOCK & set(_WORD.findall(c)) or _DB2.search(c):
         return True
-    return any(x.strip().lower() in SPECIAL for x in literals(text))
+    return any(x.strip().lower() in SPECIAL for x in literals(text, engine))
 
 
 direct = _direct  # a text names a clock or a random value (itself, not through what it names)

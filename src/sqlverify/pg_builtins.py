@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import CHANGE, OUTSIDE, _closing, clean, split_args
+from .sources import CHANGE, COPY, OUTSIDE, _closing, clean, split_args
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -154,7 +154,6 @@ def _known(name: str) -> bool:
 
 _CALL = re.compile(r'(?<![\w$.])(?:([a-z_][a-z0-9_$]*|"[^"]+")\s*\.\s*)?([a-z_][a-z0-9_$]*|"[^"]+")\s*\(')
 _NOTIFY = re.compile(r"(?<![\w$])notify\s+[a-z_\"]")
-_COPY = re.compile(r"(?<![\w$])copy\s+(?:[\w\".]+(?:\s*\([^)]*\))?\s+(?:from|to)\b|\()")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
                           r"reset\s+[a-z_\"]|discard\s+[a-z]|load\s+'')")
@@ -189,7 +188,7 @@ class Resolver:
         out: list[str] = []
         if _NOTIFY.search(c):
             out.append(STATEMENT_REASONS["notify"])
-        if _COPY.search(c):
+        if re.search(COPY, c):
             out.append(STATEMENT_REASONS["copy"])
         for st in c.split(";"):
             st = _LEAD.sub("", st.strip())
@@ -275,11 +274,52 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]]) -> lis
     any depth (unit_closure)."""
     from .sources import Units, direct_reasons
     out = ["%s" % r for r in direct_reasons(text, "postgres")]
-    out += Resolver(cat).reasons(text)
+    out += [r for r in Resolver(cat).reasons(text) if r not in out]
     for w in sorted(Units(cat, "postgres").calls(text)):
         if unit_closure.get(w):
             out.append("calls %s (%s)" % (w, "; ".join(sorted(set(unit_closure[w])))[:200]))
     return out
 
 
-__all__ = ["PURE", "PURE_NAMES", "CONDITIONAL", "NAMED", "Resolver", "unit_reasons", "view_reasons", "count_allowed"]
+# what a transaction that is rolled back does not undo, or what cannot be read
+_STAYS = re.compile(r"a sequence|dynamic SQL|outside the call")
+
+
+def views_that_run(cat: Any) -> dict[str, str]:
+    """The views (lower-case name) whose reading moves a sequence, acts outside the call or runs dynamic SQL, through a
+    routine they call, to any depth and through other views, with the reason."""
+    from .sources import Units, direct_reasons, words
+    views: dict[str, str] = {}
+    for k, v in cat.views.items():
+        if getattr(v, "kind", "view") == "view":
+            views[k[1]] = views.get(k[1], "") + "\n" + (getattr(v, "text", "") or "")
+    if not views:
+        return {}
+    units = Units(cat, "postgres")
+    texts = {**{"view " + n: t for n, t in views.items()}, **units.texts}
+    calls = {n: units.calls(t, n) + ["view " + w for w in sorted(words(t, "postgres") & set(views))]
+             for n, t in texts.items()}
+    own = {n: sorted({x for x in direct_reasons(t, "postgres") if _STAYS.search(x)}) for n, t in texts.items()}
+    out: dict[str, str] = {}
+    for v in sorted(views):
+        order = ["view " + v]
+        for n in order:  # grows while it is read
+            order += [m for m in calls[n] if m not in order]
+        rs = ["%s%s" % ("" if n == order[0] else "calls %s: " % n, "; ".join(own[n])) for n in order if own[n]]
+        if rs:
+            out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
+    return out
+
+
+def reads_views(cat: Any, engine: str) -> dict[str, list[str]]:
+    """Per unit of a PostgreSQL catalog (`sources.Units`): the views it names whose reading runs code that must not run
+    (`views_that_run`); nothing for the other engines (an Oracle text: `builtins.Resolver`)."""
+    from .sources import Units, words
+    bad = views_that_run(cat) if engine == "postgres" else {}
+    if not bad:
+        return {}
+    return {n: [bad[w] for w in sorted(words(t, engine) & set(bad))] for n, t in Units(cat, engine).texts.items()}
+
+
+__all__ = ["PURE", "PURE_NAMES", "CONDITIONAL", "NAMED", "Resolver", "unit_reasons", "view_reasons", "views_that_run",
+           "reads_views", "count_allowed"]
