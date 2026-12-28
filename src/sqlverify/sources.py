@@ -13,6 +13,7 @@ literals emptied, on each engine separately; either engine's source decides):
 """
 from __future__ import annotations
 
+import functools
 import re
 
 # a name written without quotes, in a cleaned text: every engine takes the letters of any language, and PostgreSQL every
@@ -92,6 +93,7 @@ def _dollar_body(before: str) -> bool:
     return bool(_BODY_AS.search(st) and _CREATE_ROUTINE.search(st))
 
 
+@functools.lru_cache(maxsize=4096)  # each text is read many times: by every rule, for every routine that reaches it
 def clean(src: str, engine: str = "") -> str:
     """Comments removed, string literals emptied, lower case. engine: the engine whose text it is. On PostgreSQL
     (engine "postgres") only, a dollar-quoted string ($$...$$, $tag$...$tag$) is a literal, emptied like any other,
@@ -486,7 +488,7 @@ class Units:
             if len(ins) == 1 and _composite(ins[0]):
                 self.attribute.add(n)
         for n, t in units.items():  # units the routines did not give (another engine, a catalog made by hand)
-            if n not in self.by_name:
+            if n not in self.by_name and n not in self.aggregates:
                 self.by_name[n] = [n]
                 self.texts[n] = t
                 self.paths[n] = None

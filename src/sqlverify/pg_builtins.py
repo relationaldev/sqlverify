@@ -34,7 +34,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, _PG_CALL, Units, _closing, _unq, clean, split_args
+from .sources import ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, Units, _closing, _unq, clean, split_args
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -232,8 +232,11 @@ class Resolver:
         self.steady: set = getattr(cat, "steady_routines", None) or set()
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
 
-    def reasons(self, text: str) -> list[str]:
+    def reasons(self, text: str, path: list | None = None) -> list[str]:
+        """Why a text must not be called, each once. path: the schemas of its routine's own SET search_path: an
+        unqualified name of the application may there be that of a schema that is not read."""
         c = clean(text, "postgres")
+        self.path = [x for x in path or [] if x not in self.read and x != "pg_catalog"]
         out: list[str] = []
         if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
@@ -249,8 +252,11 @@ class Resolver:
             why = self._call(qual, name, c, m)
             if why:
                 out.append(why)
-        for w in sorted(set(re.findall(r"%s(?:\s*\.\s*%s)?" % (IDENT, IDENT), c))) if not self.target else []:
-            key = re.sub(r"\s+", "", w)
+        named: set[str] = set()
+        for w in re.findall(QUALIFIED, c) if self.foreign and not self.target else []:
+            parts = [_unq(x) for x in re.findall(ANY_NAME, w)]
+            named |= set(parts) | {".".join(parts[i:i + 2]) for i in range(len(parts) - 1)}
+        for key in sorted(named):
             hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
             if hit:
                 out.append("reads or writes the foreign table %s, which reaches another server" % hit)
@@ -262,14 +268,16 @@ class Resolver:
         if _known(name):
             return ""
         if qual and qual != "pg_catalog":
-            if qual in self.read:
-                return ""  # the application's own code (followed by sources.closure), or a table's column list
+            if qual in self.read:  # the application's own code (followed by sources.closure), a table's column list,
+                own = [x for x in self.outside.get(name, []) if x[0] == qual]  # or an extension's routine
+                return self._outside(name, own) if own and name not in self.app else ""
             hits = [x for x in self.outside.get(name, []) if x[0] == qual]
             if hits:
                 return self._outside(name, hits)
             return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
-            return ""
+            first = [x for x in self.outside.get(name, []) if x[0] in self.path]
+            return self._outside(name, first) if first else ""
         own = [x for x in self.outside.get(name, []) if x == ("public", "")]
         if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
             return self._outside(name, own)
@@ -345,17 +353,18 @@ def unit_reasons(cat: Any, target: bool = False) -> dict[str, list[str]]:
     """Unit key (`sources.Units`: the lower-case name, `schema.name` when two schemas hold the name) -> the reasons of
     its own text (`sources.closure` adds those of the units it calls)."""
     res = Resolver(cat, target)
-    return {n: res.reasons(src) for n, src in Units(cat, "postgres").texts.items()}
+    units = Units(cat, "postgres")
+    return {n: res.reasons(src, units.paths.get(n)) for n, src in units.texts.items()}
 
 
-def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]]) -> list[str]:
+def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units: Units | None = None) -> list[str]:
     """Why a view of a PostgreSQL source must not be read: its own text (`sources.direct_reasons` and the lists
     above), and the application routines it calls (`sources.Units.calls`: in call position), with their reasons, to
-    any depth (unit_closure)."""
+    any depth (unit_closure). units: those of the catalog, when they are made once for many views."""
     from .sources import direct_reasons
     out = ["%s" % r for r in direct_reasons(text, "postgres")]
     out += [r for r in Resolver(cat).reasons(text) if r not in out]
-    for w in sorted(Units(cat, "postgres").calls(text)):
+    for w in sorted((units or Units(cat, "postgres")).calls(text)):
         if unit_closure.get(w):
             out.append("calls %s (%s)" % (w, "; ".join(sorted(set(unit_closure[w])))[:200]))
     return out
@@ -380,14 +389,17 @@ def views_that_run(cat: Any) -> dict[str, str]:
     calls = {n: units.calls(t, n) + ["view " + w for w in sorted(words(t, "postgres") & set(views))]
              for n, t in texts.items()}
     res = Resolver(cat, target=True)
-    own = {n: sorted({x for x in direct_reasons(t, "postgres") + res.reasons(t) + [units.not_read.get(n, "")]
-                      if _STAYS.search(x)}) for n, t in texts.items()}
+    own = {n: sorted({x for x in direct_reasons(t, "postgres") + res.reasons(t, units.paths.get(n)) +
+                      [units.not_read.get(n, "")] if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
+           for n, t in texts.items()}
     out: dict[str, str] = {}
     for v in sorted(views):
         order = ["view " + v]
         for n in order:  # grows while it is read
             order += [m for m in calls[n] if m not in order]
-        rs = ["%s%s" % ("" if n == order[0] else "calls %s: " % n, "; ".join(own[n])) for n in order if own[n]]
+        # what must never run first: the text is cut, and `effects` tells it from a sequence
+        rs = ["%s%s" % ("" if n == order[0] else "calls %s: " % n, "; ".join(own[n]))
+              for n in sorted(order, key=lambda n: own[n] == ["a sequence"]) if own[n]]
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
     return out

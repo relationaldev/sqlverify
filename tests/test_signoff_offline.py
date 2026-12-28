@@ -667,6 +667,37 @@ def test_a_run_that_compared_nothing_is_not_clean_and_ends_with_2(extra: dict, w
 
 
 def test_tables_alone_held_identically_are_something_compared() -> None:
-    res = _res([], rows={"tables": [{"table": "t", "status": "identical"}]})
+    res = _res([], rows={"rows_held_identically": 3, "tables": [{"table": "t", "status": "identical"}]})
     signoff.finish(res, _settings())
     assert res["exit_code"] == 0 and res["signoff"]["clean"] is True
+
+
+def _nothing(res: dict, why: str) -> None:
+    signoff.finish(res, _settings())
+    assert res["exit_code"] == 2 and why in res["exit_code_meaning"]
+    assert res["signoff"]["clean"] is False and why in res["signoff"]["why_not_clean"][0]
+
+
+def test_empty_tables_alone_are_nothing_compared() -> None:
+    _nothing(_res([], rows={"rows_held_identically": 0, "tables": [{"table": "t", "status": "identical"}]}),
+             "the 1 tables that are the same on both sides hold no row")
+
+
+def test_objects_that_cannot_be_told_are_nothing_compared_and_one_that_can_is() -> None:
+    rows = {"rows_held_identically": 3, "tables": [{"table": "t", "status": "identical"}]}
+    _nothing(_res([_obj("v", CANNOT)], rows=rows), "1 objects were run, and of none could it be told")
+    res = _res([_obj("v", CANNOT), _obj("w", SAME)], rows=rows)
+    signoff.finish(res, _settings())
+    assert res["exit_code"] == 0 and res["signoff"]["clean"] is True
+
+
+def test_a_recheck_with_nothing_left_is_no_failure_and_not_clean() -> None:
+    res = _res([])
+    res["not_selected"] = [{"kind": "view", "name": "v", "why": "--recheck: SAME in the report rechecked"}]
+    signoff.finish(res, _settings())
+    assert res["exit_code"] == 0 and res["exit_code_meaning"].startswith("nothing is left to recheck")
+    assert res["signoff"]["clean"] is False and "1 objects paired on both sides were not run" in \
+        res["signoff"]["why_not_clean"][0]
+    res = _res([])  # the same without --recheck: nothing was compared
+    res["not_selected"] = [{"kind": "view", "name": "v", "why": "--only or --exclude"}]
+    _nothing(res, "0 objects were left out and 1 were not run")

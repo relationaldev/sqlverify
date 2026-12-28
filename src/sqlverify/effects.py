@@ -157,10 +157,10 @@ class Reacher:
         self.overloads = overloads
         self.session_by_nature = False  # the session's login counts as a value by nature (the triggers: `triggers`)
         self.resolver: Any = resolver_for(cat, allow=writes.EFFECTS_ALLOWED) if eng.engine == "oracle" else None
-        if eng.engine == "postgres" and getattr(eng, "read_only", False) and \
-                not getattr(eng, "read_only_target", False):  # a PostgreSQL source (upgrade mode)
+        if eng.engine == "postgres":  # a PostgreSQL source (upgrade mode) by the lists, any other by the target's rule
             from .pg_builtins import Resolver as PgResolver
-            self.resolver = PgResolver(cat)
+            self.resolver = PgResolver(cat, target=not getattr(eng, "read_only", False) or
+                                       getattr(eng, "read_only_target", False))
         # the units of this side and which a text calls (`sources.Units`: a name in call position)
         self.units = Units(cat, eng.engine)
         self._own = ""  # the key of the routine whose texts are read (`texts`)
@@ -258,7 +258,7 @@ class Reacher:
                 changes = True
             for w in sorted(set(self.bad_views) & words(t, self.eng.engine)) if self.bad_views else []:
                 changes = True
-                if re.search("outside the call|dynamic SQL", self.bad_views[w]):
+                if re.search("outside the call|dynamic SQL|unknown", self.bad_views[w]):
                     forbidden.append("%s (%s)" % (self.bad_views[w], label))
             catalogs += ["%s (%s)" % (x, label) for x in catalogs_named(t, self.eng.engine)]
             fed = writes.fed_by_nature(t, trig_table, out_params if label == "its own text" else None,
@@ -328,9 +328,11 @@ class Reacher:
 
     def _unread(self, label: str, text: str, name: str, start: tuple | None) -> list[str]:
         """Oracle: what the account that reads the catalog cannot see of a text and of what it uses (`builtins.
-        Unread`), under the text's label: a trigger's text, and what a unit depends on without naming it."""
+        Unread`), under the text's label: a trigger's text, and what a unit depends on without naming it. PostgreSQL:
+        why a unit's text says nothing of what it runs (`sources.not_read_unit`)."""
         if self.eng.engine != "oracle":
-            return []
+            unit = self._own if label == "its own text" else label[5:].lower() if label.startswith("unit ") else ""
+            return [self.units.not_read[unit]] if unit in self.units.not_read else []
         if label.startswith("trigger "):
             if not text.strip():
                 return ["the trigger's text cannot be read by this account: what it does is unknown"]

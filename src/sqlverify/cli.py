@@ -7,6 +7,7 @@ is wrong, one and the same database on both sides, an unexpected error) or it co
 from __future__ import annotations
 
 import argparse
+import difflib
 import logging
 import os
 import re
@@ -24,31 +25,29 @@ OBJECTS = ("views", "functions", "procedures", "triggers")
 
 
 class Parser(argparse.ArgumentParser):
-    """An ArgumentParser whose messages never show a value given: a password typed in the wrong place, or behind a
-    misspelled option, would be on the screen and in the logs of whatever ran the tool."""
-    given: list = []
+    """An ArgumentParser whose messages never show what was typed, but an option of its own: a password typed in the
+    wrong place, or behind a misspelled option, would be on the screen and in the logs of whatever ran the tool. An
+    option is written in full: a short form (--source-password for --source-password-env) is not guessed."""
+    _GIVEN = re.compile(r"""(invalid choice: |invalid [\w.]+ value: |ignored explicit argument )"""
+                        r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
 
-    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
-        self.given = [str(x) for x in (sys.argv[1:] if args is None else args)]
-        return super().parse_known_args(args, namespace)
+    def parse_args(self, args: Any = None, namespace: Any = None) -> Any:  # type: ignore[override]
+        given = [str(x) for x in (sys.argv[1:] if args is None else args)]
+        a, unknown = self.parse_known_args(given, namespace)
+        if unknown:
+            told, at = [], 0
+            for x in unknown:
+                at = given.index(x, at) + 1 if x in given[at:] else at
+                name = x.split("=")[0]
+                near = difflib.get_close_matches(name, list(self._option_string_actions), 1, 0.75) \
+                    if x.startswith("--") else []
+                told.append("%s (no option; %s is one)" % (name, near[0]) if near else "argument number %d" % at)
+            self.error("unrecognized arguments: %s (what else was typed is not shown; options are written in full)" %
+                       ", ".join(told))
+        return a
 
     def error(self, message: str) -> NoReturn:
-        head = "unrecognized arguments: "
-        if message.startswith(head):
-            names, before = [], ""
-            for x in message[len(head):].split(" "):
-                name = x.split("=")[0]
-                option = bool(re.fullmatch(r"--?[a-z]+(-[a-z]+)*", name)) and not before
-                names += [name] if option else []
-                before = name if option and "=" not in x else ""
-            message = head + (", ".join(names) or "a value without an option") + " (values are not shown)"
-        else:
-            values = {v for x in self.given for v in ([x.split("=", 1)[1]] if x.startswith("-") and "=" in x else
-                                                      [] if x.startswith("--") else [x]) if v}
-            for v in sorted(values, key=len, reverse=True):
-                for shown in (repr(v), "=" + v):
-                    message = message.replace(shown, "(value not shown)")
-        super().error(message)
+        super().error(self._GIVEN.sub(r"\1(value not shown)", message))
 
 
 def refuse_passwords(a: argparse.Namespace) -> None:
@@ -62,21 +61,43 @@ def refuse_passwords(a: argparse.Namespace) -> None:
                                  name.replace("_", "-"))
 
 
+# the words that the messages of the databases and of this tool are made of: a password that is one of them is taken
+# out only where a password stands
+_MESSAGE_WORDS = frozenset((
+    "access account address admin and argument authentication available cannot catalog class client closed column "
+    "connect connection could database default denied dba error exist expected failed failure fatal file found from "
+    "host internal invalid line listener localhost locked login logon main message method missing module name network "
+    "none not object open option oracle parameter password permission port postgres postgresql privilege protocol "
+    "public read refused request required return role root schema scott secret server service session source sql "
+    "sqlverify statement string support sys system table target test the time timeout type unknown url user username "
+    "value version view was with write").split())
+
+
 def without_passwords(text: str, a: argparse.Namespace) -> str:
-    """A message or a trace with the run's passwords taken out, whoever wrote it (a driver, a library)."""
+    """A message or a trace with the run's passwords taken out, whoever wrote it (a driver, a library). A password is
+    cut out where a password stands (USER:PASSWORD@, USER/PASSWORD@, password=...) and wherever else it stands as a
+    word of its own; but not there when it is also the name of the user, host, database or schema, or an ordinary word
+    of a message: taking that out would garble the message and tell what the password is."""
     known = {os.environ.get(x, "") for x in (a.source_password_env, a.target_password_env)}
+    names = set(_MESSAGE_WORDS)
     for url in (a.source, a.target):
         text = text.replace(url, "(URL not shown)")
-        m = re.search(r":([^@]*)@", url.split("://", 1)[-1])
+        rest = url.split("://", 1)[-1]
+        m = re.search(r":([^@]*)@", rest)
         known |= {m.group(1), urllib.parse.unquote(m.group(1))} if m else set()
-    for p in sorted((x for x in known if len(x) > 2), key=len, reverse=True):
-        text = text.replace(p, "(password not shown)")
+        names |= {x.lower() for x in re.split(r"[/@?=,&:]", re.sub(r":[^@]*@", "@", rest)) if x}
+    for p in sorted(known - {""}, key=len, reverse=True):
+        x = re.escape(p)
+        text = re.sub(r"(?i)((?:password|passwd|pwd)\s*[=:]\s*['\"]?)%s(?!\w)" % x, r"\1(password not shown)", text)
+        text = re.sub(r"(?<=[:/])%s(?=@)" % x, "(password not shown)", text)
+        if len(p) > 2 and p.lower() not in names:
+            text = re.sub(r"(?<!\w)%s(?!\w)" % x if p.isalnum() else x, "(password not shown)", text)
     return text
 
 
 def build_parser() -> argparse.ArgumentParser:
     ap = Parser(
-        prog="sqlverify", description="Run the views and functions that exist under the same name in two databases "
+        prog="sqlverify", allow_abbrev=False, description="Run the views and functions that exist under the same name in two databases "
         "on both, over the same rows, and report one verdict per object.")
     ap.add_argument("--source", required=True, help="the database migrated from, e.g. oracle://USER@HOST:1521/SERVICE")
     ap.add_argument("--target", required=True, help="the database migrated to, e.g. postgresql://USER@HOST:5432/DB")

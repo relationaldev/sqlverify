@@ -49,18 +49,32 @@ def finish(res: dict, s: Any) -> None:
 
 
 def nothing_compared(res: dict) -> str:
-    """Why the run says nothing, when it compared no object ('' otherwise). Tables held identically on both sides, in
-    schemas without any object to compare or to leave out, are something compared."""
-    if res["objects"]:
+    """Why the run says nothing, when it compared no object ('' otherwise): an object run that cannot be told
+    (CANNOT TELL) is not compared. Tables that hold the same rows on both sides, at least one row, in schemas without
+    any object to compare or to leave out, are something compared. With --recheck, the objects not run again were in
+    agreement in the report rechecked: that nothing is left of them is no failure."""
+    if any(o["verdict"] != CANNOT for o in res["objects"]) or nothing_left(res):
         return ""
+    if res["objects"]:
+        return "nothing was compared: %d objects were run, and of none could it be told whether its two sides agree " \
+               "(CANNOT TELL); %d were left out" % (len(res["objects"]), len(res.get("left_out", [])))
     out, not_run = len(res.get("left_out", [])), len(res.get("not_selected", []))
     if out or not_run:
         return "nothing was compared: %d objects were left out and %d were not run" % (out, not_run)
-    if any(t.get("status") == "identical" for t in res.get("rows", {}).get("tables", [])):
+    same = [t for t in res.get("rows", {}).get("tables", []) if t.get("status") == "identical"]
+    if same and res["rows"].get("rows_held_identically"):
         return ""
+    if same:
+        return "nothing was compared: there is no view and no routine to compare, and the %d tables that are the same " \
+               "on both sides hold no row" % len(same)
     return "nothing was compared: no view, no routine and no table with the same rows was found on both sides in the " \
            "schemas read (source: %s; target: %s)" % tuple(
                ", ".join(res[x].get("schemas") or []) or "none" for x in ("source", "target"))
+
+
+def nothing_left(res: dict) -> bool:
+    """Whether --recheck left objects out of the run because they were in agreement in the report rechecked."""
+    return any(x["why"].startswith("--recheck") for x in res.get("not_selected", []))
 
 
 def exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
@@ -69,6 +83,8 @@ def exit_meaning(res: dict, s: Any, not_accepted: list, counted: list) -> str:
     code = res["exit_code"]
     if code == 2:
         return nothing_compared(res)
+    if not res["objects"] and nothing_left(res):
+        return "nothing is left to recheck: no object was run, the others were in agreement in the report rechecked"
     since = res.get("since_last_run")
     if s.exit_on_new and since is not None:
         if code == 1:

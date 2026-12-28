@@ -51,7 +51,7 @@ from .naming import CONVENTIONS, Mapping, convention_name, split_name
 from .builtins import Resolver, resolver_for, unit_reasons
 from .plsql import BodyModel, Routine, Site, SpecModel, assigned, call_sites, calls_in, package_constants, \
     parse_body, parse_spec, tokens, without_defaults, wrapped
-from .sources import catalog_closure, catalogs_named, closure, direct_reasons, synonyms_of, words
+from .sources import Units, catalog_closure, catalogs_named, closure, direct_reasons, synonyms_of, words
 
 PLSQL_ONLY = {"BOOLEAN": "BOOLEAN", "PL/SQL BOOLEAN": "BOOLEAN", "PL/SQL RECORD": "a record",
               "TABLE": "a collection", "VARRAY": "a collection", "PL/SQL TABLE": "a collection",
@@ -699,10 +699,10 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
     for f in tcat.functions:
         if f.kind in ("function", "procedure") and f.key not in claimed_groups:
             tindex[f.key].append(f)
-    tviews: dict[str, list] = collections.defaultdict(list)
-    for k, rs in target_reasons(tcat, tgt_engine).items():
-        tviews[k.split(".")[-1]] += rs  # here a unit holds the routines of one name in every schema
-    tcl, tcc = closure(tcat.units, tgt_engine, tviews), catalog_closure(tcat.units, tgt_engine)
+    # here a unit holds the routines of one name in every schema; what is not read is told schema by schema
+    tcl, tcc = closure(tcat.units, tgt_engine), catalog_closure(tcat.units, tgt_engine)
+    t_units = Units(tcat, tgt_engine)
+    t_keyed = closure(t_units, tgt_engine, target_reasons(tcat, tgt_engine))
 
     def candidates(conv: str, pk: Package, rname: str) -> list[Function] | str:
         sch, nm = convention_name(conv, pk.name, rname)
@@ -844,6 +844,7 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
             else:
                 judged = reach.judge(("own", key, fn.name.lower(), body_text or pk.body))
                 tr, tc = tcl.get(t.name.lower(), []), tcc.get(t.name.lower(), [])
+                tr = tr or t_keyed.get(t_units.key(t), [])
                 rs, cs = judged["change"], judged["catalog"]
                 if rs or tr:
                     reason = change_reason(rs, tr)

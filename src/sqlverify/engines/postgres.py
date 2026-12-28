@@ -423,7 +423,7 @@ class PostgresEngine(Engine):
         bodies = dict(rb.rows) if rb.ok else {}
         for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes, conf, made in \
                 r.rows:
-            src = src or bodies.get(oid) or ""
+            src = "" if kind == "a" else src or bodies.get(oid) or ""  # an aggregate has no text (`support`)
             modes = list(modes or [])
             names = list(names or [])
             # proargtypes holds the IN, INOUT and VARIADIC parameters; proargnames and proargmodes hold all

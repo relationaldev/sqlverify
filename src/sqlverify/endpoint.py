@@ -67,7 +67,7 @@ def check_time_zone(zone: str) -> str:
 
 
 _SECRET = re.compile(r"(?i)(?:password|passwd|pwd|secret)\s*=\s*[^\s&;$]")
-_LOGIN = re.compile(r"[^\s:@]+:[^\s@]+@[^\s@]|[^\s/@]+/[^\s/@]+@(?://|[\w.\-]+:\d)")
+_LOGIN = re.compile(r"[^\s:@]+:[^\s@]+@[^\s@]|[^\s@]+@[^\s@]+@[^\s@]|[^\s/@]+/[^\s/@]+@(?://|[\w.\-]+:\d)")
 
 
 def holds_password(value: str) -> bool:
@@ -76,30 +76,46 @@ def holds_password(value: str) -> bool:
     return bool(_LOGIN.search(value) or _SECRET.search(value) or _SECRET.search(urllib.parse.unquote(value)))
 
 
+PASSWORD_ENVS = ("SQLVERIFY_SOURCE_PASSWORD", "SQLVERIFY_TARGET_PASSWORD")
+
+
+def env_shown(name: str) -> str:
+    """How a message names the environment variable that holds a password: by its name only when a variable of that
+    name is set, or it is one of the two defaults; else the value given may be the password itself."""
+    if name in PASSWORD_ENVS or name in os.environ:
+        return "the environment variable %s" % name
+    return "the environment variable that --source-password-env or --target-password-env names (no variable of the " \
+           "name given is set)"
+
+
 def parse(url: str, password_env: str) -> Endpoint:
     # no message shows the URL or a part of it that could hold a password
-    form = "; the URL is written %s://USER@HOST:PORT/DATABASE, and the password is read from the environment " \
-           "variable %s"
+    form = "; the URL is written %s://USER@HOST:PORT/DATABASE, and the password is read from %s"
+    password_from = env_shown(password_env)
     try:
         u = urllib.parse.urlsplit(url)
         port = u.port
     except ValueError:  # its text quotes the part it refuses
         raise ValueError("the URL cannot be read (its host or its port is not one)" +
-                         form % ("postgresql", password_env)) from None
+                         form % ("postgresql", password_from)) from None
     if u.scheme not in SCHEMES:
         named = " %r" % u.scheme if u.scheme and url[len(u.scheme):].startswith("://") else ""
         raise ValueError("unknown engine%s; use one of %s%s" % (named, ", ".join(sorted(SCHEMES)),
-                                                                form % ("postgresql", password_env)))
+                                                                form % ("postgresql", password_from)))
     engine = SCHEMES[u.scheme]
     q = urllib.parse.parse_qs(u.query)
     schemas = [s for part in q.get("schema", []) for s in part.split(",") if s]
     password = urllib.parse.unquote(u.password) if u.password else os.environ.get(password_env, "")
+    if u.username and re.search(r"[@;,=\s]", u.username):  # USER@PASSWORD@HOST: the user is shown in the reports
+        raise ValueError("the user in the URL holds an @, a blank or another sign that stands for itself only when it "
+                         "is written %40, %20 and so on (a password is never written there)" +
+                         form % (u.scheme, password_from))
     if not u.username:
-        raise ValueError("the URL names no user" + form % (u.scheme, password_env))
+        raise ValueError("the URL names no user" + form % (u.scheme, password_from))
     parts = [urllib.parse.unquote(x or "") for x in (u.username, u.hostname, u.path)] + schemas
     if any(_SECRET.search(x) for x in parts) or re.search("[:/]", parts[0]):  # they are shown in the reports
         raise ValueError("a password stands in the user, host, database or schema of the URL" +
-                         form % (u.scheme, password_env))
+                         form % (u.scheme, password_from))
     return Endpoint(engine=engine, host=u.hostname or "127.0.0.1", port=port or DEFAULT_PORTS[engine],
                     user=urllib.parse.unquote(u.username), password=password,
                     database=urllib.parse.unquote(u.path.lstrip("/")), schemas=schemas)

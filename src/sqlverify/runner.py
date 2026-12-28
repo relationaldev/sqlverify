@@ -9,8 +9,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import (__version__, causes, clock, functions, lengths, naming, packages, rows, scales, timeouts, tolerance,
-               views)
+from . import (__version__, causes, clock, functions, lengths, naming, packages, pg_builtins, rows, scales, timeouts,
+               tolerance, views)
 from .endpoint import Endpoint
 from .engines import Catalog, Engine, connect
 from .engines.base import log
@@ -184,10 +184,10 @@ def _view_denial(src: Engine, tgt: Engine, scat: Catalog) -> Any:
     None otherwise."""
     if not functions.is_upgrade(src, tgt):
         return None
-    from . import pg_builtins
-    from .sources import closure
-    ucl = closure(scat, "postgres", pg_builtins.unit_reasons(scat))
-    return lambda text: pg_builtins.view_reasons(text, scat, ucl)
+    from .sources import Units, closure
+    units = Units(scat, "postgres")
+    ucl = closure(units, "postgres", pg_builtins.unit_reasons(scat))
+    return lambda text: pg_builtins.view_reasons(text, scat, ucl, units)
 
 
 def _cause_table(src: Engine, tgt: Engine) -> tuple[str, list]:
@@ -535,6 +535,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         t_clock_views = clock.reaching(tcat, tgt.engine)[0]
         v_deny = _view_denial(src, tgt, scat)
         views_run = packages.views_that_run(scat) if src.engine == "oracle" else {}
+        t_views_run = pg_builtins.views_that_run(tcat_all) if tgt.engine == "postgres" else {}
         for m, (sk, tk) in sorted(vp.pairs.items()):
             if not _chosen("view", m, s, res):
                 continue
@@ -557,6 +558,11 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             if why:
                 res["left_out"].append({"kind": "view", "name": m, "reason": "not read on a PostgreSQL source "
                                         "(default deny): %s" % "; ".join(why)})
+                continue
+            ran = t_views_run.get(tk[1])
+            if ran:
+                res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
+                                        "the target that must not run: %s" % ran.split("must not run: ", 1)[-1]})
                 continue
             _refused(src, tgt)
             rec = views.compare_view(src, tgt, sv, tv, s.rules, sk in s_clock_views or tk in t_clock_views)
