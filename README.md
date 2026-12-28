@@ -1520,8 +1520,9 @@ does not name. When that code takes a sequence's value, acts outside the call (`
 dynamic SQL or is not read, every function and view that may reach it is left out, with the place in the reason: `runs
 code through the check of the type app.order_no: calls util.log_it, code of a schema that is not read: what it does is
 unknown`. A function or view may reach a type when it names the type, or a table, a view or a routine that holds it; an
-operator when its sign stands in the text. With `--compare-effects` a table is not written when one of its defaults,
-checks, indexes, rules or column types leads to such code; `--copy-rows` does not copy into it, and a table with such a
+operator when its sign stands in the text. Name the schema of your helpers in the URL to have their code read. With
+`--compare-effects` a table is not written when one of its defaults, checks, indexes, rules, column types or trigger
+conditions leads to such code, or a trigger function of it is not written in PL/pgSQL; `--copy-rows` does not copy into it, and a table with such a
 row policy is not read. A routine that runs a query given to it as text (`query_to_xml`, `ts_stat`, `crosstab`) or that
 reads a view or a type named in a text (`table_to_xml`, `pg_input_is_valid`) is not called. An ordinary domain, operator
 or default changes nothing.
