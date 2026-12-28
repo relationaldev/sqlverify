@@ -343,3 +343,114 @@ def test_the_catalog_reads_parameter_defaults_and_the_schemas(pg):
     fn = [f for f in pg.catalog(["sqlverify_t"]).functions if f.name == "g"][0]
     assert [p.has_default for p in fn.params] == [False, True, True]
     assert "sqlverify_t" in pg.schema_names() and "pg_catalog" not in pg.schema_names()
+
+
+# ---------------------------------------------------------------- 0.4.1
+
+def _cli(tmp_path, source: str, target: str, *extra: str) -> tuple[int, dict]:
+    from sqlverify import cli
+    out = tmp_path / "out"
+    code = cli.main(["--source", source, "--target", target, "--source-password-env", "SQLVERIFY_TEST_PG_PASSWORD",
+                     "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--out", str(out), *extra])
+    path = out / "report.json"
+    return code, json.load(open(path)) if path.exists() else {}
+
+
+@pytest.fixture()
+def other(pg):
+    """A second database on the same server with the schema sqlverify_t: the target, or the source, of a run."""
+    from live_names import pg_database
+    name = pg_database("sqlverify_other")
+    pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % name)
+    assert pg.run("CREATE DATABASE %s" % name).ok
+    eng = connect(parse(URL.split("?")[0].rsplit("/", 1)[0] + "/" + name, "SQLVERIFY_TEST_PG_PASSWORD"))
+    eng.url = URL.split("?")[0].rsplit("/", 1)[0] + "/" + name + "?schema=sqlverify_t"
+    eng.run("CREATE SCHEMA sqlverify_t")
+    yield eng
+    eng.close()
+    pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % name)
+
+
+@pytest.mark.parametrize("extra", [[], ["--copy-rows"], ["--plan-only"]])
+def test_one_database_on_both_sides_is_refused_before_anything_is_changed(pg, tmp_path, capsys, extra):
+    pg.run("CREATE TABLE sqlverify_t.t (id int primary key)")
+    pg.run("INSERT INTO sqlverify_t.t VALUES (1), (2)")
+    base = URL.split("?")[0] + "?schema=sqlverify_t"
+    name = base.replace("@127.0.0.1", "@localhost") if "@127.0.0.1" in base else base.replace("@localhost", "@127.0.0.1")
+    for target in (base, name):  # the same address, and another name of it
+        code, res = _cli(tmp_path, base, target, *extra)
+        assert code == 2 and not res
+        assert "one and the same database" in capsys.readouterr().err
+    assert pg.run("SELECT count(*) FROM sqlverify_t.t").rows == [[2]]
+
+
+def test_two_databases_of_one_server_are_not_the_same(pg, other, tmp_path):
+    for eng in (pg, other):
+        assert eng.run("CREATE TABLE sqlverify_t.t (id int primary key)").ok
+        assert eng.run("CREATE VIEW sqlverify_t.v AS SELECT id FROM sqlverify_t.t").ok
+    pg.run("INSERT INTO sqlverify_t.t VALUES (1), (2)")
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--copy-rows")
+    assert code == 0 and res["signoff"]["clean"] and pg.run("SELECT count(*) FROM sqlverify_t.t").rows == [[2]]
+
+
+def test_a_target_function_that_reaches_outside_is_not_called_and_a_view_leaves_no_rows(pg, other, tmp_path):
+    for eng in (pg, other):
+        for st in ("CREATE TABLE sqlverify_t.t (id int primary key)", "INSERT INTO sqlverify_t.t VALUES (1), (2)",
+                   "CREATE TABLE sqlverify_t.l (id int)", "CREATE SEQUENCE sqlverify_t.s"):
+            assert eng.run(st).ok
+        for n in ("f_copy", "f_exec", "f_quoted", "f_atomic", "f_toggle", "f_view", "f_plain"):
+            assert eng.run("CREATE FUNCTION sqlverify_t.%s(p int) RETURNS int LANGUAGE sql AS 'SELECT p'" % n).ok
+        assert eng.run("CREATE VIEW sqlverify_t.v AS SELECT id, id AS x FROM sqlverify_t.t").ok
+        assert eng.run("CREATE VIEW sqlverify_t.v_s AS SELECT id, 1::bigint AS x FROM sqlverify_t.t").ok
+    body = "BEGIN %s; RETURN p; END"
+    for n, st in (("f_copy", "COPY(SELECT 1)TO PROGRAM 'cat > /dev/null'"), ("f_exec", "EXECUTE('SELECT 1')"),
+                  ("f_quoted", "PERFORM \"nextval\"('sqlverify_t.s')"),
+                  ("f_toggle", "--/*\n PERFORM nextval('sqlverify_t.s'); --*/\n NULL")):
+        r = other.run("CREATE OR REPLACE FUNCTION sqlverify_t.%s(p int) RETURNS int LANGUAGE plpgsql AS $x$ %s $x$" % (
+            n, body % st))
+        assert r.ok, r.error
+    for st in ("CREATE FUNCTION sqlverify_t.w(p int) RETURNS int LANGUAGE plpgsql AS $x$ BEGIN INSERT INTO "
+               "sqlverify_t.l VALUES (p); RETURN p + 1; END $x$",
+               "CREATE OR REPLACE VIEW sqlverify_t.v AS SELECT id, sqlverify_t.w(id) AS x FROM sqlverify_t.t",
+               "CREATE OR REPLACE VIEW sqlverify_t.v_s AS SELECT id, nextval('sqlverify_t.s') AS x FROM sqlverify_t.t",
+               "CREATE OR REPLACE FUNCTION sqlverify_t.f_view(p int) RETURNS int LANGUAGE sql AS "
+               "'SELECT p + 0 * count(*)::int FROM sqlverify_t.v_s'"):
+        r = other.run(st)
+        assert r.ok, r.error
+    atomic = other.run("SHOW server_version_num").rows[0][0] >= "140000"
+    if atomic:
+        assert other.run("CREATE OR REPLACE FUNCTION sqlverify_t.f_atomic(p int) RETURNS int LANGUAGE sql BEGIN ATOMIC "
+                         "SELECT nextval('sqlverify_t.s'); SELECT p; END").ok
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--only",
+                     "^(f_.*|v)$")
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    called = {o["name"] for o in res["objects"] if o["kind"] == "function"}
+    assert called == {"f_plain"} | (set() if atomic else {"f_atomic"}), (called, left)
+    assert "COPY" in left["f_copy"] and "dynamic SQL" in left["f_exec"]
+    assert all("a sequence" in left[n] for n in ("f_quoted", "f_toggle", "f_view") + (("f_atomic",) if atomic else ()))
+    assert "writes data" in left["v"] and code == 0  # between PostgreSQL servers the target refuses the write
+    # with another engine as the source the view is read, in a transaction that is rolled back
+    assert other.read("SELECT x FROM sqlverify_t.v ORDER BY 1").rows == [[2], [3]]
+    assert [len(b) for b in other.stream("SELECT x FROM sqlverify_t.v")]
+    assert other.run("SELECT count(*) FROM sqlverify_t.l").rows == [[0]]
+    assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[False]]
+
+
+def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_path, capsys):
+    for eng in (pg, other):
+        assert eng.run("CREATE TABLE sqlverify_t.t (id int primary key)").ok
+    pg.run("INSERT INTO sqlverify_t.t VALUES (1), (2)")
+    other.run("INSERT INTO sqlverify_t.t VALUES (9)")
+    other.run("CREATE TABLE sqlverify_t.l (id int)")
+    other.run("CREATE FUNCTION sqlverify_t.g() RETURNS trigger LANGUAGE plpgsql AS $x$ BEGIN INSERT INTO "
+              "sqlverify_t.l VALUES (new.id); RETURN new; END $x$")
+    other.run("CREATE TRIGGER a_t AFTER INSERT ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.g()")
+    assert other.run("ALTER TABLE sqlverify_t.t ENABLE ALWAYS TRIGGER a_t").ok
+    source = URL.split("?")[0] + "?schema=sqlverify_t"
+    code, _ = _cli(tmp_path, source, other.url, "--copy-rows")
+    assert code == 2 and "ENABLE ALWAYS" in capsys.readouterr().err
+    assert other.run("SELECT id FROM sqlverify_t.t").rows == [[9]]
+    other.run("ALTER TABLE sqlverify_t.t ENABLE TRIGGER a_t")  # the twin: an ordinary trigger does not fire
+    _cli(tmp_path, source, other.url, "--copy-rows")
+    assert other.run("SELECT (SELECT count(*) FROM sqlverify_t.t), (SELECT count(*) FROM sqlverify_t.l)").rows == \
+        [[2, 0]]

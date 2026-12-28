@@ -130,6 +130,17 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
             continue
         tc_stored = [(s, t) for s, t in zip(sc, tc) if not t.computed]
         plan.append((m, st, tt, [s for s, _ in tc_stored], [t for _, t in tc_stored]))
+    if plan:  # nothing has been changed yet
+        r = tgt.run("WITH RECURSIVE t(oid) AS (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = "
+                    "c.relnamespace WHERE (n.nspname, c.relname) IN (%s) UNION SELECT i.inhrelid FROM pg_inherits i "
+                    "JOIN t ON t.oid = i.inhparent) SELECT g.tgname, g.tgrelid::regclass::text FROM pg_trigger g "
+                    "JOIN t ON t.oid = g.tgrelid WHERE g.tgenabled = 'A' ORDER BY 2, 1" % ", ".join(
+                        "(%s, %s)" % (tgt.string_literal(tt.schema), tgt.string_literal(tt.name))
+                        for _, _, tt, _, _ in plan))
+        if r.error or r.rows:
+            raise ValueError("--copy-rows: %s; nothing was changed" % (r.error or (
+                "the trigger %s on the target's table %s is set to ENABLE ALWAYS and would fire for every row copied; "
+                "disable it during the copy, or copy the rows yourself" % tuple(r.rows[0]))))
     conn.execute("SET session_replication_role = replica")
     try:
         if plan:
