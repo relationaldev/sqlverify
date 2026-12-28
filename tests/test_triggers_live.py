@@ -162,7 +162,7 @@ def test_a_trigger_with_conditional_compilation_that_reaches_a_committing_packag
     before = _states()
     code, res = _run(estate, os.path.join(str(tmp_path), "cc"), OPEN + ["--objects", "triggers", "--exclude",
                                                                          "^tg_(?!cc_)"], monkeypatch)
-    assert code == 0, code
+    assert code == 2, code  # every trigger is left out: nothing was compared (0.4.1)
     assert _tables(_states()) == _tables(before), "a table holds other rows after the run"
     assert oracle_count(ORA, "SQLVERIFY_TEST_ORA_PASSWORD", "TG_CC_LOGS") == 0
     assert not [o["name"] for o in res["objects"] if o["kind"] == "trigger"]
