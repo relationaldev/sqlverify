@@ -1,3 +1,8 @@
+import pathlib
+import sys
+
+import pytest
+
 from sqlverify.endpoint import parse
 from sqlverify.engines.base import Function, Param
 from sqlverify.engines.oracle import OracleEngine
@@ -31,3 +36,47 @@ def test_endpoint_parsing():
     ep = parse("postgresql://app@127.0.0.1:5433/shop?schema=a,b", "NONE")
     assert (ep.engine, ep.port, ep.database, ep.schemas) == ("postgres", 5433, "shop", ["a", "b"])
     assert "password" not in ep.describe()
+
+
+# ---------------------------------------------------------------- 0.4.1: no message and no file holds a password
+
+SECRET = "Zq9SecretX7"
+FORMS = ["postgresql://u:%s@h:5432/d", "postgresql://h/db?user=u&password=%s", "postgresq://u:%s@h/d",
+         "postgresql:/u:%s@h/d", "u:%s@h:5432/d", "host=h user=u password=%s", "oracle://scott/%s@h:1521/X",
+         "scott/%s@//h:1521/X", "scott/%s@h:1521/X", "postgresql://u:%s#1@h/d", "postgresql://u:a/%s@h/d",
+         "postgresql://u:%s[@h/d", "postgresql://u:%s\u2100@h/d", "mssql://u@h:1433;password=%s",
+         "jdbc:postgresql://h/d?user=u&password=%s"]
+ELSEWHERE = ["--out", "--source-password-env", "--accept", "--previous", "--recheck", "--mapping", "--time-zone", "--only",
+             "--exclude", "--objects", "--call-timeout", "--package-naming", "--password", "--pasword", "--sorce", "-x",
+             "--copy-rows"]
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("option", ["--source", "--target"] + ELSEWHERE)
+def test_no_password_is_shown_or_stored(option: str, form: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch,
+                                        capsys: pytest.CaptureFixture) -> None:
+    from sqlverify import cli
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "run", lambda *a: (_ for _ in ()).throw(RuntimeError("refused: %s" % sys.argv)))
+    value = form % SECRET
+    for given in ([option, value], [option + "=" + value]):
+        base = {"--source": "postgresql://u@127.0.0.1:1/d", "--target": "postgresql://u@127.0.0.1:1/e", "--out": "out"}
+        base.pop(option, None)
+        argv = [x for kv in base.items() for x in kv] + given
+        monkeypatch.setattr(sys, "argv", ["sqlverify"] + argv)
+        try:
+            code = cli.main(argv)
+        except SystemExit as e:
+            code = e.code
+        shown = capsys.readouterr()
+        assert code == 2 and SECRET not in shown.out + shown.err, shown.err
+        assert not [p for p in tmp_path.rglob("*") if SECRET in str(p)]
+
+
+def test_ordinary_values_are_still_named_in_the_messages(capsys: pytest.CaptureFixture) -> None:
+    from sqlverify import cli
+    with pytest.raises(SystemExit):
+        cli.main(["--source", "postgresql://u@h/d", "--target", "postgresql://u@h/d", "--out", "o", "--sorce", "x"])
+    assert "unrecognized arguments: --sorce" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="unknown engine 'mysql'"):
+        parse("mysql://u@h/d", "NONE")

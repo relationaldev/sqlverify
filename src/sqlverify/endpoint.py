@@ -66,16 +66,40 @@ def check_time_zone(zone: str) -> str:
     return z
 
 
+_SECRET = re.compile(r"(?i)(?:password|passwd|pwd|secret)\s*=\s*[^\s&;$]")
+_LOGIN = re.compile(r"[^\s:@]+:[^\s@]+@[^\s@]|[^\s/@]+/[^\s/@]+@(?://|[\w.\-]+:\d)")
+
+
+def holds_password(value: str) -> bool:
+    """Whether a text that is no database URL's place holds what looks like a password: USER:PASSWORD@HOST in any URL,
+    USER/PASSWORD@//HOST, password=..."""
+    return bool(_LOGIN.search(value) or _SECRET.search(value) or _SECRET.search(urllib.parse.unquote(value)))
+
+
 def parse(url: str, password_env: str) -> Endpoint:
-    u = urllib.parse.urlsplit(url)
+    # no message shows the URL or a part of it that could hold a password
+    form = "; the URL is written %s://USER@HOST:PORT/DATABASE, and the password is read from the environment " \
+           "variable %s"
+    try:
+        u = urllib.parse.urlsplit(url)
+        port = u.port
+    except ValueError:  # its text quotes the part it refuses
+        raise ValueError("the URL cannot be read (its host or its port is not one)" +
+                         form % ("postgresql", password_env)) from None
     if u.scheme not in SCHEMES:
-        raise ValueError("unknown engine in %r; use one of %s" % (url, ", ".join(sorted(SCHEMES))))
+        named = " %r" % u.scheme if u.scheme and url[len(u.scheme):].startswith("://") else ""
+        raise ValueError("unknown engine%s; use one of %s%s" % (named, ", ".join(sorted(SCHEMES)),
+                                                                form % ("postgresql", password_env)))
     engine = SCHEMES[u.scheme]
     q = urllib.parse.parse_qs(u.query)
     schemas = [s for part in q.get("schema", []) for s in part.split(",") if s]
     password = urllib.parse.unquote(u.password) if u.password else os.environ.get(password_env, "")
     if not u.username:
-        raise ValueError("the URL %r names no user" % url.split("@")[-1])
-    return Endpoint(engine=engine, host=u.hostname or "127.0.0.1", port=u.port or DEFAULT_PORTS[engine],
+        raise ValueError("the URL names no user" + form % (u.scheme, password_env))
+    parts = [urllib.parse.unquote(x or "") for x in (u.username, u.hostname, u.path)] + schemas
+    if any(_SECRET.search(x) for x in parts) or re.search("[:/]", parts[0]):  # they are shown in the reports
+        raise ValueError("a password stands in the user, host, database or schema of the URL" +
+                         form % (u.scheme, password_env))
+    return Endpoint(engine=engine, host=u.hostname or "127.0.0.1", port=port or DEFAULT_PORTS[engine],
                     user=urllib.parse.unquote(u.username), password=password,
                     database=urllib.parse.unquote(u.path.lstrip("/")), schemas=schemas)

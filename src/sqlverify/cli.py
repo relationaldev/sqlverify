@@ -3,25 +3,79 @@
 Exit codes: 0 nothing differs that is not accepted (under the tolerance rules in force); 1 something differs
 (DIFFERENT, SHAPE or ERROR ON ONE SIDE) and no entry of the acceptance file accepts it (with --exit-on-new: and it is
 new or changed since the previous report); 2 the run could not be made (a connection failed, an argument or a file
-is wrong, an unexpected error)."""
+is wrong, one and the same database on both sides, an unexpected error) or it compared nothing."""
 from __future__ import annotations
 
 import argparse
 import logging
 import os
+import re
 import sys
 import traceback
+import urllib.parse
+from typing import Any, NoReturn
 
 from . import __version__, acceptance, history, naming, report, signoff
-from .endpoint import check_time_zone, parse
+from .endpoint import check_time_zone, holds_password, parse
 from .runner import CannotRun, Settings, run
 
 EFFECTS_MAX_ROWS = 100_000
 OBJECTS = ("views", "functions", "procedures", "triggers")
 
 
+class Parser(argparse.ArgumentParser):
+    """An ArgumentParser whose messages never show a value given: a password typed in the wrong place, or behind a
+    misspelled option, would be on the screen and in the logs of whatever ran the tool."""
+    given: list = []
+
+    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+        self.given = [str(x) for x in (sys.argv[1:] if args is None else args)]
+        return super().parse_known_args(args, namespace)
+
+    def error(self, message: str) -> NoReturn:
+        head = "unrecognized arguments: "
+        if message.startswith(head):
+            names, before = [], ""
+            for x in message[len(head):].split(" "):
+                name = x.split("=")[0]
+                option = bool(re.fullmatch(r"--?[a-z]+(-[a-z]+)*", name)) and not before
+                names += [name] if option else []
+                before = name if option and "=" not in x else ""
+            message = head + (", ".join(names) or "a value without an option") + " (values are not shown)"
+        else:
+            values = {v for x in self.given for v in ([x.split("=", 1)[1]] if x.startswith("-") and "=" in x else
+                                                      [] if x.startswith("--") else [x]) if v}
+            for v in sorted(values, key=len, reverse=True):
+                for shown in (repr(v), "=" + v):
+                    message = message.replace(shown, "(value not shown)")
+        super().error(message)
+
+
+def refuse_passwords(a: argparse.Namespace) -> None:
+    """A password in the value of any option but --source and --target is refused before anything is done: the values
+    of the options are printed, stored in the reports and used as file names. Raises ValueError."""
+    for name, value in vars(a).items():
+        for v in value if isinstance(value, list) else [value]:
+            if name not in ("source", "target") and isinstance(v, str) and holds_password(v):
+                raise ValueError("the value of --%s looks like it holds a password; passwords are read from the "
+                                 "environment only (--source-password-env, --target-password-env); nothing was run" %
+                                 name.replace("_", "-"))
+
+
+def without_passwords(text: str, a: argparse.Namespace) -> str:
+    """A message or a trace with the run's passwords taken out, whoever wrote it (a driver, a library)."""
+    known = {os.environ.get(x, "") for x in (a.source_password_env, a.target_password_env)}
+    for url in (a.source, a.target):
+        text = text.replace(url, "(URL not shown)")
+        m = re.search(r":([^@]*)@", url.split("://", 1)[-1])
+        known |= {m.group(1), urllib.parse.unquote(m.group(1))} if m else set()
+    for p in sorted((x for x in known if len(x) > 2), key=len, reverse=True):
+        text = text.replace(p, "(password not shown)")
+    return text
+
+
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = Parser(
         prog="sqlverify", description="Run the views and functions that exist under the same name in two databases "
         "on both, over the same rows, and report one verdict per object.")
     ap.add_argument("--source", required=True, help="the database migrated from, e.g. oracle://USER@HOST:1521/SERVICE")
@@ -227,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(message)s")
     try:
+        refuse_passwords(a)
         door = effects_door(a)
     except ValueError as e:
         print("sqlverify: %s" % e, file=sys.stderr)
@@ -253,11 +308,11 @@ def main(argv: list[str] | None = None) -> int:
                      **so)
         res = run(src, tgt, s)
     except (CannotRun, ValueError) as e:
-        print("sqlverify: could not run: %s" % e, file=sys.stderr)
+        print("sqlverify: could not run: %s" % without_passwords(str(e), a), file=sys.stderr)
         return 2
     except Exception as e:  # an unexpected fault: reported with its trace, exit code 2
-        print("sqlverify: could not run (unexpected error): %s" % e, file=sys.stderr)
-        traceback.print_exc()
+        print("sqlverify: could not run (unexpected error): %s\n%s" % (
+            without_passwords(str(e), a), without_passwords(traceback.format_exc(), a)), file=sys.stderr)
         return 2
     for e in (res.get("mapping") or {}).get("entries", []):  # an entry that matches nothing is never ignored
         if e["status"] != "applied":
