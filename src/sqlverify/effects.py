@@ -164,6 +164,7 @@ class Reacher:
         # the units of this side and which a text calls (`sources.Units`: a name in call position)
         self.units = Units(cat, eng.engine)
         self._own = ""  # the key of the routine whose texts are read (`texts`)
+        self._kept: dict[tuple, Any] = {}  # what one text says, read once: many routines reach the same texts
         # PostgreSQL: the views whose reading moves a sequence or acts outside (Oracle: the resolver knows them)
         self.bad_views = views_that_run(cat) if eng.engine == "postgres" else {}
         self.triggers: dict[tuple, list] = collections.defaultdict(list)
@@ -195,13 +196,27 @@ class Reacher:
         while i < len(out):
             lab0 = out[i][0]
             k = self._own if lab0 == "its own text" else lab0[5:].lower() if lab0.startswith("unit ") else ""
-            for w in sorted(self.units.calls(out[i][1], k)):
+            if ("calls", k, out[i][1]) not in self._kept:
+                self._kept["calls", k, out[i][1]] = sorted(self.units.calls(out[i][1], k))
+            for w in self._kept["calls", k, out[i][1]]:
                 lab = "unit " + w.upper()
                 if lab not in seen:
                     seen.add(lab)
                     out.append((lab, self.units.texts[w]))
             i += 1
         return out
+
+    def _says(self, t: str) -> tuple[list, bool, list, list, list]:
+        """What a text says by itself, whoever reaches it: the reasons it is never called, whether it changes data, the
+        views it names whose reading runs code that must not run, the catalogs it reads, the names it writes."""
+        if ("says", t) not in self._kept:
+            eng = self.eng.engine
+            self._kept["says", t] = (
+                list(writes.forbidden(t, eng)) + (self.resolver.reasons(t) if self.resolver is not None else []),
+                any(x in CHANGE_WORDS for x in direct_reasons(t, eng)),
+                sorted(set(self.bad_views) & words(t, eng)) if self.bad_views else [],
+                list(catalogs_named(t, eng)), list(writes.written(t, eng)))
+        return self._kept["says", t]
 
     def resolve(self, name: str, own_schema: str) -> tuple[str, Any]:
         """('table', key), ('view', key) or ('?', why) for a name a text writes."""
@@ -249,22 +264,24 @@ class Reacher:
             trig_table = ""
             if label.startswith("trigger "):
                 trig_table = label.split(" on ")[-1]
-            for r in writes.forbidden(t, self.eng.engine):
-                forbidden.append("%s (%s)" % (r, label))
-            if self.resolver is not None:
-                for r in self.resolver.reasons(t) + self._unread(label, t, name, start):
-                    forbidden.append("%s (%s)" % (r, label))
-            if any(x in CHANGE_WORDS for x in direct_reasons(t, self.eng.engine)):
-                changes = True
-            for w in sorted(set(self.bad_views) & words(t, self.eng.engine)) if self.bad_views else []:
+            says, changing, bad, cats, written = self._says(t)
+            changes = changes or changing
+            own_text = label == "its own text"
+            key = ("of", label, trig_table, self.session_by_nature, t)
+            if own_text or key not in self._kept:
+                self._kept[key] = (
+                    self._unread(label, t, name, start) if self.resolver is not None else [],
+                    writes.fed_by_nature(t, trig_table, out_params if own_text else None, self.session_by_nature,
+                                         self.eng.engine))
+            unread, fed = self._kept[key]
+            forbidden += ["%s (%s)" % (r, label) for r in says + unread]
+            for w in bad:
                 changes = True
                 if re.search("outside the call|dynamic SQL|unknown", self.bad_views[w]):
                     forbidden.append("%s (%s)" % (self.bad_views[w], label))
-            catalogs += ["%s (%s)" % (x, label) for x in catalogs_named(t, self.eng.engine)]
-            fed = writes.fed_by_nature(t, trig_table, out_params if label == "its own text" else None,
-                                       self.session_by_nature, self.eng.engine)
+            catalogs += ["%s (%s)" % (x, label) for x in cats]
             new_tables: list[tuple] = []
-            for nm in writes.written(t, self.eng.engine):
+            for nm in written:
                 what, k = self.resolve(nm, own_schema)
                 if what == "table":
                     new_tables.append(k)
@@ -293,7 +310,6 @@ class Reacher:
                 nature[""] |= fed[""]
             # a write fires the table's triggers, and a foreign key with an action changes the referring tables
             frontier = list(new_tables)
-            own_text = label == "its own text"
             while frontier:
                 k = frontier.pop()
                 if k in tables:

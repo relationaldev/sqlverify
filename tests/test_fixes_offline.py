@@ -562,7 +562,8 @@ def _tcat(units: dict, views: dict | None = None, **outside: list) -> Catalog:
     cat.outside_routines = {"upper": [("pg_catalog", "")], "count": [("pg_catalog", "")], "pg_notify": [("pg_catalog", "")],
                             "set_config": [("pg_catalog", "")], "format": [("pg_catalog", "")], "digest": [("ext", "pgcrypto")],
                             "crypt_new": [("ext", "pgcrypto")], "helper": [("util", "")], "log_it": [("util", "")],
-                            "quiet": [("pg_catalog", "")], "loud": [("pg_catalog", "")], **outside}
+                            "quiet": [("pg_catalog", "")], "loud": [("pg_catalog", "")],
+                            "currval": [("pg_catalog", "")], **outside}
     cat.steady_routines = {("pg_catalog", "upper"), ("ext", "digest"), ("pg_catalog", "quiet")}
     return cat
 
@@ -575,7 +576,7 @@ def _tcat(units: dict, views: dict | None = None, **outside: list) -> Catalog:
     ("loud(1)", "calls loud, a PostgreSQL-supplied routine that is not on the list"),
     ("nächste(1)", "calls nächste, which is no routine of the database"),
     ("util.nächste(1)", "calls util.nächste, which is no routine of the database"),
-    ("upper('x')", ""), ("ext.digest('x', 'y')", ""), ("quiet(1)", ""), ("pg_notify('a', 'b')", ""),
+    ("upper('x')", ""), ("ext.digest('x', 'y')", ""), ("quiet(1)", ""), ("currval('s')", ""), ("pg_notify('a', 'b')", ""),
     ("set_config('a.b', 'c', false)", ""), ("ok(1)", ""), ("numeric(1)", ""), ("app.t(1)", "")])
 def test_what_the_target_does_not_show_leaves_the_function_out(call: str, why: str) -> None:
     cat = _tcat({"f": "BEGIN PERFORM %s; RETURN 1; END" % call, "ok": "SELECT 1", "g": "SELECT f(1)"},

@@ -184,7 +184,7 @@ KEYWORDS = frozenset((
     "old omit on only operator option options or order ordinality others out outer over overlaps overlay overriding "
     "owned owner parallel parameter parser partial partition passing password path period placing plan plans policy "
     "position preceding precision prepare prepared preserve primary prior privileges procedural procedure procedures "
-    "program publication quote quotes range read real reassign recursive ref references referencing refresh reindex "
+    "program publication quote quotes range read real reassign recheck recursive ref references referencing refresh reindex "
     "relative release rename repeatable replace replica reset respect restart restrict return returning returns revoke "
     "right role rollback rollup routine routines row rows rule savepoint scalar schema schemas scroll search second "
     "security select sequence sequences serializable server session session_user set setof sets share show similar "
@@ -203,6 +203,10 @@ _BEFORE = re.compile(r'("|\)|(?:[\w$]|[^\x00-\x7f])+)\s*$')
 _NOTIFY = re.compile(r"(?<![\w$])notify\s+[a-z_\"]")
 # what a rolled-back transaction does not undo, among the PostgreSQL-supplied routines with a reason of their own
 _NOT_UNDONE = re.compile(r"pg_stat_|setseed")
+# volatile by the catalog, on no list for a source, and only reading: a target's routine may call them
+_READS = frozenset("bernoulli currval lastval pg_blocking_pids pg_database_size pg_indexes_size pg_is_in_recovery "
+                   "pg_partition_ancestors pg_partition_tree pg_relation_size pg_sequence_last_value pg_table_size "
+                   "pg_tablespace_size pg_total_relation_size pg_xact_status system txid_status".split())
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
                           r"reset\s+[a-z_\"]|discard\s+[a-z]|load\s+'')")
@@ -314,7 +318,8 @@ class Resolver:
         if self.target:
             if name in NAMED and not _NOT_UNDONE.match(name):
                 return ""
-            hits = [h for h in hits if (h[0], name) not in self.steady]
+            hits = [h for h in hits if (h[0], name) not in self.steady and not (h == ("pg_catalog", "") and
+                                                                                name in _READS)]
             if not hits:
                 return ""
         why = self._off_the_lists(name, hits)

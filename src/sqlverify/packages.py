@@ -448,6 +448,7 @@ class ClockReach:
         self.models = {k: model(pk) for k, pk in scat.packages.items()}
         self.reach = Reach(scat, self.models, {s.lower() for s in other_schemas})
         self.direct: dict = {}
+        self.named: dict = {}  # node -> the package variables and the views its text names, read once
         self.vnames: dict[str, list] = collections.defaultdict(list)
         for k in scat.views:
             self.vnames[k[1]].append(k)
@@ -461,6 +462,11 @@ class ClockReach:
 
     def _reads(self, n: tuple) -> set:
         """The package variables a node's text names, as PACKAGE.VARIABLE."""
+        if ("reads", n) not in self.named:
+            self.named["reads", n] = self._read_of(n)
+        return self.named["reads", n]
+
+    def _read_of(self, n: tuple) -> set:
         if n[0] in ("own", "r") and n[1] is not None:
             return set(self.reach.fact(n)[3])
         out = set()
@@ -472,7 +478,9 @@ class ClockReach:
         return out
 
     def _views_named(self, n: tuple) -> list:
-        return [k for w in words(self.reach.node_text(n)) for k in self.vnames.get(w, ())]
+        if ("views", n) not in self.named:
+            self.named["views", n] = [k for w in words(self.reach.node_text(n)) for k in self.vnames.get(w, ())]
+        return self.named["views", n]
 
     def walk(self, start: tuple, whole_start: bool = False,
              skip: frozenset = frozenset()) -> tuple[list[str], list[str]]:

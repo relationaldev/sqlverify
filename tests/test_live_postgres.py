@@ -481,10 +481,13 @@ def test_what_is_not_read_on_the_target_is_not_called(pg, other, tmp_path, extra
     objs = {o["name"]: o["verdict_text"] for o in res["objects"]}
     assert set(READ) | {"v_ok"} <= set(objs) and code == 0, (objs, left)
     for n, (_, why) in NOT_READ.items():
-        assert n not in objs and why in left[n], (n, objs.get(n), left.get(n))
+        if extra and why == "a sequence":  # compared by its effects, as documented; the report tells the move
+            assert n in objs and [m["sequence"] for m in res["effects"]["sequences_moved"]] == ["sqlverify_t.s"], res
+        else:
+            assert n not in objs and why in left[n], (n, objs.get(n), left.get(n))
     assert "calls sqlverify_u.log_it" in left["v"] and "on the target" in left["v"]
     assert other.run("SELECT count(*) FROM sqlverify_u.l").rows == [[0]]
-    assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[False]]
+    assert other.run("SELECT is_called FROM sqlverify_t.s").rows == [[bool(extra)]]
 
 
 def test_the_words_of_the_grammar_are_those_of_the_server(pg):
