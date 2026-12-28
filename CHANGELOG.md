@@ -14,8 +14,9 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   shows the texts.
 - Oracle: private synonyms, packages that call each other in a circle, the first use of a package (its initialisation
   part and the initial values of its variables), the methods of object types, virtual columns, and the views a
-  function reads are followed. A view whose reading runs code that commits on its own, moves a sequence, runs dynamic
-  SQL, acts outside the database or cannot be read is itself not read.
+  function reads are followed. A view, or a table with a virtual column or a column of an object type, whose reading
+  runs code that commits on its own, moves a sequence, runs dynamic SQL, acts outside the database or cannot be read
+  is itself not read.
 - Oracle: `OPEN cursor FOR` a text, SQL macros and `DBMS_SQL` through a synonym are dynamic SQL; code in C, Java or
   JavaScript, operators, and requests through `HTTPURITYPE` are not called.
 - PostgreSQL: `EXECUTE(...)` without a blank is dynamic SQL; `COPY` to or from a file or a program of the server,

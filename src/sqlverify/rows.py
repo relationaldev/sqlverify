@@ -60,6 +60,15 @@ def _columns(st: Table, tt: Table) -> tuple[list[Column], list[Column], str]:
     return [smap[c] for c in common], [tmap[c] for c in common], note
 
 
+def _not_read(src: Engine, scat: Catalog, key: tuple) -> str:
+    """Why a table of an Oracle source is not read: a column of it runs code that must not run ('' otherwise)."""
+    if src.engine != "oracle":
+        return ""
+    from .packages import views_that_run
+    why = views_that_run(scat).get(key[1], "")
+    return "not read: %s" % why.split(", which ", 1)[-1] if why else ""
+
+
 def checksum(eng: Engine, t: Table, cols: list[Column], as_text: set[str]) -> tuple[int, str]:
     sql = eng.select_columns(t.schema, t.name, cols, as_text)
     total, n = 0, 0
@@ -98,6 +107,10 @@ def verify_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pa
         if note:
             ts.status = "columns differ"
             continue
+        ts.note = _not_read(src, scat, sk)
+        if ts.note:
+            ts.status = "read failed"
+            continue
         s_txt, t_txt = _as_text(sc, tc)
         try:
             a = checksum(src, st, sc, s_txt)
@@ -127,6 +140,10 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
         sc, tc, note = _columns(st, tt)
         if note:
             out[m] = TableState(m, sk, tk, status="columns differ", note=note)
+            continue
+        note = _not_read(src, scat, sk)
+        if note:
+            out[m] = TableState(m, sk, tk, status="read failed", note=note)
             continue
         tc_stored = [(s, t) for s, t in zip(sc, tc) if not t.computed]
         plan.append((m, st, tt, [s for s, _ in tc_stored], [t for _, t in tc_stored]))

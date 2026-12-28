@@ -455,3 +455,33 @@ def test_a_circle_of_packages_leaves_every_member_out() -> None:
     cat.units["a_first"] = "FUNCTION a_first(p NUMBER) RETURN NUMBER IS BEGIN RETURN pa.g(p); END;"
     for name in ("a_first", "c_first"):
         assert any("COMMIT" in r for r in _reasons_of(cat, name)), name
+
+
+def test_a_table_whose_column_runs_what_must_not_run_is_not_read() -> None:
+    from sqlverify import rows
+    from sqlverify.engines.base import Column, Table
+    from sqlverify.match import pair
+    texts = {"W": "FUNCTION w(p NUMBER) RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN COMMIT; RETURN p; END;",
+             "H": "FUNCTION h(p NUMBER) RETURN NUMBER IS BEGIN RETURN p; END;"}
+    refs = {("T_W", "TABLE"): [("W", "FUNCTION")], ("T_H", "TABLE"): [("H", "FUNCTION")], ("W", "FUNCTION"): [],
+            ("H", "FUNCTION"): []}
+    cat = _seen(texts, refs, {"W": ["FUNCTION"], "H": ["FUNCTION"], "T_W": ["TABLE"], "T_H": ["TABLE"]}, own=True)
+    tcat = Catalog(schemas=["app"])
+    for c in (cat, tcat):
+        for n in ("t_w", "t_h"):
+            c.tables[("app", n)] = Table("APP", n, [Column("v", "numeric")])
+
+    class Eng:
+        engine = "oracle"
+        read: list = []
+
+        def select_columns(self, schema: str, name: str, cols: list, as_text: set) -> str:
+            return name
+
+        def stream(self, sql: str) -> list:
+            self.read.append(sql)
+            return [[1]]
+    eng = Eng()
+    got = rows.verify_tables(eng, eng, cat, tcat, pair(cat.tables, tcat.tables, ["app"], ["app"]))
+    assert got["t_w"].status == "read failed" and "autonomous transaction" in got["t_w"].note
+    assert got["t_h"].status == "identical" and set(eng.read) == {"t_h"}

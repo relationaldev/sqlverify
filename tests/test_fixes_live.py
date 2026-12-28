@@ -215,6 +215,8 @@ HC_LOG = "PROCEDURE hc_log(p VARCHAR2) IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN I
 HC_TEXTS = [
     "TABLE hc_t (id NUMBER(9) PRIMARY KEY, amt NUMBER(10,2))", "TABLE hc_l (who VARCHAR2(40))", HC_LOG,
     "FUNCTION hc_w(p VARCHAR2) RETURN NUMBER IS BEGIN hc_log(p); RETURN 0; END;",
+    "FUNCTION hc_d(p NUMBER) RETURN NUMBER DETERMINISTIC IS BEGIN hc_log('column'); RETURN p; END;",
+    "TABLE hc_tv (id NUMBER(9) PRIMARY KEY, v NUMBER GENERATED ALWAYS AS (hc_d(id)) VIRTUAL)",
     "VIEW hc_v AS SELECT id, amt + hc_w('view') amt FROM hc_t", "VIEW hc_vok AS SELECT id, amt FROM hc_t",
     "SYNONYM hc_syn FOR hc_log",
     "PACKAGE hc_init AS c CONSTANT NUMBER := 0; v NUMBER := 0; END;",
@@ -242,7 +244,7 @@ def _hc_drop() -> None:
     for typ, name in [("FUNCTION", n) for n in HC_FUNCTIONS] + [
             ("VIEW", "hc_v"), ("VIEW", "hc_vok"), ("PACKAGE", "hc_init"), ("PACKAGE", "hc_spec"), ("TYPE", "hc_ty"),
             ("TYPE", "hc_tab"), ("SYNONYM", "hc_syn"), ("FUNCTION", "hc_w"), ("PROCEDURE", "hc_log"),
-            ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
+            ("TABLE", "hc_tv"), ("FUNCTION", "hc_d"), ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
         try:
             _oracle(["DROP %s %s%s" % (typ, name, " PURGE" if typ == "TABLE" else "")])
         except oracledb.DatabaseError:
@@ -256,14 +258,15 @@ def hidden(estate: str) -> str:
     _hc_drop()
     _oracle(["CREATE " + t for t in HC_TEXTS] +
             ["CREATE FUNCTION %s(p NUMBER) RETURN NUMBER IS %s" % f for f in HC_FUNCTIONS.items()] +
-            ["INSERT INTO hc_t VALUES (1, 1.5)", "COMMIT"])
+            ["INSERT INTO hc_t VALUES (1, 1.5)", "INSERT INTO hc_tv (id) VALUES (1)", "COMMIT"])
     assert _oracle(["SELECT object_name FROM user_objects WHERE status <> 'VALID' AND object_name LIKE 'HC%'"]) == [[]]
     if READER:
         user = parse(READER, "NONE").user
-        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_v", "hc_vok")] +
+        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_tv", "hc_v", "hc_vok")] +
                 ["GRANT EXECUTE ON %s TO %s" % (n, user) for n in list(HC_FUNCTIONS) + ["hc_tab"]])
     eng = connect(parse(estate, "SQLVERIFY_TEST_PG_PASSWORD"))
     for st in ["CREATE TABLE app.hc_t (id int PRIMARY KEY, amt numeric(10,2))", "INSERT INTO app.hc_t VALUES (1, 1.5)",
+               "CREATE TABLE app.hc_tv (id int PRIMARY KEY, v numeric)", "INSERT INTO app.hc_tv VALUES (1, 1)",
                "CREATE TABLE app.hc_l (who varchar(40))", "CREATE VIEW app.hc_v AS SELECT id, amt FROM app.hc_t",
                "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t"] + \
             ["CREATE FUNCTION app.%s(p numeric) RETURNS numeric LANGUAGE sql AS 'SELECT p'" % n for n in HC_FUNCTIONS]:
@@ -288,6 +291,8 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
     objs = {o["name"]: o["verdict"] for o in res["objects"]}
     left = {x["name"]: x["reason"] for x in res["left_out"]}
     assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED, (objs, left)
+    states = {t["table"]: t for t in res["rows"]["tables"]}
+    assert states["hc_t"]["status"] == "identical" and "must not run" in states["hc_tv"]["note"]
     assert objs["hc_vok"] == "SAME ON n" and "must not run" in left["hc_v"] and code == 0
     word = "autonomous transaction" if who == "owner" else "whose text this account cannot see"
     assert word in left["hc_helper"] and "dynamic SQL" in left["hc_cursor"], left

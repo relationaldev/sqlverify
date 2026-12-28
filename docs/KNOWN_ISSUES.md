@@ -70,10 +70,11 @@ With default options:
   functions, procedures, package bodies, types, views, tables, operators and synonyms. **Repaired in 0.4.1.**
 - **More code that was not seen** (added 2026-12-28). On Oracle: comment signs inside comments (`--/*` ... `--*/`),
   private synonyms of the application's own code, packages that call each other in a circle, the initialisation of a
-  package that is only used for a variable, the methods of object types, virtual columns, SQL macros, `DBMS_SQL`
-  through a synonym, code in C, Java or JavaScript, `HTTPURITYPE`. On a PostgreSQL target: `EXECUTE(...)` without a
-  blank, `COPY` to or from a file or a program, quoted names of routines (`"setval"(...)`), functions written with
-  `BEGIN ATOMIC` or `RETURN`, functions that read a view that moves a sequence. **Repaired in 0.4.1.**
+  package that is only used for a variable, the methods of object types, virtual columns (also when the tool itself
+  reads the table), SQL macros, `DBMS_SQL` through a synonym, code in C, Java or JavaScript, `HTTPURITYPE`. On a
+  PostgreSQL target: `EXECUTE(...)` without a blank, `COPY` to or from a file or a program, quoted names of routines
+  (`"setval"(...)`), functions written with `BEGIN ATOMIC` or `RETURN`, functions that read a view that moves a
+  sequence. **Repaired in 0.4.1.**
 - **Oracle: a trigger `AFTER SERVERERROR` fires for errors the tool causes** (added 2026-12-28). A function is also
   called with values that make it fail. When the database or the schema has such a trigger, it runs for each of these
   errors, and what it writes stays. Before a run, look into `DBA_TRIGGERS` for the event `ERROR`, and disable such
@@ -85,7 +86,8 @@ With default options:
   table, as it does for every other reader. The tool does not look for such policies.
 - **PostgreSQL target: code reached without a call by its name is not seen** (added 2026-12-28): through an operator, a
   cast, a domain's check, an aggregate, a parameter's default, `(row).function`, a name written `U&"..."`, or SQL
-  given as text to `query_to_xml`. What it writes is rolled back; a sequence it moves stays moved.
+  given as text to `query_to_xml`. What it writes is rolled back; a sequence it moves stays moved. On Oracle: a view
+  read through the text of an XQuery (`fn:collection("oradb:/...")`) is not seen.
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it

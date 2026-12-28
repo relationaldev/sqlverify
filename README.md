@@ -877,8 +877,8 @@ named, when it reaches (directly or through any routine it reaches, in a package
 - anything else the account cannot see, by `ALL_DEPENDENCIES` and by the names in the text: a function, procedure,
   view, type or table, or what a synonym leads to;
 - a view, or a table with a virtual column or a column of an object type, whose reading runs code that commits on its
-  own, moves a sequence, runs dynamic SQL, acts outside the call or cannot be read (such a view is not read itself
-  either);
+  own, moves a sequence, runs dynamic SQL, acts outside the call or cannot be read (such a view or table is not read
+  itself either);
 - code in another language (C, Java, JavaScript), an operator, or a request through `HTTPURITYPE` or `URIFACTORY`.
 
 Oracle packages that act outside the call (`DBMS_SCHEDULER`, `DBMS_JOB`, `UTL_FILE`, `UTL_HTTP`, `DBMS_PIPE` and the

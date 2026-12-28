@@ -478,6 +478,14 @@ class OracleEngine(Engine):
         _need(r)
         for own, name, typ, st in r.rows:
             un.objects.setdefault((own, name), {})[typ] = st
+        # the code a virtual column calls has no row in ALL_DEPENDENCIES; its expression names it as "OWNER"."NAME"(
+        r = self.run("SELECT owner, table_name, data_default FROM all_tab_cols WHERE owner IN %s AND virtual_column = "
+                     "'YES' AND user_generated = 'YES'" % sin)
+        _need(r)
+        for own, name, text in r.rows:
+            for to in re.findall(r'"([^"]+)"\."([^"]+)"(?=\s*[(.])', text or ""):
+                typ = [t for t in ("PACKAGE", "TYPE") if t in un.objects.get(to, {})] or ["FUNCTION"]
+                un.refs.setdefault((own, name, "TABLE"), []).append((*to, typ[0], ""))
         # the synonyms the code names (one may lead to another), and what each leads to
         todo = {x[1] for rs in un.refs.values() for x in rs if x[2] == "SYNONYM" and x[0] not in un.maintained}
         done: set = set()
