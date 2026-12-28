@@ -69,8 +69,8 @@ What it is and what it is not:
   transaction that is rolled back. Without the two statements the option stops the run (exit code 2) before anything
   connects. A routine is not called when the tool finds in what it reaches that it could end or leave that transaction
   (COMMIT, ROLLBACK, an autonomous transaction, DDL), run dynamic SQL or act outside the database; after every call the
-  tool checks that its transaction is still the one in force and stops the whole run (exit code 2) if it is not. What a rollback does not undo, sequences, moves: the
-  report lists every sequence that moved. See Procedures and functions that change data, and Triggers, below.
+  tool checks that its transaction is still the one in force and stops the whole run (exit code 2) if it is not. What a
+  rollback does not undo, sequences, moves: the report lists every sequence that moved and that the account may see. See Procedures and functions that change data, and Triggers, below.
 
 A sample report, from the Quickstart below, is in
 [`docs/sample-report/`](https://github.com/relationaldev/sqlverify/blob/main/docs/sample-report/report.md). How the tool
@@ -1258,8 +1258,8 @@ although its text was read as not doing so), the whole run stops at once with ex
 the side, and the sequences that moved so far: the damage is that one call. The tests force such a call on each
 engine (`tests/test_effects_live.py`).
 
-A rollback does not move a sequence back. The report lists every sequence that moved during the run, with the
-routines whose calls moved it (`effects.sequences_moved` in `report.json`, the section Sequences that moved in
+A rollback does not move a sequence back. The report lists every sequence that moved during the run and that the
+account may see, with the routines whose calls moved it (`effects.sequences_moved` in `report.json`, the section Sequences that moved in
 `report.md`): on PostgreSQL a sequence whose last value changed (`pg_sequences.last_value`, which no reading moves);
 on Oracle a sequence from which the tool's session took a value: its `CURRVAL`, read without taking a value, became
 defined or changed (`effects.sequence_moved`). Oracle's high-water mark `LAST_NUMBER`, which moves in steps of the
@@ -1515,8 +1515,8 @@ the reasons of the effects listed above), and then that reason is given, as for 
 (`dynamic SQL: ...`, `not called on a PostgreSQL source (default deny): ...`), not the shape of what it returns.
 Without it what is found to change data is not called, on either side; a function that changes data, whatever
 it returns, is listed as `changes data: source: INSERT; target: INSERT; compared by its effects only with
---compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given`. One whose texts give another reason gets that reason,
-with and without `--compare-effects`: DDL (`never called: ... DDL (its own text)`), dynamic SQL, the default deny (a
+--compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given`. One whose texts give another
+reason gets that reason, with and without `--compare-effects`: DDL (`never called: ... DDL (its own text)`), dynamic SQL, the default deny (a
 session-level advisory lock among them), a read of the catalog; `does not return a single value` is given only when
 nothing else keeps it from being compared. A function of one value whose own text both changes rows and runs DDL or
 holds `COMMIT` is listed without that option as `changes data: source: INSERT; COMMIT; DDL; ...`, and with them as
@@ -2469,7 +2469,8 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
   entry says it was read so, `read_by`); a value taken in that call itself, after the last reading, is seen only that
   way. A sequence whose `CURRVAL` the session may not read is judged by `LAST_NUMBER` too (and says so). A
   `LAST_NUMBER` that moves while `CURRVAL` does not (another session, or the cache aged out of the shared pool) is not
-  listed. Sequences of schemas that are not read are not looked at.
+  listed. Sequences of schemas that are not read are not looked at, and one that the account has no right on (Oracle
+  shows it none) is not listed, also when the default of a column moved it.
 - **Effects: the cost.** Each call runs four times (twice on each side), and each run reads every table the routine
   can write, after the call (and once before, for the first call). Tables of more than `--effects-max-rows` rows
   leave their writers out; a routine gets at most 112 calls (40 from the data and the fixed values, 12 from each of
