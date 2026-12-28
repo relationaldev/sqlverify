@@ -183,6 +183,7 @@ class Catalog:
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
+    unread: Any = None  # Oracle: builtins.Unread, what the code depends on and the account cannot read
     # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
     triggers: list = field(default_factory=list)  # [Trigger]
     facts: dict = field(default_factory=dict)  # table key -> TableFacts
@@ -224,10 +225,24 @@ class Engine:
         """Ask the engine to refuse writes in this session where it can; returns what was done."""
         return "no session-level read-only setting on this engine (every call is rolled back)"
 
+    # one row that names the database this session is in, the same from every address that leads to it ('' : not known)
+    identity_sql = ""
+
+    def same_database(self, other: "Engine") -> bool:
+        """Whether the session of `other` is in the same database as this one, whatever the two URLs say."""
+        if self.engine != other.engine or not self.identity_sql:
+            return False
+        a, b = self.run(self.identity_sql), other.run(self.identity_sql)
+        return a.ok and b.ok and bool(a.rows) and a.rows == b.rows
+
     # ---- running
     def run(self, sql: str) -> Result:
         """One statement in autocommit; the whole result fetched."""
         raise NotImplementedError
+
+    def read(self, sql: str) -> Result:
+        """One read of a view."""
+        return self.run(sql)
 
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
         """One statement inside a transaction that is rolled back right after the fetch."""

@@ -44,7 +44,7 @@ def _read(eng: Engine, v: View, desc: Result, other: Result) -> tuple[Result, st
     if other.ok and len(other.columns) == len(cols):
         as_text = {c.name for c, (_, ot) in zip(cols, other.columns) if type_family(ot) == "text"}
     sql = eng.select_columns(v.schema, v.name, cols, as_text)
-    return eng.run(sql), sql
+    return eng.read(sql), sql
 
 
 def _changed(a: list, b: list) -> bool:
@@ -70,14 +70,14 @@ def _undefined(eng: Engine, sql: str, first: Result, first_done: float | None = 
     the two whichever engine's clock is coarser."""
     probes = []
     _wait_past_a_second(first_done)
-    again = eng.run(sql)
+    again = eng.read(sql)
     if again.ok and _changed(first.rows, again.rows):
         return "result changed when run again on the same rows", [{"probe": "run again", "result": "changed"}], \
             again.rows
     probes.append({"probe": "run again", "result": "same" if again.ok else "failed: " + again.error[:120]})
     for label, before, suffix, after in eng.plan_variants():
         errs = [r.error for r in (eng.run(s) for s in before) if r.error]
-        r = eng.run(sql + suffix) if not errs else Result(error="; ".join(errs))
+        r = eng.read(sql + suffix) if not errs else Result(error="; ".join(errs))
         for s in after:
             eng.run(s)
         if not r.ok:
@@ -303,7 +303,7 @@ def _read_again_when_agreeing(src: Engine, tgt: Engine, ssql: str, tsql: str, s:
     again: dict[str, list | None] = {}
     for side, eng, sql, first, done in (("source", src, ssql, s, s_done), ("target", tgt, tsql, t, t_done)):
         _wait_past_a_second(done)
-        r = eng.run(sql)
+        r = eng.read(sql)
         changed = r.ok and _changed(first.rows, r.rows)
         probes[side] = [{"probe": "run again (the results agreed; the view's text reaches a clock or a random "
                                   "value)", "result": "changed" if changed else "same" if r.ok else

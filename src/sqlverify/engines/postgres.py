@@ -240,13 +240,21 @@ class PostgresEngine(Engine):
         conn = getattr(self, "conn", None)
         return conn is not None and not conn.closed and conn.info.transaction_status != pq.TransactionStatus.IDLE
 
-    def _read_only(self, sql: str) -> Result:
-        """One statement in a transaction declared READ ONLY, rolled back whatever happened."""
+    def read(self, sql: str) -> Result:
+        """One read of a view: as `run`, in a transaction that is rolled back on every side, so that what a function
+        the view calls writes does not stay."""
+        if getattr(self, "read_only", False) or self._in_transaction():
+            return self.run(sql)
+        return self._read_only(sql, False)
+
+    def _read_only(self, sql: str, declared: bool = True) -> Result:
+        """One statement in a transaction declared READ ONLY (not with declared False), rolled back whatever
+        happened."""
         if self.conn.closed or self.conn.broken:
             self.open()
         self.conn.autocommit = False
         try:
-            r = self._execute("SET TRANSACTION READ ONLY")
+            r = self._execute("SET TRANSACTION READ ONLY") if declared else Result()
             if r.ok:
                 r = self._execute(sql)
         finally:
@@ -284,8 +292,8 @@ class PostgresEngine(Engine):
         return self.run_rolled_back(sql, timeout_s, max_rows)
 
     def stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
-        """Rows through a cursor of the server. On a read-only session (a PostgreSQL source) the transaction is
-        declared READ ONLY and rolled back at the end; otherwise it is committed, as before."""
+        """Rows through a cursor of the server, in a transaction that is rolled back at the end; on a read-only
+        session (a PostgreSQL source) it is declared READ ONLY."""
         import psycopg
         ro = getattr(self, "read_only", False)
         with self.conn.transaction():
@@ -299,8 +307,7 @@ class PostgresEngine(Engine):
                     if types is None:
                         types = [self._type_of(d) for d in cur.description]
                     yield [pg_canon(v, t) for v, t in zip(row, types)]
-            if ro:
-                raise psycopg.Rollback()
+            raise psycopg.Rollback()
 
     def raw_stream(self, sql: str, batch: int = 5000) -> Iterator[list]:
         import psycopg
@@ -315,6 +322,27 @@ class PostgresEngine(Engine):
                     yield list(row)
             if ro:
                 raise psycopg.Rollback()
+
+    def same_database(self, other: Any) -> bool:
+        """A lock taken in this session's transaction, seen or not by the other session in its own database: servers
+        copied from one another have the same identifier, and one server has many addresses. A standby holds the
+        database of its primary, with another server's locks: there the identifiers decide."""
+        import secrets
+        if other.engine != self.engine:
+            return False
+        key = secrets.randbits(62)
+        with self.conn.transaction(force_rollback=True):
+            self.conn.execute("SELECT pg_advisory_xact_lock(%d)" % key)
+            r = other.run("SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = "
+                          "current_database() AND l.locktype = 'advisory' AND l.classid::bigint = %d AND "
+                          "l.objid::bigint = %d" % (key >> 32, key & 0xFFFFFFFF))
+        _need(r)
+        if r.rows[0][0]:
+            return True
+        ask = "SELECT (SELECT system_identifier FROM pg_control_system())::text, d.oid::bigint, " \
+              "pg_is_in_recovery() FROM pg_database d WHERE d.datname = current_database()"
+        a, b = self.run(ask), other.run(ask)
+        return a.ok and b.ok and a.rows[0][:2] == b.rows[0][:2] and bool(a.rows[0][2] or b.rows[0][2])
 
     # ---- names
     def default_schemas(self) -> list[str]:
@@ -387,8 +415,15 @@ class PostgresEngine(Engine):
             WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
+        # a routine written with BEGIN ATOMIC or RETURN (PostgreSQL 14 and later) holds no text in prosrc
+        rb = self.run("""SELECT p.oid::int, pg_get_function_sqlbody(p.oid) FROM pg_proc p JOIN pg_namespace n
+            ON n.oid = p.pronamespace WHERE n.nspname IN %s AND p.prosqlbody IS NOT NULL""" % sin)
+        if not rb.ok and "prosqlbody" not in rb.error and "pg_get_function_sqlbody" not in rb.error:
+            _need(rb)  # an older server has neither, and no such routine
+        bodies = dict(rb.rows) if rb.ok else {}
         for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes, conf, made in \
                 r.rows:
+            src = src or bodies.get(oid) or ""
             modes = list(modes or [])
             names = list(names or [])
             # proargtypes holds the IN, INOUT and VARIADIC parameters; proargnames and proargmodes hold all

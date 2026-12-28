@@ -372,6 +372,12 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
     t_schemas = _target_schemas(src, tgt, tgt_ep, s_schemas, s) if s_schemas else []
     if not s_schemas or not t_schemas:
         raise CannotRun("no schema with objects on the %s" % ("source" if not s_schemas else "target"))
+    both = sorted({x.lower() for x in s_schemas} & {x.lower() for x in t_schemas})
+    if both and tgt.same_database(src):  # before anything is read, called or copied
+        raise CannotRun("the source and the target are one and the same database, and the schema %s is read on both "
+                        "sides: every object would be compared with itself%s; nothing was run" % (
+                            ", ".join(both), ", and --copy-rows would empty the tables it copies from"
+                            if s.copy_rows else ""))
     t0 = time.time()
     scat = src.catalog(s_schemas)
     # a schema per package (Ora2Pg): the target's schemas named after a source package hold its functions; they are
@@ -527,6 +533,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
         s_clock_views = _clock_views(src, scat, s_other())
         t_clock_views = clock.reaching(tcat, tgt.engine)[0]
         v_deny = _view_denial(src, tgt, scat)
+        views_run = packages.views_that_run(scat) if src.engine == "oracle" else {}
         for m, (sk, tk) in sorted(vp.pairs.items()):
             if not _chosen("view", m, s, res):
                 continue
@@ -539,6 +546,11 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             if bad:
                 res["left_out"].append({"kind": "view", "name": m, "reason": "reads tables whose rows are not the "
                                         "same on both sides: %s" % ", ".join(bad[:10])})
+                continue
+            ran = views_run.get(sk[1])
+            if ran:
+                res["left_out"].append({"kind": "view", "name": m, "reason": "not read: reading it runs code on "
+                                        "the source that must not run: %s" % ran.split("must not run: ", 1)[-1]})
                 continue
             why = v_deny(sv.text) if v_deny is not None else []
             if why:

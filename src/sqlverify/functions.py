@@ -105,7 +105,7 @@ from .engines.base import Catalog, Engine, Function, Result, log
 from .kinds import is_integer_type, kind
 from .match import match_key, pair
 from .builtins import unit_reasons
-from .pg_builtins import unit_reasons as pg_unit_reasons
+from .pg_builtins import reads_views, unit_reasons as pg_unit_reasons
 from .sources import (MAX_LITERALS, Units, call_site_selects, clean, catalog_closure, closure, compared_constants,
                       search_literals, stem_names, strip_comments, words, wrappings, xml_parsed)
 from .plsql import package_constants, with_constants
@@ -430,7 +430,10 @@ def closures(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog) -> tuple[di
     PostgreSQL source of upgrade mode) the calls outside the application (default deny). A PostgreSQL unit holds every
     routine of its name in its schema, its overloads together."""
     extra = unit_reasons(scat) if src.engine == "oracle" else pg_unit_reasons(scat) if is_upgrade(src, tgt) else None
-    return closure(scat, src.engine, extra), closure(tcat, tgt.engine)
+    for n, rs in reads_views(scat, src.engine).items():
+        extra = extra or {}
+        extra[n] = extra.get(n, []) + rs
+    return closure(scat, src.engine, extra), closure(tcat, tgt.engine, reads_views(tcat, tgt.engine))
 
 
 NO_DOOR_TAIL = "compared by its effects only with --compare-effects and --source-is-a-copy, which were not given"

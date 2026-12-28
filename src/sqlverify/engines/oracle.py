@@ -303,6 +303,9 @@ class OracleEngine(Engine):
     def _in(self, schemas: list[str]) -> str:
         return "(%s)" % ", ".join(self.string_literal(s.upper() if s == s.lower() else s) for s in schemas)
 
+    identity_sql = "SELECT SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('USERENV', 'DB_UNIQUE_NAME'), " \
+                   "SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual"
+
     def catalog(self, schemas: list[str]) -> Catalog:
         schemas = [s.upper() if s == s.lower() else s for s in schemas]
         cat = Catalog(schemas=schemas)
@@ -354,13 +357,17 @@ class OracleEngine(Engine):
         _need(r)
         status = {(o, n, t): s for o, n, t, s in r.rows}
         r = self.run("SELECT owner, name, type, text FROM all_source WHERE owner IN %s AND type IN ('FUNCTION', "
-                     "'PROCEDURE', 'PACKAGE BODY', 'TRIGGER') ORDER BY owner, name, type, line" % sin)
+                     "'PROCEDURE', 'PACKAGE BODY', 'TYPE', 'TYPE BODY', 'TRIGGER') "
+                     "ORDER BY owner, name, type, line" % sin)
         _need(r)
         src: dict[tuple[str, str, str], list[str]] = {}
         for own, name, typ, text in r.rows:
             src.setdefault((own, name, typ), []).append(text or "")
         for (own, name, typ), lines in src.items():
-            cat.sources.append((name.lower(), typ, "".join(lines)))
+            if not typ.startswith("TYPE"):
+                cat.sources.append((name.lower(), typ, "".join(lines)))
+            elif (own, name, "TYPE BODY") not in src and not _METHODS.search("".join(lines)):
+                continue  # a type without methods holds no code
             if typ != "TRIGGER":
                 cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n" + "".join(lines)
         r = self.run("SELECT owner, object_name, NVL(overload, '0'), position, argument_name, data_type, in_out "
@@ -391,6 +398,7 @@ class OracleEngine(Engine):
                 cat.functions.append(fn)
         self._packages(cat, sin, src)
         self._outside(cat, sin)
+        self._unread(cat, sin, src)
         return cat
 
     def _outside(self, cat: Catalog, sin: str) -> None:
@@ -453,9 +461,65 @@ class OracleEngine(Engine):
                 sup.routines.setdefault(pkg.lower(), set()).add(proc.lower())
         sup.known = True
 
+    def _unread(self, cat: Catalog, sin: str, src: dict) -> None:
+        """What the code of the schemas read depends on and this account cannot read (`builtins.Unread`): an Oracle
+        account sees the text of a helper only when a grant shows it, but every row of ALL_DEPENDENCIES of a function
+        it may execute, also those that name an object it cannot see. Each query must succeed: without them nothing
+        would tell a helper that cannot be seen from no helper."""
+        from ..builtins import MAINTAINED, Unread
+        un = Unread(read={s.upper() for s in cat.schemas},
+                    maintained={u.upper() for u in (cat.supplied.users or MAINTAINED)})
+        r = self.run("SELECT owner, name, type, referenced_owner, referenced_name, referenced_type, "
+                     "referenced_link_name FROM all_dependencies WHERE owner IN %s" % sin)
+        _need(r)
+        for own, name, typ, rown, rname, rtyp, link in r.rows:
+            un.refs.setdefault((own, name, typ), []).append((rown or "", rname or "", rtyp or "", link or ""))
+        r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE owner IN %s" % sin)
+        _need(r)
+        for own, name, typ, st in r.rows:
+            un.objects.setdefault((own, name), {})[typ] = st
+        # the synonyms the code names (one may lead to another), and what each leads to
+        todo = {x[1] for rs in un.refs.values() for x in rs if x[2] == "SYNONYM" and x[0] not in un.maintained}
+        done: set = set()
+        while todo - done:
+            names = sorted(todo - done)
+            done |= todo
+            for i in range(0, len(names), 500):
+                nin = ", ".join(self.string_literal(n) for n in names[i:i + 500])
+                r = self.run("SELECT owner, synonym_name, table_owner, table_name, db_link FROM all_synonyms WHERE "
+                             "synonym_name IN (%s)" % nin)
+                _need(r)
+                for own, syn, town, tname, link in r.rows:
+                    un.synonyms[(own, syn)] = (town or "", tname or "", link or "")
+                far = sorted({un.synonyms[k][1] for k in un.synonyms if k[1] in names[i:i + 500]})
+                for j in range(0, len(far), 500):
+                    r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE object_name "
+                                 "IN (%s)" % ", ".join(self.string_literal(n) for n in far[j:j + 500]))
+                    _need(r)
+                    for own, name, typ, st in r.rows:
+                        un.objects.setdefault((own, name), {})[typ] = st
+            todo |= {t[1] for t in un.synonyms.values() if "SYNONYM" in un.objects.get((t[0], t[1]), {})}
+        r = self.run("SELECT owner, type_name, methods FROM all_types WHERE owner IS NOT NULL")
+        _need(r)
+        un.methods = {(own, name): _i(m) or 0 for own, name, m in r.rows}
+        # a body that is not seen is known not to exist in the account's own schema, and with DEBUG ANY PROCEDURE
+        r = self.run("SELECT USER FROM dual")
+        _need(r)
+        un.whole.add(r.rows[0][0])
+        r = self.run("SELECT COUNT(*) FROM session_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        if r.ok and _i(r.rows[0][0]):
+            un.whole |= un.read
+        r = self.run("SELECT schema FROM session_schema_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        if r.ok:  # a view of Oracle 23ai and later
+            un.whole |= {x[0] for x in r.rows}
+        un.texts = {k: "".join(v) for k, v in src.items()}
+        un.texts.update({(v.schema, v.name, "VIEW"): v.text for v in cat.views.values()})
+        cat.unread = un
+
     def _packages(self, cat: Catalog, sin: str, src: dict) -> None:
         """The packages of the schemas: texts, states, public routines and their arguments, all from the catalog
         (ALL_OBJECTS, ALL_SOURCE, ALL_PROCEDURES, ALL_ARGUMENTS), and the private synonyms (ALL_SYNONYMS)."""
+        from ..plsql import parse_spec
         r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE owner IN %s AND "
                      "object_type IN ('PACKAGE', 'PACKAGE BODY')" % sin)
         _need(r)
@@ -476,6 +540,10 @@ class OracleEngine(Engine):
         for pk in cat.packages.values():
             pk.spec = "".join(spec.get((pk.schema, pk.name), []))
             pk.body = "".join(src.get((pk.schema, pk.name, "PACKAGE BODY"), []))
+            # the initialisers of the specification's variables run on the package's first use, as the body's do
+            first = parse_spec(pk.spec).decl_text if pk.spec else ""
+            if first.strip():
+                cat.units[pk.name.lower()] = cat.units.get(pk.name.lower(), "") + "\n" + first
         r = self.run("SELECT owner, object_name, procedure_name, subprogram_id, overload, pipelined FROM "
                      "all_procedures WHERE owner IN %s AND object_type = 'PACKAGE' AND procedure_name IS NOT NULL "
                      "ORDER BY owner, object_name, subprogram_id" % sin)
@@ -1117,6 +1185,10 @@ def _i(x: Any) -> int | None:
     if isinstance(x, dict):
         return int(decimal.Decimal(x["dec"]))
     return int(x)
+
+
+# a type specification that declares methods, or takes them over from its supertype
+_METHODS = re.compile(r"(?i)\b(?:member|static|constructor|under)\b")
 
 
 def _need(r: Result) -> None:

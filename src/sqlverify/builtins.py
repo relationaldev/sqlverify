@@ -11,6 +11,8 @@ A function that reaches (directly or through any routine it reaches):
 - code of a schema that is not read, directly or through a synonym (its source is not read);
 - anything through a database link (NAME@LINK);
 - a wrapped unit, or a package whose body cannot be read;
+- anything the account that reads the catalog cannot see (`Unread`: a helper, a package body, a view, a type's methods,
+  what a synonym leads to), or a view whose reading runs such code (`packages.views_that_run`);
 is left out, with the routine and the package named. Leaving a function out is the safe choice: it is listed, never
 called.
 
@@ -88,6 +90,149 @@ class Supplied:
     routines: dict = field(default_factory=dict)  # Oracle-supplied package (lower) -> its routine names (lower)
 
 
+# what a unit may depend on without running code through it (a table's rows, a stored result, a name)
+_NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT")
+# code whose text no catalog view of the tool shows
+_NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "JAVA RESOURCE", "ASSEMBLY",
+             "MLE MODULE", "MLE ENVIRONMENT")
+_UNKNOWN = "what it does is unknown"
+
+
+@dataclass
+class Unread:
+    """What the code of the schemas read depends on, from ALL_DEPENDENCIES, and what of it the account can read (names
+    as Oracle holds them, in upper case unless quoted). Default deny: what cannot be seen is not taken for nothing."""
+    read: set = field(default_factory=set)  # the schemas read
+    maintained: set = field(default_factory=set)  # the users Oracle maintains
+    whole: set = field(default_factory=set)  # the schemas of which this account sees every object and text
+    refs: dict = field(default_factory=dict)  # (owner, name, type) -> [(owner, name, type, database link)]
+    objects: dict = field(default_factory=dict)  # (owner, name) -> {type: status} of the objects the account sees
+    synonyms: dict = field(default_factory=dict)  # (owner, name) -> (owner, name, database link)
+    methods: dict = field(default_factory=dict)  # (owner, type name) -> the number of its methods
+    texts: dict = field(default_factory=dict)  # (owner, name, type) -> its text, as far as the account sees it
+    _named: dict = field(default_factory=dict)
+
+    def why(self, owner: str, name: str, typ: str, link: str = "", hops: int = 0) -> str:
+        """'' when what a unit depends on is readable, holds no code, or is Oracle's own (`Resolver` judges that);
+        else the reason it makes the unit left out."""
+        shown = "%s.%s" % (owner, name)
+        if link:
+            return "uses %s over the database link %s: %s" % (shown, link, _UNKNOWN)
+        if typ == "TABLE" and owner in self.read and (owner, name) not in self.objects:
+            return "reads the table %s, which this account cannot see: whether its rows are the same on both sides, " \
+                   "and what its columns run, is unknown" % shown
+        if owner in self.maintained or typ in _NO_CODE:
+            return ""
+        if typ == "SYNONYM":
+            return self._synonym(owner, name, shown, hops)
+        if typ in _NOT_READ:
+            return "uses %s (%s), whose code this version does not read: %s" % (shown, typ.lower(), _UNKNOWN)
+        if typ == "TYPE" and self.methods.get((owner, name)) == 0:
+            return ""  # a collection, or an object type without methods: no code
+        if owner not in self.read:
+            if typ not in ("FUNCTION", "PROCEDURE", "PACKAGE", "VIEW", "TYPE"):
+                return ""
+            return "uses %s, a %s of a schema that is not read: %s" % (shown, typ.lower(), _UNKNOWN)
+        if typ in ("FUNCTION", "PROCEDURE", "VIEW"):
+            return self._text(owner, name, typ, "the %s %s" % (typ.lower(), shown))
+        if typ in ("PACKAGE", "TYPE"):
+            what = "the body of the %s %s" % (typ.lower(), shown)
+            if typ not in self.objects.get((owner, name), {}):
+                return "calls %s, which this account cannot see: %s" % (shown, _UNKNOWN)
+            if (owner, name, typ + " BODY") in self.texts or typ + " BODY" in self.objects[(owner, name)]:
+                return self._text(owner, name, typ + " BODY", what)
+            if owner in self.whole:
+                return ""  # there is no body
+            return "calls %s, of which this account cannot see whether it has a body, nor its text: %s" % (
+                shown, _UNKNOWN)
+        return ""
+
+    def _text(self, owner: str, name: str, typ: str, what: str) -> str:
+        if not self.texts.get((owner, name, typ), "").strip():
+            return "calls or reads %s, whose text this account cannot see: %s" % (what, _UNKNOWN)
+        if owner in self.whole:
+            return ""
+        if (owner, name, typ) not in self.refs:
+            return "calls or reads %s, of which this account cannot see what it uses: %s" % (what, _UNKNOWN)
+        if self.objects.get((owner, name), {}).get(typ, "VALID") != "VALID":  # its dependencies are not complete
+            return "calls or reads %s, which is not valid, so that what it uses cannot be told: %s" % (what, _UNKNOWN)
+        return ""
+
+    def _synonym(self, owner: str, name: str, shown: str, hops: int) -> str:
+        to = self.synonyms.get((owner, name))
+        if to is None or hops > 9:
+            return "uses the synonym %s, of which this account cannot see what it leads to: %s" % (shown, _UNKNOWN)
+        if to[0] in self.maintained and not to[2]:
+            return ""
+        types = self.objects.get((to[0], to[1]), {})
+        if not types and not to[2]:
+            return "uses %s.%s through the synonym %s, which this account cannot see: %s" % (to[0], to[1], shown,
+                                                                                            _UNKNOWN)
+        for t in sorted(types) or ["?"]:
+            w = self.why(to[0], to[1], t, to[2], hops + 1)
+            if w:
+                return w
+        return ""
+
+    def leads_to(self, name: str) -> tuple[str, str] | None:
+        """The object of a schema read that a synonym (its lower-case name) leads to, lower case; None otherwise."""
+        for k in sorted(self.synonyms):
+            if k[1].lower() != name or k[0] not in self.read | {"PUBLIC"}:
+                continue
+            for _ in range(10):
+                town, tname, link = self.synonyms[k]
+                if link or town not in self.read:
+                    break
+                if (town, tname) not in self.synonyms or "SYNONYM" not in self.objects.get((town, tname), {}):
+                    return town.lower(), tname.lower()
+                k = (town, tname)
+        return None
+
+    def tables(self) -> dict[str, str]:
+        """The tables that run code when they are read (a virtual column that calls a function, a column of an object
+        type with methods, which a comparison calls): lower-case name -> that code, written as calls."""
+        out: dict[str, str] = {}
+        for (own, name, typ), refs in self.refs.items():
+            calls = ["%s.%s();" % x[:2] for x in refs if typ == "TABLE" and x[0] not in self.maintained and
+                     x[2] in ("FUNCTION", "PACKAGE", "TYPE", "SYNONYM")]
+            if calls:
+                out[name.lower()] = out.get(name.lower(), "") + "\n".join(calls).lower()
+        return out
+
+    def names(self) -> dict[str, str]:
+        """Lower-case name -> the reason, for every object the code read depends on that is not readable."""
+        out: dict[str, str] = {}
+        for refs in self.refs.values():
+            for own, name, typ, link in refs:
+                if name.lower() not in out:
+                    w = self.why(own, name, typ, link)
+                    if w:
+                        out[name.lower()] = w
+        return out
+
+    def of_unit(self, name: str, types: tuple, text: str) -> list[str]:
+        """The reasons of the units of a lower-case name that its text does not show by a name (`names` finds those):
+        what is not known of the unit itself, and a dependency the text does not name (a type's method called on a
+        column)."""
+        out: list[str] = []
+        said = {p for s in call_sites(text) for p in s.parts}
+        for t in types:
+            for k in self.units_named().get((name, t), []) if t != "TYPE" else []:
+                what = "the body of the %s" % t[:-5].lower() if t.endswith(" BODY") else "the %s" % t.lower()
+                w = self._text(*k, "%s %s.%s" % (what, k[0], k[1]))
+                out += [w] if w and w not in out else []
+                for ref in self.refs.get(k, []):
+                    w = self.why(*ref) if ref[1].lower() not in said else ""
+                    out += [w] if w and w not in out else []
+        return out
+
+    def units_named(self) -> dict[tuple, list]:
+        if not self._named:
+            for k in sorted(self.texts):
+                self._named.setdefault((k[1].lower(), k[2]), []).append(k)
+        return self._named
+
+
 def _up(parts: tuple | list) -> str:
     return ".".join(parts).upper()
 
@@ -106,6 +251,9 @@ class Resolver:
         self.others = ({s.lower() for s in other_schemas} | self.sup.others) - self.read - self.users
         self.synonyms = synonyms  # private synonyms: name lower -> (owner, object) or ('@link', object)
         self.app = app_names  # names of the application's packages and standalone units (lower)
+        self.unread: Unread | None = None  # what the account that reads the catalog cannot see (`resolver_for`)
+        self.hidden: dict[str, str] = {}  # its names (`Unread.names`) -> the reason
+        self.views: dict[str, str] = {}  # the views whose reading runs code that must not run (`resolver_for`)
 
     def is_supplied_package(self, name: str) -> bool:
         if name in self.app:
@@ -119,7 +267,9 @@ class Resolver:
 
     def supplied(self, pkg: str, routine: str | None, shown: str) -> str:
         """'' when the call of an Oracle-supplied package's routine is known to change no data, else the reason."""
-        if pkg in DYNAMIC_PACKAGES or pkg in PURE_PACKAGES:
+        if pkg in DYNAMIC_PACKAGES:  # by its own name: `sources.DYNAMIC` says it
+            return "" if pkg in shown.lower() else "dynamic SQL (calls %s, which is %s)" % (shown, pkg.upper())
+        if pkg in PURE_PACKAGES:
             return ""
         if routine is None:
             return ""  # the package's name alone (in %TYPE, a qualified type): not a call
@@ -158,6 +308,16 @@ class Resolver:
         return "calls %s through %s (%s.%s), which is not read: what it does is unknown" % (shown, via, owner, obj)
 
     def outside(self, site: Site) -> str | None:
+        """What `_outside` says of a name; when it gives no reason, that of an object the account cannot see, or of a
+        view whose reading runs code that must not run, under that name."""
+        why = self._outside(site)
+        if why or not (self.hidden or self.views):
+            return why
+        parts = site.parts
+        name = parts[1] if len(parts) > 1 and parts[0] in self.read else parts[0]
+        return self.hidden.get(name) or self.views.get(name) or why
+
+    def _outside(self, site: Site) -> str | None:
         """For a name the text uses: None when it does not reach outside the application (or is no object at
         all: a variable, a column, a keyword), '' when it reaches Oracle-supplied code known to change no data, else
         the reason it makes the function left out."""
@@ -202,6 +362,10 @@ class Resolver:
             return "calls %s in the schema %s, which is not read: what it does is unknown" % (shown, a.upper())
         return None
 
+    def unnamed(self, name: str, text: str, types: tuple = ()) -> list[str]:
+        """The reasons of a unit that its text does not show (`Unread.of_unit`)."""
+        return self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text) if self.unread is not None else []
+
     def reasons(self, text: str) -> list[str]:
         """The reasons a text gives (each once, in order): calls outside the application that are not known to
         change no data, database links, and a wrapped text."""
@@ -215,14 +379,30 @@ class Resolver:
         return out
 
 
-def resolver_for(cat: object, other_schemas: set = frozenset(), allow: dict | None = None) -> Resolver:
-    """A Resolver for an Oracle catalog (`engines.base.Catalog`)."""
+def resolver_for(cat: object, other_schemas: set = frozenset(), allow: dict | None = None,
+                 views: dict | None = None) -> Resolver:
+    """A Resolver for an Oracle catalog (`engines.base.Catalog`). views: the views whose reading runs code that must
+    not run (`packages.views_that_run` when not given)."""
     app = {k[1] for k in getattr(cat, "packages", {})} | set(getattr(cat, "units", {}))
-    return Resolver(getattr(cat, "supplied", None), set(getattr(cat, "schemas", [])), getattr(cat, "synonyms", {}),
-                    app, other_schemas, allow)
+    rv = Resolver(getattr(cat, "supplied", None), set(getattr(cat, "schemas", [])), getattr(cat, "synonyms", {}),
+                  app, other_schemas, allow)
+    rv.unread = getattr(cat, "unread", None)
+    if rv.unread is not None:
+        rv.hidden = rv.unread.names()
+    if views is None and getattr(cat, "views", None):
+        from .packages import views_that_run
+        views = views_that_run(cat)
+    rv.views = views or {}
+    return rv
 
 
-def unit_reasons(cat: object, other_schemas: set = frozenset()) -> dict[str, list[str]]:
-    """Per standalone unit of an Oracle catalog (lower-case name -> text): the reasons its own text gives."""
-    rv = resolver_for(cat, other_schemas)
-    return {n: rv.reasons(t) for n, t in getattr(cat, "units", {}).items()}
+_UNIT_TYPES = ("FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TYPE", "TYPE BODY")
+
+
+def unit_reasons(cat: object, other_schemas: set = frozenset(), rv: Resolver | None = None) -> dict[str, list[str]]:
+    """Per standalone unit of an Oracle catalog (lower-case name -> text): the reasons its own text gives, and those
+    of what it depends on without naming it."""
+    rv = rv or resolver_for(cat, other_schemas)
+    # what is unknown under the unit's own name is said by its callers
+    return {n: [x for x in rv.reasons(t) if x != rv.hidden.get(n)] + rv.unnamed(n, t)
+            for n, t in getattr(cat, "units", {}).items()}

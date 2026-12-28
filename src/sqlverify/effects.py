@@ -75,13 +75,14 @@ from typing import Any, Callable
 
 from . import clock, fingerprint, functions, lengths, timeouts, tolerance, unusual, writes
 from .builtins import resolver_for
+from .pg_builtins import views_that_run
 from .capture import Captured, Capturer, TableSpec
 from .compare import compare_results, enum_labels_differ, normalize, not_comparable_text, row_key
 from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
 from .match import pair
 from .naming import _find, split_name
-from .sources import Units, catalogs_named, direct_reasons, stem_names, strip_comments
+from .sources import Units, catalogs_named, direct_reasons, stem_names, strip_comments, words
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
 
@@ -163,6 +164,8 @@ class Reacher:
         # the units of this side and which a text calls (`sources.Units`: a name in call position)
         self.units = Units(cat, eng.engine)
         self._own = ""  # the key of the routine whose texts are read (`texts`)
+        # PostgreSQL: the views whose reading moves a sequence or acts outside (Oracle: the resolver knows them)
+        self.bad_views = views_that_run(cat) if eng.engine == "postgres" else {}
         self.triggers: dict[tuple, list] = collections.defaultdict(list)
         for t in cat.triggers:
             if t.enabled:
@@ -249,10 +252,14 @@ class Reacher:
             for r in writes.forbidden(t, self.eng.engine):
                 forbidden.append("%s (%s)" % (r, label))
             if self.resolver is not None:
-                for r in self.resolver.reasons(t):
+                for r in self.resolver.reasons(t) + self._unread(label, t, name, start):
                     forbidden.append("%s (%s)" % (r, label))
             if any(x in CHANGE_WORDS for x in direct_reasons(t, self.eng.engine)):
                 changes = True
+            for w in sorted(set(self.bad_views) & words(t, self.eng.engine)) if self.bad_views else []:
+                changes = True
+                if re.search("outside the call|dynamic SQL", self.bad_views[w]):
+                    forbidden.append("%s (%s)" % (self.bad_views[w], label))
             catalogs += ["%s (%s)" % (x, label) for x in catalogs_named(t, self.eng.engine)]
             fed = writes.fed_by_nature(t, trig_table, out_params if label == "its own text" else None,
                                        self.session_by_nature, self.eng.engine)
@@ -318,6 +325,21 @@ class Reacher:
                               if writes.default_by_nature(e, self.session_by_nature, self.eng.engine)}
         return {"texts": texts, "tables": tables, "forbidden": _uniq(forbidden), "unknown": _uniq(unknown),
                 "changes": changes, "nature": dict(nature), "catalogs": _uniq(catalogs), "via_views": _uniq(via)}
+
+    def _unread(self, label: str, text: str, name: str, start: tuple | None) -> list[str]:
+        """Oracle: what the account that reads the catalog cannot see of a text and of what it uses (`builtins.
+        Unread`), under the text's label: a trigger's text, and what a unit depends on without naming it."""
+        if self.eng.engine != "oracle":
+            return []
+        if label.startswith("trigger "):
+            if not text.strip():
+                return ["the trigger's text cannot be read by this account: what it does is unknown"]
+            return self.resolver.unnamed(label[8:].split(" on ")[0].split(".")[-1].lower(), text, ("TRIGGER",))
+        if label == "its own text":
+            unit = start[1][1] if start is not None else name
+        else:
+            unit = label[5:].lower() if label.startswith("unit ") else ""
+        return self.resolver.unnamed(unit.lower(), text) if unit else []
 
     def event_tables(self, own: str, own_schema: str, fires: dict) -> list[tuple]:
         """The tables a statement of one event (its text `own`; fires: {its table: the triggers that fire on it}) can

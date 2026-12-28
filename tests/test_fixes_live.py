@@ -203,3 +203,91 @@ def test_d8_days_of_the_data_are_also_passed_at_midnight(run_utc: tuple) -> None
     assert calls["TS:2021-03-04 00:00:00"]["source"] == {"dec": "1"}
     assert calls["TS:2021-03-04 00:00:00"]["target"] == {"dec": "0"}
     assert calls["TS:2021-03-04 10:15:00"]["outcome"] == "same"
+
+
+# ---------------------------------------------------------------- 0.4.1: what an account cannot see, and what it sees.
+# The second part needs an account that reads APP's tables and may execute its functions, and nothing more:
+# SQLVERIFY_TEST_ORA_READER (for example oracle://READER@127.0.0.1:1521/FREEPDB1), the password in
+# SQLVERIFY_TEST_ORA_READER_PASSWORD. The test grants it what it needs on the objects it creates.
+
+READER = os.environ.get("SQLVERIFY_TEST_ORA_READER")
+HC_LOG = "PROCEDURE hc_log(p VARCHAR2) IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO hc_l VALUES (p); COMMIT; END;"
+HC_TEXTS = [
+    "TABLE hc_t (id NUMBER(9) PRIMARY KEY, amt NUMBER(10,2))", "TABLE hc_l (who VARCHAR2(40))", HC_LOG,
+    "FUNCTION hc_w(p VARCHAR2) RETURN NUMBER IS BEGIN hc_log(p); RETURN 0; END;",
+    "VIEW hc_v AS SELECT id, amt + hc_w('view') amt FROM hc_t", "VIEW hc_vok AS SELECT id, amt FROM hc_t",
+    "SYNONYM hc_syn FOR hc_log",
+    "PACKAGE hc_init AS c CONSTANT NUMBER := 0; v NUMBER := 0; END;",
+    "PACKAGE BODY hc_init AS BEGIN hc_log('init'); END;",
+    "PACKAGE hc_spec AS v NUMBER := hc_w('spec'); END;",
+    "TYPE hc_ty AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
+    "TYPE BODY hc_ty AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN hc_log('type'); RETURN x; END; END;",
+    "TYPE hc_tab AS TABLE OF NUMBER"]
+HC_FUNCTIONS = {
+    "hc_helper": "BEGIN hc_log('helper'); RETURN p; END;", "hc_synonym": "BEGIN hc_syn('synonym'); RETURN p; END;",
+    "hc_package": "BEGIN RETURN p + hc_init.v; END;", "hc_initialiser": "BEGIN RETURN p + hc_spec.v; END;",
+    "hc_type": "v hc_ty := hc_ty(p); BEGIN RETURN v.g(); END;",
+    "hc_view": "r NUMBER; BEGIN SELECT MAX(amt) INTO r FROM hc_v; RETURN p; END;",
+    "hc_cursor": "c SYS_REFCURSOR; r NUMBER; BEGIN OPEN c FOR 'select hc_w(''cursor'') from dual'; FETCH c INTO r; "
+                 "CLOSE c; RETURN p; END;",
+    "hc_toggle": "BEGIN --/*\n hc_log('toggle'); --*/\n RETURN p; END;",
+    "hc_plain": "BEGIN RETURN p; END;",
+    "hc_reads": "c SYS_REFCURSOR; r NUMBER; t hc_tab := hc_tab(1); BEGIN SELECT MAX(amt) INTO r FROM hc_t; OPEN c FOR "
+                "SELECT amt FROM hc_vok; CLOSE c; RETURN p; END;"}
+HC_CALLED = {"hc_plain", "hc_reads"}
+
+
+def _hc_drop() -> None:
+    import oracledb
+    for typ, name in [("FUNCTION", n) for n in HC_FUNCTIONS] + [
+            ("VIEW", "hc_v"), ("VIEW", "hc_vok"), ("PACKAGE", "hc_init"), ("PACKAGE", "hc_spec"), ("TYPE", "hc_ty"),
+            ("TYPE", "hc_tab"), ("SYNONYM", "hc_syn"), ("FUNCTION", "hc_w"), ("PROCEDURE", "hc_log"),
+            ("TABLE", "hc_t"), ("TABLE", "hc_l")]:
+        try:
+            _oracle(["DROP %s %s%s" % (typ, name, " PURGE" if typ == "TABLE" else "")])
+        except oracledb.DatabaseError:
+            pass  # not there
+
+
+@pytest.fixture(scope="module")
+def hidden(estate: str) -> str:
+    """The hc_ objects on both sides (the port's functions return p); returns the target URL."""
+    from sqlverify.engines import connect
+    _hc_drop()
+    _oracle(["CREATE " + t for t in HC_TEXTS] +
+            ["CREATE FUNCTION %s(p NUMBER) RETURN NUMBER IS %s" % f for f in HC_FUNCTIONS.items()] +
+            ["INSERT INTO hc_t VALUES (1, 1.5)", "COMMIT"])
+    assert _oracle(["SELECT object_name FROM user_objects WHERE status <> 'VALID' AND object_name LIKE 'HC%'"]) == [[]]
+    if READER:
+        user = parse(READER, "NONE").user
+        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_v", "hc_vok")] +
+                ["GRANT EXECUTE ON %s TO %s" % (n, user) for n in list(HC_FUNCTIONS) + ["hc_tab"]])
+    eng = connect(parse(estate, "SQLVERIFY_TEST_PG_PASSWORD"))
+    for st in ["CREATE TABLE app.hc_t (id int PRIMARY KEY, amt numeric(10,2))", "INSERT INTO app.hc_t VALUES (1, 1.5)",
+               "CREATE TABLE app.hc_l (who varchar(40))", "CREATE VIEW app.hc_v AS SELECT id, amt FROM app.hc_t",
+               "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t"] + \
+            ["CREATE FUNCTION app.%s(p numeric) RETURNS numeric LANGUAGE sql AS 'SELECT p'" % n for n in HC_FUNCTIONS]:
+        r = eng.run(st)
+        assert r.ok, r.error
+    eng.close()
+    yield estate
+    _hc_drop()
+
+
+@pytest.mark.parametrize("who", ["owner", "reader"])
+def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidden: str, tmp_path: os.PathLike) -> None:
+    if who == "reader" and not READER:
+        pytest.skip("SQLVERIFY_TEST_ORA_READER not set")
+    source, env = (ORA, "SQLVERIFY_TEST_ORA_PASSWORD") if who == "owner" else \
+        (READER.split("?")[0] + "?schema=" + parse(ORA, "NONE").user.upper(), "SQLVERIFY_TEST_ORA_READER_PASSWORD")
+    out = os.path.join(str(tmp_path), "out")
+    code = cli.main(["--source", source, "--target", hidden, "--source-password-env", env, "--target-password-env",
+                     "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", out])
+    res = json.load(open(os.path.join(out, "report.json"), encoding="utf-8"))
+    assert _oracle(["SELECT who FROM hc_l"]) == [[]], "a call or a read wrote on the source"
+    objs = {o["name"]: o["verdict"] for o in res["objects"]}
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED, (objs, left)
+    assert objs["hc_vok"] == "SAME ON n" and "must not run" in left["hc_v"] and code == 0
+    word = "autonomous transaction" if who == "owner" else "whose text this account cannot see"
+    assert word in left["hc_helper"] and "dynamic SQL" in left["hc_cursor"], left

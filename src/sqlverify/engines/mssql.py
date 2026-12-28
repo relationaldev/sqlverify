@@ -117,6 +117,8 @@ class MSSQLEngine(Engine):
     def string_literal(self, s: str) -> str:
         return "N'" + s.replace("'", "''") + "'"
 
+    identity_sql = "SELECT CAST(SERVERPROPERTY('ServerName') AS VARCHAR(256)), DB_NAME()"
+
     def describe(self, sql: str) -> list | None:
         cur = self.con.cursor()
         try:

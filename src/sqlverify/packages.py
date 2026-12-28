@@ -49,9 +49,10 @@ from .functions import ORA_SCALAR, FnPair, _single_value, change_reason
 from .kinds import kind
 from .naming import CONVENTIONS, Mapping, convention_name, split_name
 from .builtins import Resolver, resolver_for, unit_reasons
+from .pg_builtins import reads_views
 from .plsql import BodyModel, Routine, Site, SpecModel, assigned, call_sites, calls_in, package_constants, \
     parse_body, parse_spec, tokens, without_defaults, wrapped
-from .sources import catalog_closure, catalogs_named, closure, direct_reasons, words
+from .sources import catalog_closure, catalogs_named, closure, direct_reasons, synonyms_of, words
 
 PLSQL_ONLY = {"BOOLEAN": "BOOLEAN", "PL/SQL BOOLEAN": "BOOLEAN", "PL/SQL RECORD": "a record",
               "TABLE": "a collection", "VARRAY": "a collection", "PL/SQL TABLE": "a collection",
@@ -140,7 +141,7 @@ class Reach:
     """What a package routine reaches: routines of packages, the initialisations of packages, standalone units; and
     the reasons found on the way (data changes, dynamic SQL, catalogs, calls whose effect is unknown)."""
 
-    def __init__(self, scat: Catalog, models: dict, other_schemas: set):
+    def __init__(self, scat: Catalog, models: dict, other_schemas: set, views: dict | None = None):
         self.scat = scat
         self.models = models  # package key -> PkgModel
         self.read = {s.lower() for s in scat.schemas}
@@ -150,9 +151,9 @@ class Reach:
         self.pkg_names = set(self.by_name)
         self.units = {n: t for n, t in scat.units.items() if n not in self.pkg_names}
         # code outside the application: Oracle-supplied packages, other schemas, synonyms, database links
-        self.outside: Resolver = resolver_for(scat, other_schemas)
-        self.unit_change = closure(scat.units, "oracle", extra=unit_reasons(scat, other_schemas))
-        self.unit_catalog = catalog_closure(scat.units, "oracle")
+        self.outside: Resolver = resolver_for(scat, other_schemas, views=views)
+        self.unit_change = closure(scat, "oracle", extra=unit_reasons(scat, other_schemas, self.outside))
+        self.unit_catalog = catalog_closure(scat, "oracle")
         self.cache: dict = {}
         self.facts: dict = {}  # node -> (data-change reasons, catalogs, words, variables read, variables set)
 
@@ -165,6 +166,7 @@ class Reach:
         else:
             rs, cs = direct_reasons(text, "oracle"), catalogs_named(text, "oracle")
             pk = self.models[n[1]].pkg
+            rs += self.outside.unnamed(n[1][1], pk.spec + "\n" + pk.body, ("PACKAGE", "PACKAGE BODY"))
             if n[0] in ("r", "init", "own") and wrapped(pk.body):
                 rs.append("the package body of %s is wrapped: what it does is unknown" % pk.name)
             elif n[0] == "r" and pk.body_status and not pk.body.strip():
@@ -248,6 +250,12 @@ class Reach:
         return out
 
     def _resolve(self, site: Site, cur: tuple | None) -> list:
+        """The nodes a name leads to, and the reason of a name that must not be followed (`Resolver.outside`)."""
+        out = self._nodes(site, cur)
+        why = self.outside.outside(site)
+        return out + [why] if why and why not in out else out
+
+    def _nodes(self, site: Site, cur: tuple | None) -> list:
         parts = site.parts
         a = parts[0]
         if site.link:
@@ -356,6 +364,48 @@ class Reach:
             elif name in m.variables:
                 setv.add("%s.%s" % (m.pkg.name, name.upper()))
         return named, setv
+
+
+# what a query that reads a view does all the same: a plain INSERT in a function called by a query is refused by Oracle
+_IN_A_QUERY = re.compile(r"autonomous|a sequence|dynamic SQL|unknown|outside the call|over a database link")
+
+
+def views_that_run(scat: Catalog) -> dict[str, str]:
+    """The views of an Oracle source, and the tables whose columns run code (lower-case name, and the synonyms that
+    lead to them), whose reading runs code that must not run, with the reason: a routine they call, read routine by
+    routine to any depth and through other views, commits on its own, moves a sequence, runs dynamic SQL, acts outside
+    the call, or cannot be read. Kept with the catalog once found."""
+    known = getattr(scat, "views_that_run", None)
+    if known is not None:
+        return known
+    texts: dict[str, str] = {}
+    for k, v in scat.views.items():
+        texts[k[1]] = texts.get(k[1], "") + "\n" + (getattr(v, "text", "") or "")
+    tables = scat.unread.tables() if scat.unread is not None else {}  # their columns run code too
+    tables = {n: t for n, t in tables.items() if n not in texts}
+    texts.update(tables)
+    models = {k: model(pk) for k, pk in scat.packages.items()}
+    synonyms = synonyms_of(scat)
+    bad: dict[str, str] = {}
+    while texts:  # again when a view was found that another one may read
+        reach = Reach(scat, models, set(), bad)
+        found: dict[str, str] = {}
+        for n, t in sorted(texts.items()):
+            order, extra = reach.reach(("own", None, n, t))
+            rs = direct_reasons(t, "oracle") + extra + reach.outside.unnamed(n, t, ("VIEW",))
+            rs = [x for x in rs if _IN_A_QUERY.search(x)]
+            for node in order[1:]:
+                own = sorted({x for x in reach.fact(node)[0] if _IN_A_QUERY.search(x)})
+                rs += ["calls %s (%s)" % (reach.label(node), "; ".join(own)[:200])] if own else []
+            if rs:
+                found[n] = "reads the %s %s, which runs code that must not run: %s" % (
+                    "table" if n in tables else "view", n.upper(), "; ".join(rs)[:300])
+        found.update({s: found[n] for s, n in synonyms.items() if n in found and s not in texts})
+        if set(found) == set(bad):
+            break
+        bad = found
+    scat.views_that_run = bad  # type: ignore[attr-defined]
+    return bad
 
 
 class ClockReach:
@@ -553,11 +603,12 @@ def property_reason(fn: Function, pipelined: bool, boolean_note: str | None = BO
     return ""
 
 
-def _validity(pk: Package) -> str:
+def _validity(pk: Package, unread: Any = None) -> str:
     if pk.spec_status != "VALID":
         return "not valid on the source (the package specification does not compile there)"
     if not pk.body_status:
-        return "the package has no body on the source"
+        return "the package has no body on the source" + (
+            "" if unread is None or pk.schema in unread.whole else " that this account can see")
     if pk.body_status != "VALID":
         return "not valid on the source (the package body does not compile there)"
     return ""
@@ -627,7 +678,10 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
     for f in tcat.functions:
         if f.kind in ("function", "procedure") and f.key not in claimed_groups:
             tindex[f.key].append(f)
-    tcl, tcc = closure(tcat.units, tgt_engine), catalog_closure(tcat.units, tgt_engine)
+    tviews: dict[str, list] = collections.defaultdict(list)
+    for k, rs in reads_views(tcat, tgt_engine).items():
+        tviews[k.split(".")[-1]] += rs  # here a unit holds the routines of one name in every schema
+    tcl, tcc = closure(tcat.units, tgt_engine, tviews), catalog_closure(tcat.units, tgt_engine)
 
     def candidates(conv: str, pk: Package, rname: str) -> list[Function] | str:
         sch, nm = convention_name(conv, pk.name, rname)
@@ -743,10 +797,11 @@ def select(src_engine: str, tgt_engine: str, scat: Catalog, tcat: Catalog, main_
         if t is not None:
             row["target_parameters"] = [p.type for p in t.params]
         reason = property_reason(fn, sid in pk.pipelined, boolean_note, getattr(scat, "sql_types", frozenset())) \
-            or _validity(pk)
+            or _validity(pk, scat.unread)
         if effects and reason == REASON_PROCEDURE:
             # the door is open: a procedure is compared unless its package is invalid or it has no counterpart
-            reason = _validity(pk) or ((why or REASON_NO_COUNTERPART) if t is None else why) or REASON_PROCEDURE
+            reason = _validity(pk, scat.unread) or ((why or REASON_NO_COUNTERPART) if t is None else why) \
+                or REASON_PROCEDURE
         if t is None and (not why or why.startswith("no counterpart")):
             sel.unmatched.append((d, [".".join(x for x in convention_name(c, pk.name, fn.name) if x)
                                       for c in CONVENTIONS]))

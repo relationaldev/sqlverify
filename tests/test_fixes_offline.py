@@ -361,3 +361,97 @@ def test_d8_days_of_the_data_at_midnight_and_with_a_time_of_day() -> None:
                              {0: ["D:2021-03-04", "TS:2021-05-01 00:00:00"]}, [None], {})
     vals = [v[0] for v, _ in got]
     assert vals == ["TS:2021-03-04 00:00:00", "TS:2021-05-01 00:00:00", "TS:2021-03-04 12:30:00"]
+
+
+# ---------------------------------------------------------------- 0.4.1: what the account cannot see is not taken for
+# nothing. The catalog as ALL_DEPENDENCIES, ALL_OBJECTS and ALL_SOURCE show it to an account that may only execute
+
+def _seen(units: dict, refs: dict, objects: dict, views: dict | None = None, own: bool = False, **more: Any) -> Catalog:
+    """units: function name -> text seen; refs: (name, type) -> [(name, type)] of APP; objects: name -> types seen."""
+    cat = _cat(units={n.lower(): t for n, t in units.items()})
+    un = builtins.Unread(read={"APP"}, maintained=set(builtins.MAINTAINED) | {"SYS"}, whole={"APP"} if own else set())
+    un.refs = {("APP", n, t): [("APP", a, b, "") for a, b in rs] for (n, t), rs in refs.items()}
+    un.objects = {("APP", n): {t: "VALID" for t in ts} for n, ts in objects.items()}
+    un.texts = {("APP", n, "FUNCTION"): t for n, t in units.items()}
+    for n, text in (views or {}).items():
+        cat.views[("app", n.lower())] = type("V", (), {"schema": "APP", "name": n, "text": text, "kind": "view"})()
+        un.texts[("APP", n, "VIEW")] = text
+    for k, v in more.items():
+        setattr(un, k, v)
+    cat.unread = un
+    return cat
+
+
+def _reasons_of(cat: Catalog, name: str) -> list[str]:
+    return sources.closure(cat, "oracle", builtins.unit_reasons(cat))[name]
+
+
+@pytest.mark.parametrize("call,ref,seen,words", [
+    ("log_access('x')", ("LOG_ACCESS", "PROCEDURE"), {}, "the procedure APP.LOG_ACCESS, whose text this account"),
+    ("helper", ("HELPER", "FUNCTION"), {}, "the function APP.HELPER, whose text this account cannot see"),
+    ("helper", ("HELPER", "FUNCTION"), {"HELPER": ["FUNCTION"]}, "whose text this account cannot see"),
+    ("pkg.log('x')", ("PKG", "PACKAGE"), {}, "calls APP.PKG, which this account cannot see"),
+    ("x := pkg.c_rate", ("PKG", "PACKAGE"), {"PKG": ["PACKAGE"]}, "cannot see whether it has a body, nor its text"),
+    ("syn_log('x')", ("SYN_LOG", "SYNONYM"), {}, "the synonym APP.SYN_LOG, of which this account cannot see"),
+    ("select max(a) into x from v_hidden", ("V_HIDDEN", "VIEW"), {}, "the view APP.V_HIDDEN, whose text"),
+    ("x := t_point(1).norm()", ("T_POINT", "TYPE"), {}, "calls APP.T_POINT, which this account cannot see"),
+    ("select op_x(a) into x from t", ("OP_X", "OPERATOR"), {"OP_X": ["OPERATOR"]}, "whose code this version does not"),
+    ("select max(a) into x from t_hidden", ("T_HIDDEN", "TABLE"), {}, "reads the table APP.T_HIDDEN, which this"),
+    ("select max(o.x) into x from t", ("T_POINT", "TYPE"), {}, "calls APP.T_POINT, which this account cannot see"),
+])
+def test_what_the_account_cannot_see_leaves_the_function_out(call: str, ref: tuple, seen: dict, words: str) -> None:
+    text = "FUNCTION f(p NUMBER) RETURN NUMBER IS BEGIN %s; RETURN p; END;" % call
+    cat = _seen({"F": text}, {("F", "FUNCTION"): [ref]}, {"F": ["FUNCTION"], "T": ["TABLE"], **seen})
+    got = _reasons_of(cat, "f")
+    assert any(words in r for r in got), got
+
+
+def test_what_the_account_sees_is_followed_and_nothing_more_is_refused() -> None:
+    texts = {"F": "FUNCTION f(p NUMBER) RETURN NUMBER IS v t_list; BEGIN SELECT MAX(a) INTO x FROM t; RETURN h(p); END;",
+             "H": "FUNCTION h(p NUMBER) RETURN NUMBER IS BEGIN RETURN p; END;"}
+    refs = {("F", "FUNCTION"): [("H", "FUNCTION"), ("T", "TABLE"), ("T_LIST", "TYPE")], ("H", "FUNCTION"): []}
+    refs[("H", "FUNCTION")].append(("T", "TABLE"))
+    cat = _seen(texts, refs, {"F": ["FUNCTION"], "H": ["FUNCTION"], "T": ["TABLE"], "T_LIST": ["TYPE"]},
+                methods={("APP", "T_LIST"): 0})
+    assert _reasons_of(cat, "f") == []
+
+
+def test_in_its_own_schema_a_package_without_a_body_is_known_to_have_none() -> None:
+    text = "FUNCTION f(p NUMBER) RETURN NUMBER IS BEGIN RETURN p * pkg.c_rate; END;"
+    args = ({"F": text}, {("F", "FUNCTION"): [("PKG", "PACKAGE")]}, {"F": ["FUNCTION"], "PKG": ["PACKAGE"]})
+    assert _reasons_of(_seen(*args, own=True), "f") == []
+    assert _reasons_of(_seen(*args), "f")
+
+
+def test_a_view_that_runs_what_must_not_run_is_not_read_nor_the_function_that_reads_it() -> None:
+    w = "FUNCTION w(p NUMBER) RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO l VALUES (p); COMMIT; END;"
+    texts = {"W": w, "F": "FUNCTION f RETURN NUMBER IS BEGIN SELECT MAX(a) INTO x FROM v_on; RETURN x; END;",
+             "G": "FUNCTION g RETURN NUMBER IS BEGIN SELECT MAX(a) INTO x FROM v_ok; RETURN x; END;"}
+    refs = {("F", "FUNCTION"): [("V_ON", "VIEW")], ("G", "FUNCTION"): [("V_OK", "VIEW")], ("W", "FUNCTION"): [],
+            ("V_W", "VIEW"): [("W", "FUNCTION")], ("V_ON", "VIEW"): [("V_W", "VIEW")], ("V_OK", "VIEW"): [("T", "TABLE")]}
+    cat = _seen(texts, refs, {**{n: ["FUNCTION"] for n in texts}, "T": ["TABLE"], "V_W": ["VIEW"], "V_ON": ["VIEW"],
+                              "V_OK": ["VIEW"]},
+                views={"V_W": "SELECT w(a) a FROM t", "V_ON": "SELECT a FROM v_w", "V_OK": "SELECT a FROM t"}, own=True)
+    bad = packages.views_that_run(cat)
+    assert set(bad) == {"v_w", "v_on"} and "autonomous transaction" in bad["v_w"]
+    assert any("V_ON" in r for r in _reasons_of(cat, "f")) and _reasons_of(cat, "g") == []
+
+
+def test_a_synonym_to_dbms_sql_is_dynamic_sql() -> None:
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS BEGIN ds.parse(c, 'x', 1); RETURN 1; END;"})
+    cat.synonyms = {"ds": ("SYS", "DBMS_SQL")}
+    assert "dynamic SQL (calls DS.PARSE, which is DBMS_SQL)" in _reasons_of(cat, "f")
+
+
+def test_a_circle_of_packages_leaves_every_member_out() -> None:
+    def pk(name: str, other: str, body: str) -> Package:
+        p = Package("APP", name, "PACKAGE %s AS FUNCTION g(p NUMBER) RETURN NUMBER; END;" % name,
+                    "PACKAGE BODY %s AS FUNCTION g(p NUMBER) RETURN NUMBER IS BEGIN %s IF p > 3 THEN RETURN %s.g(p); "
+                    "END IF; RETURN p; END; END;" % (name, body, other), "VALID", "VALID")
+        p.routines.append(_fn("G", [("p", "NUMBER")], "NUMBER", name))
+        return p
+    cat = _cat(pk("PA", "PZ", "INSERT INTO l VALUES (1); COMMIT;"), pk("PZ", "PA", ""))
+    cat.units["c_first"] = "FUNCTION c_first(p NUMBER) RETURN NUMBER IS BEGIN RETURN pz.g(p); END;"
+    cat.units["a_first"] = "FUNCTION a_first(p NUMBER) RETURN NUMBER IS BEGIN RETURN pa.g(p); END;"
+    for name in ("a_first", "c_first"):
+        assert any("COMMIT" in r for r in _reasons_of(cat, name)), name
