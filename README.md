@@ -2,16 +2,13 @@
 
 [![tests](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml/badge.svg)](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml)
 
-> **Known issues in 0.4.0 (2026-12-14).** A review after the release found cases in which sqlverify can change
-> a database it was told only to read, and cases in which it reports agreement, or a clean sign-off, that is not
-> there. More were found on 2026-12-22, one of them in `--copy-rows`, which can empty a table you did not name.
-> On 2026-12-23: a column whose type changed (text to enum, integer to boolean) can differ in what a procedure or
-> trigger writes, and the report says `NO DIFFERENCE`.
-> On 2026-12-25: never give `--copy-rows` two URLs that lead to the same database. It empties the
-> tables, copies nothing back, and the report can say "Clean for sign-off".
-> Until the fix release: run it only on copies, source and target both, never on production, and read the list
-> of objects left out before you rely on "Clean for sign-off". The full list, with what to do meanwhile:
-> [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
+> **Security notice (2026-12-28): update to 0.4.1.** Versions up to 0.4.0 can call functions that write and commit on
+> a database they were told only to read. The gravest case is an Oracle source read by an account that does not own the
+> application: a helper whose text that account may not see was taken for one that does nothing. They can also print or
+> store a password that was typed in the wrong place, and call a run clean that compared nothing. 0.4.1 repairs these.
+> Other issues are open in 0.4.1. Run sqlverify only on copies, source and target both, never on production, and read
+> the list of objects left out before you rely on "Clean for sign-off". The notice and the full list, with what to do
+> meanwhile: [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
 
 When an application moves from one database engine to another, its views and stored functions are rewritten, by
 hand or by a conversion tool, and are then trusted because they compile and the screens look right. They can still
@@ -87,7 +84,7 @@ pip install "sqlverify[postgres,oracle,mssql]"
 sqlverify --version
 ```
 
-The last line prints `sqlverify 0.4.0`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
+The last line prints `sqlverify 0.4.1`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
 only the drivers you need: `[postgres,mssql]` is enough for the quickstart below, `[postgres,oracle]` for the two
 examples, and `db2` adds ibm_db. In a new shell, activate the environment again with
 `. ~/sqlverify-venv/bin/activate`.
@@ -362,7 +359,10 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   texts that they change no data; a rule read from a text can be wrong. The safest way to run it against a source
   is with an account that may read the application's tables and execute its functions but not change them (no
   INSERT, UPDATE, DELETE or other write privilege on them), against a standby or a copy of the database rather than
-  the production server.
+  the production server. On Oracle such an account does not see the text of the helpers, package bodies and types
+  behind the functions it may execute: a function that uses one is left out with that reason, and to have them read
+  the account needs `GRANT DEBUG ANY PROCEDURE ON SCHEMA app TO account` (Oracle Database 23ai and later; before that
+  the system privilege `DEBUG ANY PROCEDURE`, which holds for every schema).
 - With both options it writes on both sides, inside transactions it rolls back: give them only against a copy.
   Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
   could do what a rollback does not undo (see Known limits).
@@ -409,7 +409,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 |---|---|
 | `--source URL`, `--target URL` | the two databases (both required); a PostgreSQL source with a PostgreSQL target is an upgrade comparison (Upgrades: PostgreSQL to PostgreSQL, below) |
 | `--out DIR` | where `report.md` and `report.json` are written (required; made if missing) |
-| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only) |
+| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS` |
 | `--objects views,functions` | what to compare: `views`, `functions`, `procedures`, `triggers` (default views and functions; with `--compare-effects` also procedures and triggers, which need it) |
 | `--only REGEX`, `--exclude REGEX` | choose objects by name (repeatable) |
 | `--call-timeout 30`, `--statement-timeout 120` | seconds per call (of a function, procedure or trigger statement) and per view read; a routine 3 of whose calls reach the call timeout gets no further call (When calls keep running out of time, below); on a PostgreSQL side, source or target, with any other engine, `--statement-timeout` is also the session's `statement_timeout` |
@@ -427,7 +427,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--effects-max-rows 100000` | with the two options: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
-| `--version` | prints `sqlverify 0.4.0` and stops |
+| `--version` | prints `sqlverify 0.4.1` and stops |
 
 The options of the model mode are listed in Model mode below.
 
@@ -458,9 +458,9 @@ Exit codes:
 
 | exit code | without `--exit-on-new` | with `--exit-on-new` |
 |---|---|---|
-| **0** | no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
+| **0** | something was compared and no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
 | **1** | at least one object differs and no entry accepts it | at least one object differs, is not accepted, and is NEW, CHANGED or APPEARED since the previous report |
-| **2** | the run could not be made: a connection failed, a wrong argument or combination of options (`--compare-effects` without `--source-is-a-copy`, or the reverse), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
+| **2** | nothing was compared (the reports are written and say so), or the run could not be made: a connection failed, the two URLs lead to one database and read the same schema in it, a wrong argument or combination of options (`--compare-effects` without `--source-is-a-copy`, or the reverse), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
 
 Without `--accept` no object is accepted and no rule is in force, so the exit code is that of version 0.1.0: 1 when
 an object differs. `UNDEFINED ON THIS DATA` and `CANNOT TELL` never make the exit code 1; read them in the report.
@@ -873,7 +873,13 @@ named, when it reaches (directly or through any routine it reaches, in a package
 - an Oracle-supplied standalone function or procedure that a public synonym names (`SDO_...`, `ORA_...`), except
   `XMLAGG`, `COLLECT` and `SYS_XMLAGG`, which SQL itself defines;
 - code of a schema that is not read, directly or through a private or public synonym;
-- anything over a database link (`NAME@LINK`), a wrapped unit, or a package body the verifier may not read.
+- anything over a database link (`NAME@LINK`), a wrapped unit, or a package body the verifier may not read;
+- anything else the account cannot see, by `ALL_DEPENDENCIES` and by the names in the text: a function, procedure,
+  view, type or table, or what a synonym leads to;
+- a view, or a table with a virtual column or a column of an object type, whose reading runs code that commits on its
+  own, moves a sequence, runs dynamic SQL, acts outside the call or cannot be read (such a view is not read itself
+  either);
+- code in another language (C, Java, JavaScript), an operator, or a request through `HTTPURITYPE` or `URIFACTORY`.
 
 Oracle packages that act outside the call (`DBMS_SCHEDULER`, `DBMS_JOB`, `UTL_FILE`, `UTL_HTTP`, `DBMS_PIPE` and the
 others in `builtins.EFFECT_PACKAGES`) are named as changing data; the others not on the list as unknown. The list

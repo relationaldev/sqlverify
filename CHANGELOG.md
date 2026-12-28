@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.4.1 (2026-12-28): repairs
+
+A small release: faults through which 0.4.0 could write to a database it was told only to read, show a password, or
+call a run clean without ground. No new option; `report.json` keeps its keys. Update, and run it on copies only: the
+security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
+
+### Fixed: code that writes was called
+
+- **Oracle: what the account cannot see is no longer taken for nothing.** A function that uses a helper, package body,
+  type, view, table or synonym that the account may not see (`ALL_DEPENDENCIES` and the names in its text) is left
+  out: `whether it changes data is unknown: ... whose text this account cannot see`. The README says which grant
+  shows the texts.
+- Oracle: private synonyms, packages that call each other in a circle, the first use of a package (its initialisation
+  part and the initial values of its variables), the methods of object types, virtual columns, and the views a
+  function reads are followed. A view whose reading runs code that commits on its own, moves a sequence, runs dynamic
+  SQL, acts outside the database or cannot be read is itself not read.
+- Oracle: `OPEN cursor FOR` a text, SQL macros and `DBMS_SQL` through a synonym are dynamic SQL; code in C, Java or
+  JavaScript, operators, and requests through `HTTPURITYPE` are not called.
+- PostgreSQL: `EXECUTE(...)` without a blank is dynamic SQL; `COPY` to or from a file or a program of the server,
+  quoted names of routines, functions written with `BEGIN ATOMIC` or `RETURN`, and functions that read a view that
+  moves a sequence are seen.
+- Comments and strings are read as the engine reads them: `--/*`, nested comments (PostgreSQL, SQL Server), a comment
+  ended by a carriage return (PostgreSQL), `q'[...]'`, `E'...'`, a quote inside a quoted name.
+- Every read of a view on a PostgreSQL target is rolled back.
+- `--copy-rows` stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS`.
+
+### Fixed: passwords
+
+- No message, report, folder name or error trace shows the password of a URL that is mistyped or stands in the wrong
+  option, nor a value behind an unknown option. A value that looks like it holds a password is refused with exit code
+  2 in every option but `--source` and `--target`.
+
+### Fixed: clean without ground
+
+- **Exit code changed: a run that compared nothing ends with 2, not 0**, and is not clean for sign-off. Its reports
+  are written.
+- **Exit code changed: two URLs that lead to one database and read the same schema are refused with 2**, whatever the
+  addresses, before `--copy-rows` changes anything. Two different schemas of one database are compared as before.
+- With `--compare-effects`: changes in a table named like a word of SQL (`statement`, `first`, `row`, `values`) are
+  seen.
+
+### Changed
+
+- The package's description on the package index shows the security notice and the link to the known issues.
+
 ## 0.4.0 (2026-12-11): upgrades, PostgreSQL to PostgreSQL
 
 A PostgreSQL source with a PostgreSQL target is an upgrade comparison: one major version against another, the same

@@ -1,8 +1,38 @@
-# Known issues in 0.4.0
+# Known issues in 0.4.0 and 0.4.1
 
-Found on 2026-12-14 by code review after the release. Every item below was then reproduced with the code of
-0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16 and 18); items added later carry their date.
-Earlier releases were not checked; assume they are affected. A fix release is in work.
+## Security notice (2026-12-28): update to 0.4.1
+
+**What could happen.** sqlverify decides from the texts of functions and views which of them may be run. In the cases
+below, versions up to 0.4.0 took code that writes for code that does not and ran it, up to hundreds of times. What it
+wrote stayed in the database, and the report could still say "Clean for sign-off", with exit code 0.
+
+- Oracle source, read by an account that does not own the application (the account the README advised): it sees the
+  text of a function it may execute, but not the text of a helper, package body, type or view behind it. 0.4.0 took
+  what it could not see for nothing and called the function. When the helper commits on its own
+  (`PRAGMA AUTONOMOUS_TRANSACTION`) or takes values of a sequence, that happened on the source.
+- Oracle and PostgreSQL, any account: code hidden from the reading by the way it is written (comment signs inside
+  comments, `EXECUTE(...)` without a blank, a cursor opened for a text, a quoted string or name), and code reached
+  through a view, a synonym, an object type, the first use of a package, or packages that call each other.
+- PostgreSQL target: `COPY` to a file or a program of the server was run when the account may do so.
+- A password typed into the wrong option, after a misspelled option or in a mistyped URL was printed, and in some
+  cases stored in the report or used as a folder's name.
+
+**For whom.** Everyone who ran 0.4.0 or an earlier version against a database that is not a throwaway copy, and
+everyone who may have typed a password into a command line in one of these ways.
+
+**What to do.** Update with `pip install --upgrade sqlverify`, and check that `sqlverify --version` prints 0.4.1. Run
+it only on copies, source and target both. If an earlier version was run on a database in use, look on both sides for
+rows written during the run by the application's own functions (log and audit tables first), and for sequences that
+moved. If a password may have been shown, look into the terminal's log, the build log and the report folders, and
+change it.
+
+0.4.1 repairs what is marked "Repaired in 0.4.1" below. Everything else in this list is open in 0.4.1.
+
+## About this list
+
+Every item was reproduced with the code of 0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16, 17 and
+18) unless it says otherwise; the first ones on 2026-12-14, items added later carry their date. Earlier releases were
+not checked; assume they are affected.
 
 ## It can change a database it was told only to read
 
@@ -10,17 +40,20 @@ With default options:
 
 - **Views of an Oracle source are read without checking what they call.** If a view calls a function that
   commits on its own (`PRAGMA AUTONOMOUS_TRANSACTION`), takes the next value of a sequence, or reaches outside
-  the database, that happens on the source each time the view is read. The report does not say so.
+  the database, that happens on the source each time the view is read. The report does not say so. **Repaired
+  in 0.4.1:** such a view, and a function that reads it, is left out with the reason.
 - **The check that keeps routines that write from being called can misread their text.** After Oracle's
   alternative quoting (`q'[...]'`), a PostgreSQL escape string (`E'...'`), a quoted name that holds a quote, or
   `/*` inside a string, the rest of the routine is not seen. A routine that writes or commits further down can
-  then be called on the source.
+  then be called on the source. **Repaired in 0.4.1.**
 - **One Oracle call path has no commit barrier:** a function whose text result is longer than 4000 bytes is
   called a second time from a PL/SQL block without it.
 - **Locks are not treated as writes.** A routine that runs `LOCK TABLE` is called and holds its lock for up to
   the call timeout, call after call. So is `SELECT ... FOR UPDATE` on the path of the item above.
 - **Views of a PostgreSQL target:** when a view differs it is read again outside a rolled-back transaction. A
-  view that calls a function that writes then leaves rows on the target. A sequence moves on any read.
+  view that calls a function that writes then leaves rows on the target (added 2026-12-28: also when the view does
+  not differ). A sequence moves on any read. **Repaired in 0.4.1** but for the sequence: every read of a view is
+  rolled back.
 - **On a PostgreSQL server with `standard_conforming_strings` off**, a text value read from a table can end the
   statement the tool builds and be run as a statement of its own, on the target and on the source.
 
@@ -29,32 +62,56 @@ With default options:
   send a request to another service or write a file outside the database. The tool cannot read what such code does, calls
   the function all the same, many times, and can report NO DIFFERENCE. A rollback does not undo what happened
   outside the database, and a copy of the database does not prevent it. With `--compare-effects` and
-  `--source-is-a-copy` the same holds for procedures. Until the fix release: before a run, look for functions
+  `--source-is-a-copy` the same holds for procedures. Before a run, look for functions
   that use such an extension, and leave them out with `--exclude`, or remove the extension's access to the outside from the
   server you run against.
+
+- **Oracle: a helper the account cannot see was taken for nothing** (added 2026-12-28; see the security notice):
+  functions, procedures, package bodies, types, views, tables, operators and synonyms. **Repaired in 0.4.1.**
+- **More code that was not seen** (added 2026-12-28). On Oracle: comment signs inside comments (`--/*` ... `--*/`),
+  private synonyms of the application's own code, packages that call each other in a circle, the initialisation of a
+  package that is only used for a variable, the methods of object types, virtual columns, SQL macros, `DBMS_SQL`
+  through a synonym, code in C, Java or JavaScript, `HTTPURITYPE`. On a PostgreSQL target: `EXECUTE(...)` without a
+  blank, `COPY` to or from a file or a program, quoted names of routines (`"setval"(...)`), functions written with
+  `BEGIN ATOMIC` or `RETURN`, functions that read a view that moves a sequence. **Repaired in 0.4.1.**
+- **Oracle: a trigger `AFTER SERVERERROR` fires for errors the tool causes** (added 2026-12-28). A function is also
+  called with values that make it fail. When the database or the schema has such a trigger, it runs for each of these
+  errors, and what it writes stays. Before a run, look into `DBA_TRIGGERS` for the event `ERROR`, and disable such
+  triggers on the copy.
+- **`--copy-rows` refreshes every materialized view of the target schemas** (added 2026-12-28; by reading the code),
+  also those that read no copied table: their queries run, with the functions they call.
+- **Row security policies run at every read of their table** (added 2026-12-28; reproduced on Oracle, not run on
+  PostgreSQL). The function of an Oracle policy (`DBMS_RLS`) that writes and commits does so when the tool reads the
+  table, as it does for every other reader. The tool does not look for such policies.
+- **PostgreSQL target: code reached without a call by its name is not seen** (added 2026-12-28): through an operator, a
+  cast, a domain's check, an aggregate, a parameter's default, `(row).function`, a name written `U&"..."`, or SQL
+  given as text to `query_to_xml`. What it writes is rolled back; a sequence it moves stays moved.
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it
   is in a schema the URL does not name, and nothing puts them back. The report does not say so. A partition's trigger
-  that is set to `ENABLE ALWAYS` also fires during the copy. Do not use `--copy-rows` on a target that has such
+  that is set to `ENABLE ALWAYS` also fires during the copy (added 2026-12-28: that of an ordinary table too). **The
+  trigger is repaired in 0.4.1** (the run stops before it changes anything); the inheriting table is not. Do not use `--copy-rows` on a target that has such
   tables, or that holds rows you need.
 - **`--copy-rows` empties your tables when both URLs lead to the same database** (added 2026-12-25; reproduced on
   PostgreSQL 18). The target's tables are emptied before the source's rows are read. When `--source` and `--target`
   lead to one database (the same URL twice, a second port, another name for the same host), no row is left to copy:
   in the test, a table of 5 rows had 0 rows afterwards, and the report said "Clean for sign-off",
   exit code 0. Before you use `--copy-rows`, make sure that the two URLs lead to two different databases, and keep a
-  backup of both.
+  backup of both. **Repaired in 0.4.1:** a run whose two URLs lead to one database and to the same schema stops with
+  exit code 2 before anything is changed.
 - **Oracle's `OPEN cursor FOR variable` is not recognized as dynamic SQL** (added 2026-12-22; reproduced on Oracle AI
   Database 26ai Free). A function that runs a statement held in a variable this way is called, whatever the
   statement does. The barrier against commits does not always hold: in one test a function committed an update to
   an application table on every call, and the run ended with NO DIFFERENCE and exit code 0.
-- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone, an
+  **Repaired in 0.4.1.**
+- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone (repaired in 0.4.1), an
   escape string continued on the next line, a name longer than 63 bytes, a name with a character such as a
   no-break space or the euro sign. The function or view is then run although it calls code that writes.
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses.
 
-Until the fix release: run sqlverify only on servers that are copies, source and target both, never on production
+Run sqlverify only on servers that are copies, source and target both, never on production
 or on a target that is already in use; and on copies that cannot reach anything outside (no database links or foreign
 servers to live systems, no outgoing network). Do not rely on the
 privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
@@ -68,7 +125,7 @@ run it against a server with `standard_conforming_strings` off.
   trigger that logs `1` on one side and `false` on the other, is reported as `NO DIFFERENCE`, and the report does not
   say that the column was not compared. Reproduced between PostgreSQL servers; an Oracle source goes through the same
   comparison and was not run for this entry. A column that is text on both sides is compared: the same procedure is
-  then reported as different. Until the fix release: for every procedure, trigger or function that returns a cursor,
+  then reported as different. Meanwhile: for every procedure, trigger or function that returns a cursor,
   check by hand the columns whose type changed to an enum, a boolean or another kind of type.
 
 - **Added 2026-12-23: with `--compare-effects`, a change written in an unusual form is not seen, and the report says that
@@ -77,8 +134,23 @@ run it against a server with `standard_conforming_strings` off.
   `UPDATE app . t SET` (spaces round the dot) and names written as `U&"..."`. A procedure that writes one value on the
   source and another on the target is then reported as `NO ERROR ON ONE SIDE IN n CALLS`. Reproduced with 0.4.0 between
   PostgreSQL servers. By reading the code, not run: Oracle's `UPDATE t PARTITION (p)`, `UPDATE (SELECT ...)` and
-  `UPDATE TABLE(...)` are missed in the same way. Until the fix release: where a report says that no call of a
+  `UPDATE TABLE(...)` are missed in the same way. Meanwhile: where a report says that no call of a
   procedure changed a row, and the procedure is meant to change some, check it by hand.
+
+- **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
+  names a schema without objects, or the account sees none. **Repaired in 0.4.1:** not clean, exit code 2.
+- **Added 2026-12-28: one database on both sides was compared with itself**, and clean. **Repaired in 0.4.1:** the
+  run stops with exit code 2 when the same schema is read on both sides. Two schemas of one database are compared.
+- **Added 2026-12-28: with `--compare-effects`, on PostgreSQL, a change made by `EXECUTE('...')` without a blank, or in
+  a table named like a word of SQL (`statement`, `first`, `row`, `values`), was not seen**, and the report could say
+  that nothing differs. **Repaired in 0.4.1.**
+- **Added 2026-12-28: a rule that depends on who asks is not seen when the port lost it.** A view or function that
+  branches on `USER`, a role or a session's setting returns, for the one account the tool connects with, one branch
+  only. If the port lost the other branch, the verdict is still SAME or NO DIFFERENCE. Look for `USER`, `SYS_CONTEXT`
+  and `current_user` in the texts, and check these objects by hand with several accounts.
+- **Added 2026-12-28: a cursor that fails while its rows are read can end the run** with an unexpected error and exit
+  code 2 (PostgreSQL to PostgreSQL, with `--compare-effects`). No report is written; leave the function out with
+  `--exclude`.
 
 - **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
   routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
@@ -109,6 +181,12 @@ run it against a server with `standard_conforming_strings` off.
 
 - A password in the connection URL is accepted, although the README says it is never taken from there; and a
   mistyped URL is printed whole, password included. Give passwords through the environment variables only.
+  **Repaired in 0.4.1** but for the first part: the password is still taken from a correct URL, and is not shown.
+- Added 2026-12-28: a URL or another text with a password given to any other option, or behind a misspelled one, was
+  printed, stored in `report.json` (`--only`) or used as a folder's name (`--out`). **Repaired in 0.4.1.** What is
+  left: a bare password in the place of a file's name or a time zone (`--accept PASSWORD`) cannot be told from a
+  name, and the message that no such file exists shows it; and other users of the machine can see a command line
+  while it runs.
 - The reports hold row values and call arguments (the README says so), and every file is written readable by
   all users of the machine. Set `umask 077` before a run, and keep the output folder private.
 - The row fingerprints in `report.json` can be reversed by guessing for rows of few, guessable values.

@@ -32,7 +32,7 @@ databases. Each file names its objects and its PostgreSQL database apart, and re
 | file | Oracle objects | PostgreSQL database |
 |---|---|---|
 | `tests/test_packages_live.py` | those of `tests/fixtures/oracle_packages.sql` | `sqlverify_pk_...`, one per naming convention, and `sqlverify_pk_plan` |
-| `tests/test_fixes_live.py` | `fx_...` | `sqlverify_fixes` |
+| `tests/test_fixes_live.py` | `fx_...`, `hc_...` | `sqlverify_fixes` |
 | `tests/test_polish_live.py` | `px_...` | `sqlverify_polish` |
 | `tests/test_merge_live.py` | `mg_...` | `sqlverify_merge` |
 | `tests/test_signoff_live.py` | `so_...` | `sqlverify_signoff` |
@@ -70,6 +70,11 @@ docker rm -f -v sqlverify-test-pg16 sqlverify-test-pg18
 The causes it names come from `src/sqlverify/data/upgrade_causes.json`; after changing that file, run
 `python3 scripts/gen_causes_doc.py`, which writes `docs/CAUSES.md` and `docs/UPGRADE_CAUSES.md` (with `--check` it
 writes nothing and exits 1 when either is out of date).
+
+One test of `tests/test_fixes_live.py` also reads the Oracle schema with a second account that sees less than the
+owner, and is skipped unless `SQLVERIFY_TEST_ORA_READER` names it (a user with CREATE SESSION and nothing else; the
+test grants it what it needs on the `hc_...` objects), with `SQLVERIFY_TEST_ORA_READER_PASSWORD`.
+`tests/test_live_postgres.py` creates and drops the database `sqlverify_other`.
 
 `tests/test_effects_live.py` and `tests/test_triggers_live.py` compare procedures and triggers by their effects;
 their Oracle user needs CREATE JOB and CREATE TRIGGER as well. `tests/test_timeouts_live.py` runs with
