@@ -556,11 +556,13 @@ class PostgresEngine(Engine):
         cat.foreign_tables = foreign
         self._hidden(cat, sin)
 
-    # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing
+    # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing and
+    # the constructors the server made for a range type
     _CALLS = """(SELECT string_agg('select ' || quote_ident(fn.nspname) || '.' || quote_ident(f.proname) || '();', ' ')
         FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
         fn.nspname <> 'pg_catalog' AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
-        AND e.objid = f.oid AND e.deptype = 'e')))"""
+        AND e.objid = f.oid AND e.deptype = 'e')) AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid =
+        'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
     # what an expression kept in the catalog uses: the functions, and those of the operators, of a row of pg_depend
     _USED = """SELECT u.refobjid FROM pg_depend u WHERE u.classid = '%s'::regclass AND u.objid = %s
         AND u.refclassid = 'pg_proc'::regclass UNION SELECT o.oprcode::oid FROM pg_depend u JOIN pg_operator o

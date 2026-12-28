@@ -515,6 +515,8 @@ UNNAMED_DDL = [
     'CREATE DOMAIN sqlverify_t."Is Ok" AS int CHECK (sqlverify_t.same(1) > 0)',
     'CREATE TABLE sqlverify_t.holds (id int primary key, d sqlverify_t."Log T")',
     'CREATE TYPE sqlverify_t.outer_t AS (a sqlverify_t."Log T")',
+    "CREATE TYPE sqlverify_u.span AS RANGE (subtype = float8)", "CREATE TABLE sqlverify_t.spans (id int primary key, r sqlverify_u.span)",
+    "CREATE VIEW sqlverify_t.v_span AS SELECT id, lower(r) AS lo FROM sqlverify_t.spans",
     "CREATE TYPE sqlverify_t.st AS (a int)", "CREATE TYPE sqlverify_t.dt AS (a int)",
     "CREATE FUNCTION sqlverify_u.conv(sqlverify_t.st) RETURNS sqlverify_t.dt LANGUAGE sql AS 'SELECT row(sqlverify_u.ran(1))::sqlverify_t.dt'",
     "CREATE CAST (sqlverify_t.st AS sqlverify_t.dt) WITH FUNCTION sqlverify_u.conv(sqlverify_t.st)",
@@ -548,7 +550,7 @@ def test_what_runs_without_a_call_by_its_name_is_not_run_on_either_side(pg, othe
         pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
     left = {x["name"].split("(")[0]: x["reason"] for x in res["left_out"]}
     objs = {o["name"].split("(")[0] for o in res["objects"]}
-    assert set(NAMED_OK) | {"v_good", "same", "takes_ok"} <= objs and code == 0, (objs, left)
+    assert set(NAMED_OK) | {"v_good", "v_span", "same", "takes_ok"} <= objs and code == 0, (objs, left)
     for n in list(UNNAMED) + ["v_check", "v_sign", "v_far", "a_type", "a_result", "takes_default"]:
         assert n not in objs and n in left, (n, left)
     assert "the check of the type sqlverify_t.Log T" in left["u_check"] and "the operator" in left["u_sign"]
