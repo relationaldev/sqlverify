@@ -125,27 +125,27 @@ class OracleEngine(Engine):
             except Exception as e:  # a zone this server does not know: the run cannot be made as asked
                 raise ConnectionError("Oracle %s: %s: %s" % (ep.describe(), st, _err(e))) from e
         cur.close()
-        rz = self.run("SELECT SESSIONTIMEZONE, DBTIMEZONE, TO_CHAR(SYSTIMESTAMP, 'TZH:TZM') FROM dual")
+        rz = self.run("SELECT SESSIONTIMEZONE, DBTIMEZONE, TO_CHAR(SYSTIMESTAMP, 'TZH:TZM') FROM sys.dual")
         if rz.ok and rz.rows:
             self.session = {"session_time_zone": rz.rows[0][0], "database_time_zone": rz.rows[0][1],
                             "clock_offset": rz.rows[0][2],
                             "note": "SESSIONTIMEZONE was set; SYSDATE and SYSTIMESTAMP follow the server's clock "
                                     "(offset %s), not the session" % rz.rows[0][2]}
-        r = self.run("SELECT banner_full FROM v$version")
+        r = self.run("SELECT banner_full FROM sys.v_$version")
         banner = " ".join(str(r.rows[0][0]).split()) if r.ok and r.rows else "Oracle"
-        rv = self.run("SELECT version_full FROM product_component_version WHERE product LIKE 'Oracle%'")
+        rv = self.run("SELECT version_full FROM sys.product_component_version WHERE product LIKE 'Oracle%'")
         self.release = str(rv.rows[0][0]) if rv.ok and rv.rows else ""
         # BOOLEAN is a type of SQL from Oracle 23ai on: tried once, with the server's own answer deciding
-        rb = self.run("SELECT TRUE FROM dual")
+        rb = self.run("SELECT TRUE FROM sys.dual")
         self.boolean_note = None if rb.ok else (
             "SQL passes BOOLEAN only from Oracle 23ai on, and this server (%s) refused it (%s)" % (
                 self.release or banner, (rb.error or "")[:80]))
         # the longest character value SQL returns: 4000 bytes, or 32767 under MAX_STRING_SIZE = EXTENDED (RPAD
         # stops at the limit, so no privilege is needed to read it)
-        rl = self.run("SELECT LENGTHB(RPAD('x', 32767, 'x')) FROM dual")
+        rl = self.run("SELECT LENGTHB(RPAD('x', 32767, 'x')) FROM sys.dual")
         if rl.ok and rl.rows:
             self.sql_text_limit = int(plain_text(rl.rows[0][0]))
-        r2 = self.run("SELECT parameter, value FROM nls_database_parameters WHERE parameter IN "
+        r2 = self.run("SELECT parameter, value FROM sys.nls_database_parameters WHERE parameter IN "
                       "('NLS_CHARACTERSET', 'NLS_DATE_FORMAT', 'NLS_LENGTH_SEMANTICS') ORDER BY 1")
         self.version = "%s; %s" % (banner, ", ".join("%s %s" % (a, b) for a, b in r2.rows) if r2.ok else "")
         params = dict(r2.rows) if r2.ok else {}
@@ -297,21 +297,21 @@ class OracleEngine(Engine):
 
     def schema_names(self) -> list[str]:
         """The database's users that Oracle does not maintain (the application's schemas)."""
-        r = self.run("SELECT username FROM all_users WHERE oracle_maintained = 'N' ORDER BY 1")
+        r = self.run("SELECT username FROM sys.all_users WHERE oracle_maintained = 'N' ORDER BY 1")
         return [x[0] for x in r.rows] if r.ok else []
 
     def _in(self, schemas: list[str]) -> str:
         return "(%s)" % ", ".join(self.string_literal(s.upper() if s == s.lower() else s) for s in schemas)
 
     identity_sql = "SELECT SYS_CONTEXT('USERENV', 'SERVER_HOST'), SYS_CONTEXT('USERENV', 'DB_UNIQUE_NAME'), " \
-                   "SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual"
+                   "SYS_CONTEXT('USERENV', 'CON_NAME') FROM sys.dual"
 
     def catalog(self, schemas: list[str]) -> Catalog:
         schemas = [s.upper() if s == s.lower() else s for s in schemas]
         cat = Catalog(schemas=schemas)
         sin = self._in(schemas)
         r = self.run("SELECT c.owner, c.table_name, c.column_name, c.data_type, c.data_length, c.data_precision, "
-                     "c.data_scale, c.char_used, c.virtual_column, c.char_length FROM all_tab_cols c JOIN all_tables t ON "
+                     "c.data_scale, c.char_used, c.virtual_column, c.char_length FROM sys.all_tab_cols c JOIN sys.all_tables t ON "
                      "t.owner = c.owner AND t.table_name = c.table_name WHERE c.owner IN %s AND c.hidden_column = 'NO' "
                      "AND t.dropped = 'NO' ORDER BY c.owner, c.table_name, c.column_id" % sin)
         _need(r)
@@ -330,14 +330,14 @@ class OracleEngine(Engine):
                 typ = dtp
             t = cat.tables.setdefault((own.lower(), tab.lower()), Table(own, tab))
             t.columns.append(Column(col, typ, virt == "YES"))
-        r = self.run("SELECT v.owner, v.view_name, v.text, o.status FROM all_views v JOIN all_objects o ON "
+        r = self.run("SELECT v.owner, v.view_name, v.text, o.status FROM sys.all_views v JOIN sys.all_objects o ON "
                      "o.owner = v.owner AND o.object_name = v.view_name AND o.object_type = 'VIEW' "
                      "WHERE v.owner IN %s" % sin)
         _need(r)
         for own, name, text, status in r.rows:
             cat.views[(own.lower(), name.lower())] = View(own, name, text or "", "view", status == "VALID", status)
         r = self.run("SELECT owner, name, type, referenced_owner, referenced_name, referenced_type FROM "
-                     "all_dependencies WHERE owner IN %s AND referenced_owner IN %s AND type IN ('VIEW', "
+                     "sys.all_dependencies WHERE owner IN %s AND referenced_owner IN %s AND type IN ('VIEW', "
                      "'FUNCTION', 'PROCEDURE', 'PACKAGE BODY', 'TRIGGER')" % (sin, sin))
         _need(r)
         for own, name, typ, rown, rname, rtyp in r.rows:
@@ -352,11 +352,11 @@ class OracleEngine(Engine):
                 cat.view_deps.setdefault((own.lower(), name.lower()), set()).add(ref)
             else:
                 cat.func_deps.setdefault((own.lower(), name.lower()), set()).add(ref)
-        r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE owner IN %s AND "
+        r = self.run("SELECT owner, object_name, object_type, status FROM sys.all_objects WHERE owner IN %s AND "
                      "object_type IN ('FUNCTION', 'PROCEDURE')" % sin)
         _need(r)
         status = {(o, n, t): s for o, n, t, s in r.rows}
-        r = self.run("SELECT owner, name, type, text FROM all_source WHERE owner IN %s AND type IN ('FUNCTION', "
+        r = self.run("SELECT owner, name, type, text FROM sys.all_source WHERE owner IN %s AND type IN ('FUNCTION', "
                      "'PROCEDURE', 'PACKAGE BODY', 'TYPE', 'TYPE BODY', 'TRIGGER') "
                      "ORDER BY owner, name, type, line" % sin)
         _need(r)
@@ -371,14 +371,14 @@ class OracleEngine(Engine):
             if typ != "TRIGGER":
                 cat.units[name.lower()] = cat.units.get(name.lower(), "") + "\n" + "".join(lines)
         r = self.run("SELECT owner, object_name, NVL(overload, '0'), position, argument_name, data_type, in_out "
-                     "FROM all_arguments WHERE owner IN %s AND package_name IS NULL AND data_level = 0 "
+                     "FROM sys.all_arguments WHERE owner IN %s AND package_name IS NULL AND data_level = 0 "
                      "ORDER BY owner, object_name, overload, sequence" % sin)
         _need(r)
         sigs: dict[tuple[str, str, str], list] = {}
         for own, name, ov, pos, an, dtp, io in r.rows:
             sigs.setdefault((own, name, ov), []).append((_i(pos), an, dtp, io))
         # standalone pipelined table functions (phase 3: compared by their rows)
-        rp = self.run("SELECT owner, object_name FROM all_procedures WHERE owner IN %s AND object_type = 'FUNCTION' "
+        rp = self.run("SELECT owner, object_name FROM sys.all_procedures WHERE owner IN %s AND object_type = 'FUNCTION' "
                       "AND pipelined = 'YES'" % sin)
         piped = {(o, n) for o, n in rp.rows} if rp.ok else set()
         for (own, name, typ), st in status.items():
@@ -409,7 +409,7 @@ class OracleEngine(Engine):
         out)."""
         from ..builtins import Supplied
         from ..plsql import calls_in
-        r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM all_synonyms WHERE owner IN %s" % sin)
+        r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM sys.all_synonyms WHERE owner IN %s" % sin)
         _need(r)
         for syn, town, tname, link in r.rows:
             if link:
@@ -419,11 +419,11 @@ class OracleEngine(Engine):
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}
-        r1 = self.run("SELECT username, oracle_maintained FROM all_users")
-        r2 = self.run("SELECT owner, object_name FROM all_objects WHERE object_type = 'PACKAGE' AND "
+        r1 = self.run("SELECT username, oracle_maintained FROM sys.all_users")
+        r2 = self.run("SELECT owner, object_name FROM sys.all_objects WHERE object_type = 'PACKAGE' AND "
                       "oracle_maintained = 'Y'")
         r3 = self.run("SELECT s.synonym_name, s.table_owner, s.table_name, s.db_link, o.object_type, "
-                      "o.oracle_maintained FROM all_synonyms s LEFT JOIN all_objects o ON o.owner = s.table_owner "
+                      "o.oracle_maintained FROM sys.all_synonyms s LEFT JOIN sys.all_objects o ON o.owner = s.table_owner "
                       "AND o.object_name = s.table_name AND o.object_type IN ('PACKAGE', 'FUNCTION', 'PROCEDURE') "
                       "WHERE s.owner = 'PUBLIC' AND (s.db_link IS NOT NULL OR o.object_type IS NOT NULL)")
         if not (r1.ok and r2.ok and r3.ok):
@@ -449,9 +449,9 @@ class OracleEngine(Engine):
                         if len(p) > 2 and p[0] in sup.users and p[1] in sup.packages})
         for i in range(0, len(named), 500):
             chunk = named[i:i + 500]
-            r = self.run("SELECT object_name, procedure_name FROM all_procedures WHERE object_type = 'PACKAGE' AND "
+            r = self.run("SELECT object_name, procedure_name FROM sys.all_procedures WHERE object_type = 'PACKAGE' AND "
                          "procedure_name IS NOT NULL AND object_name IN (%s) AND owner IN (SELECT username FROM "
-                         "all_users WHERE oracle_maintained = 'Y')" % ", ".join(
+                         "sys.all_users WHERE oracle_maintained = 'Y')" % ", ".join(
                              self.string_literal(n.upper()) for n in chunk))
             if not r.ok:
                 log.warning("the routines of Oracle-supplied packages could not be read: %s", r.error[:200])
@@ -470,22 +470,22 @@ class OracleEngine(Engine):
         un = Unread(read={s.upper() for s in cat.schemas},
                     maintained={u.upper() for u in (cat.supplied.users or MAINTAINED)})
         r = self.run("SELECT owner, name, type, referenced_owner, referenced_name, referenced_type, "
-                     "referenced_link_name FROM all_dependencies WHERE owner IN %s" % sin)
+                     "referenced_link_name FROM sys.all_dependencies WHERE owner IN %s" % sin)
         _need(r)
         for own, name, typ, rown, rname, rtyp, link in r.rows:
             un.refs.setdefault((own, name, typ), []).append((rown or "", rname or "", rtyp or "", link or ""))
-        r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE owner IN %s" % sin)
+        r = self.run("SELECT owner, object_name, object_type, status FROM sys.all_objects WHERE owner IN %s" % sin)
         _need(r)
         for own, name, typ, st in r.rows:
             un.objects.setdefault((own, name), {})[typ] = st
         # the code a virtual column calls has no row in ALL_DEPENDENCIES; its expression names it as "OWNER"."NAME"(
-        r = self.run("SELECT owner, table_name, data_default FROM all_tab_cols WHERE owner IN %s AND virtual_column = "
+        r = self.run("SELECT owner, table_name, data_default FROM sys.all_tab_cols WHERE owner IN %s AND virtual_column = "
                      "'YES' AND user_generated = 'YES'" % sin)
         _need(r)
         code = [(own, name, "TABLE", text) for own, name, text in r.rows]
         # the function an index computes runs with every row that is written
         r = self.run("SELECT table_owner, table_name, index_owner, index_name, column_expression FROM "
-                     "all_ind_expressions WHERE table_owner IN %s ORDER BY 1, 2, 3, 4, column_position" % sin)
+                     "sys.all_ind_expressions WHERE table_owner IN %s ORDER BY 1, 2, 3, 4, column_position" % sin)
         _need(r)
         for town, tab, own, name, text in r.rows:
             code.append((own, name, "INDEX", text))
@@ -494,22 +494,22 @@ class OracleEngine(Engine):
             for to in re.findall(r'"([^"]+)"\."([^"]+)"(?=\s*[(.])', text or ""):
                 typ = [t for t in ("PACKAGE", "TYPE") if t in un.objects.get(to, {})] or ["FUNCTION"]
                 un.refs.setdefault((own, name, kind_of), []).append((*to, typ[0], ""))
-        r = self.run("SELECT owner, type_name, methods FROM all_types WHERE owner IS NOT NULL")
+        r = self.run("SELECT owner, type_name, methods FROM sys.all_types WHERE owner IS NOT NULL")
         _need(r)
         un.methods = {(own, name): _i(m) or 0 for own, name, m in r.rows}
         # a body that is not seen is known not to exist in the account's own schema, and with DEBUG ANY PROCEDURE
-        r = self.run("SELECT USER FROM dual")
+        r = self.run("SELECT USER FROM sys.dual")
         _need(r)
         un.whole.add(r.rows[0][0])
-        r = self.run("SELECT COUNT(*) FROM session_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        r = self.run("SELECT COUNT(*) FROM sys.session_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
         if r.ok and _i(r.rows[0][0]):
             un.whole |= un.read
-        r = self.run("SELECT schema FROM session_schema_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
+        r = self.run("SELECT schema FROM sys.session_schema_privs WHERE privilege = 'DEBUG ANY PROCEDURE'")
         if r.ok:  # a view of Oracle 23ai and later
             un.whole |= {x[0] for x in r.rows}
         un.texts = {k: "".join(v) for k, v in src.items()}
         un.texts.update({(v.schema, v.name, "VIEW"): v.text for v in cat.views.values()})
-        r = self.run("SELECT DISTINCT owner, name, type FROM all_errors WHERE owner IN %s AND attribute = 'ERROR'" % sin)
+        r = self.run("SELECT DISTINCT owner, name, type FROM sys.all_errors WHERE owner IN %s AND attribute = 'ERROR'" % sin)
         _need(r)
         un.errors = {tuple(x) for x in r.rows}
         self._bodies(un)
@@ -521,14 +521,14 @@ class OracleEngine(Engine):
             done |= todo
             for i in range(0, len(names), 500):
                 nin = ", ".join(self.string_literal(n) for n in names[i:i + 500])
-                r = self.run("SELECT owner, synonym_name, table_owner, table_name, db_link FROM all_synonyms WHERE "
+                r = self.run("SELECT owner, synonym_name, table_owner, table_name, db_link FROM sys.all_synonyms WHERE "
                              "synonym_name IN (%s)" % nin)
                 _need(r)
                 for own, syn, town, tname, link in r.rows:
                     un.synonyms[(own, syn)] = (town or "", tname or "", link or "")
                 far = sorted({un.synonyms[k][1] for k in un.synonyms if k[1] in names[i:i + 500]})
                 for j in range(0, len(far), 500):
-                    r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE object_name "
+                    r = self.run("SELECT owner, object_name, object_type, status FROM sys.all_objects WHERE object_name "
                                  "IN (%s)" % ", ".join(self.string_literal(n) for n in far[j:j + 500]))
                     _need(r)
                     for own, name, typ, st in r.rows:
@@ -570,7 +570,7 @@ class OracleEngine(Engine):
         """The packages of the schemas: texts, states, public routines and their arguments, all from the catalog
         (ALL_OBJECTS, ALL_SOURCE, ALL_PROCEDURES, ALL_ARGUMENTS), and the private synonyms (ALL_SYNONYMS)."""
         from ..plsql import parse_spec
-        r = self.run("SELECT owner, object_name, object_type, status FROM all_objects WHERE owner IN %s AND "
+        r = self.run("SELECT owner, object_name, object_type, status FROM sys.all_objects WHERE owner IN %s AND "
                      "object_type IN ('PACKAGE', 'PACKAGE BODY')" % sin)
         _need(r)
         for own, name, typ, st in r.rows:
@@ -581,7 +581,7 @@ class OracleEngine(Engine):
                 pk.body_status = st
         if not cat.packages:
             return
-        r = self.run("SELECT owner, name, text FROM all_source WHERE owner IN %s AND type = 'PACKAGE' "
+        r = self.run("SELECT owner, name, text FROM sys.all_source WHERE owner IN %s AND type = 'PACKAGE' "
                      "ORDER BY owner, name, line" % sin)
         _need(r)
         spec: dict[tuple[str, str], list[str]] = {}
@@ -595,12 +595,12 @@ class OracleEngine(Engine):
             if first.strip():
                 cat.units[pk.name.lower()] = cat.units.get(pk.name.lower(), "") + "\n" + first
         r = self.run("SELECT owner, object_name, procedure_name, subprogram_id, overload, pipelined FROM "
-                     "all_procedures WHERE owner IN %s AND object_type = 'PACKAGE' AND procedure_name IS NOT NULL "
+                     "sys.all_procedures WHERE owner IN %s AND object_type = 'PACKAGE' AND procedure_name IS NOT NULL "
                      "ORDER BY owner, object_name, subprogram_id" % sin)
         _need(r)
         subs = [(own, pkg, name, _i(sid), ov or "", pip == "YES") for own, pkg, name, sid, ov, pip in r.rows]
         r = self.run("SELECT owner, package_name, subprogram_id, position, argument_name, data_type, in_out, "
-                     "defaulted, type_owner, type_name, type_subname FROM all_arguments WHERE owner IN %s AND "
+                     "defaulted, type_owner, type_name, type_subname FROM sys.all_arguments WHERE owner IN %s AND "
                      "package_name IS NOT NULL AND data_level = 0 ORDER BY owner, package_name, subprogram_id, "
                      "sequence" % sin)
         _need(r)
@@ -608,7 +608,7 @@ class OracleEngine(Engine):
         for own, pkg, sid, pos, an, dtp, io, dflt, tow, tn, tsn in r.rows:
             args.setdefault((own, pkg, _i(sid)), []).append((_i(pos), an, dtp, io, dflt, tn, tsn))
         # the schema-level SQL types (CREATE TYPE, in the type catalog) that package routines take or return
-        rt = self.run("SELECT DISTINCT a.type_name FROM all_arguments a JOIN all_types t ON t.owner = a.type_owner "
+        rt = self.run("SELECT DISTINCT a.type_name FROM sys.all_arguments a JOIN sys.all_types t ON t.owner = a.type_owner "
                       "AND t.type_name = a.type_name WHERE a.owner IN %s AND a.package_name IS NOT NULL AND "
                       "a.type_subname IS NULL AND a.type_name IS NOT NULL" % sin)
         if rt.ok:
@@ -808,21 +808,21 @@ class OracleEngine(Engine):
         table with an action (ALL_CONSTRAINTS), column defaults and identity columns (ALL_TAB_COLUMNS), sequences
         (ALL_SEQUENCES) of the schemas read."""
         sin = self._in(cat.schemas)
-        r = self.run("SELECT owner, name, text FROM all_source WHERE owner IN %s AND type = 'TRIGGER' "
+        r = self.run("SELECT owner, name, text FROM sys.all_source WHERE owner IN %s AND type = 'TRIGGER' "
                      "ORDER BY owner, name, line" % sin)
         _need(r)
         texts: dict[tuple, list[str]] = {}
         for own, name, text in r.rows:
             texts.setdefault((own, name), []).append(text or "")
         # the columns of UPDATE OF (ALL_TRIGGER_COLS, COLUMN_LIST = 'YES')
-        r = self.run("SELECT trigger_owner, trigger_name, column_name FROM all_trigger_cols WHERE table_owner IN %s "
+        r = self.run("SELECT trigger_owner, trigger_name, column_name FROM sys.all_trigger_cols WHERE table_owner IN %s "
                      "AND column_list = 'YES' ORDER BY trigger_owner, trigger_name, column_name" % sin)
         _need(r)
         upd_of: dict[tuple, list] = {}
         for own, name, col in r.rows:
             upd_of.setdefault((own, name), []).append(col)
         r = self.run("SELECT owner, trigger_name, table_owner, table_name, trigger_type, triggering_event, status, "
-                     "when_clause FROM all_triggers WHERE table_owner IN %s AND base_object_type IN ('TABLE', 'VIEW') "
+                     "when_clause FROM sys.all_triggers WHERE table_owner IN %s AND base_object_type IN ('TABLE', 'VIEW') "
                      "ORDER BY owner, trigger_name" % sin)
         _need(r)
         for own, name, town, tname, ttype, event, status, when in r.rows:
@@ -834,20 +834,20 @@ class OracleEngine(Engine):
                                         status == "ENABLED", "".join(texts.get((own, name), [])),
                                         columns=upd_of.get((own, name), []), when=(when or "").strip()))
         # DDL and system triggers (on a schema or the database): listed, never compared
-        r = self.run("SELECT owner, trigger_name, base_object_type, triggering_event FROM all_triggers WHERE owner IN "
+        r = self.run("SELECT owner, trigger_name, base_object_type, triggering_event FROM sys.all_triggers WHERE owner IN "
                      "%s AND base_object_type NOT IN ('TABLE', 'VIEW') ORDER BY owner, trigger_name" % sin)
         if r.ok:
             for own, name, base, event in r.rows:
                 cat.other_triggers.append({"name": "%s.%s" % (own, name), "what": "a trigger on the %s, on %s" % (
                     (base or "?").strip().lower(), " OR ".join(x.strip() for x in (event or "").split(" OR ")))})
-        r = self.run("SELECT c.owner, c.table_name, cc.column_name FROM all_constraints c JOIN all_cons_columns cc ON "
+        r = self.run("SELECT c.owner, c.table_name, cc.column_name FROM sys.all_constraints c JOIN sys.all_cons_columns cc ON "
                      "cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE c.constraint_type = 'P' AND "
                      "c.owner IN %s ORDER BY c.owner, c.table_name, cc.position" % sin)
         _need(r)
         for own, tab, col in r.rows:
             cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).primary_key.append(col)
-        r = self.run("SELECT c.owner, c.table_name, c.constraint_name, cc.column_name FROM all_constraints c JOIN "
-                     "all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE "
+        r = self.run("SELECT c.owner, c.table_name, c.constraint_name, cc.column_name FROM sys.all_constraints c JOIN "
+                     "sys.all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE "
                      "c.constraint_type = 'U' AND c.owner IN %s ORDER BY c.owner, c.table_name, c.constraint_name, "
                      "cc.position" % sin)
         if r.ok:  # unique keys (the statements over several rows of a trigger's table, `triggers.statements`)
@@ -861,13 +861,13 @@ class OracleEngine(Engine):
                "c.r_owner AND p.constraint_name = c.r_constraint_name WHERE c.constraint_type = 'R' AND p.owner IN %s")
         r = self.run(ask % ("sys.dba_constraints", "sys.dba_constraints", sin))
         if not r.ok:
-            r = self.run(ask % ("all_constraints", "all_constraints", sin))
+            r = self.run(ask % ("sys.all_constraints", "sys.all_constraints", sin))
             _need(r)
             self._unseen_children(cat, sin)
         for own, tab, pown, ptab, rule in r.rows:
             cat.facts.setdefault((pown.lower(), ptab.lower()), TableFacts()).referred_by.append(
                 ((own.lower(), tab.lower()), rule or "NO ACTION", "NO ACTION"))
-        r = self.run("SELECT owner, table_name, column_name, data_default, identity_column FROM all_tab_columns "
+        r = self.run("SELECT owner, table_name, column_name, data_default, identity_column FROM sys.all_tab_columns "
                      "WHERE owner IN %s AND (default_length > 0 OR identity_column = 'YES')" % sin)
         _need(r)
         for own, tab, col, dflt, ident in r.rows:
@@ -876,17 +876,17 @@ class OracleEngine(Engine):
                 f.defaults[col.lower()] = str(dflt).strip().lower()
             if ident == "YES":
                 f.identity.add(col.lower())
-        r = self.run("SELECT owner, table_name, column_name FROM all_tab_columns WHERE owner IN %s AND nullable = 'N'"
+        r = self.run("SELECT owner, table_name, column_name FROM sys.all_tab_columns WHERE owner IN %s AND nullable = 'N'"
                      % sin)
         if r.ok:
             for own, tab, col in r.rows:
                 cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).not_null.add(col.lower())
-        r = self.run("SELECT owner, table_name, column_name FROM all_tab_cols WHERE owner IN %s AND virtual_column = "
+        r = self.run("SELECT owner, table_name, column_name FROM sys.all_tab_cols WHERE owner IN %s AND virtual_column = "
                      "'YES' AND hidden_column = 'NO'" % sin)
         if r.ok:
             for own, tab, col in r.rows:
                 cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).generated.add(col.lower())
-        r = self.run("SELECT sequence_owner, sequence_name FROM all_sequences WHERE sequence_owner IN %s "
+        r = self.run("SELECT sequence_owner, sequence_name FROM sys.all_sequences WHERE sequence_owner IN %s "
                      "ORDER BY 1, 2" % sin)
         _need(r)
         cat.sequences = [(o, n) for o, n in r.rows]
@@ -895,10 +895,10 @@ class OracleEngine(Engine):
     def _unseen_children(self, cat: Catalog, sin: str) -> None:
         """Without DBA_CONSTRAINTS, a table that refers to one read may exist unseen: to an account that is not the
         owner, any; to the owner, one of a schema that was granted REFERENCES."""
-        r = self.run("SELECT USER FROM dual")
+        r = self.run("SELECT USER FROM sys.dual")
         _need(r)
         user = r.rows[0][0]
-        r = self.run("SELECT DISTINCT table_schema, table_name FROM all_tab_privs WHERE table_schema IN %s AND privilege = "
+        r = self.run("SELECT DISTINCT table_schema, table_name FROM sys.all_tab_privs WHERE table_schema IN %s AND privilege = "
                      "'REFERENCES'" % sin)
         _need(r)
         granted = {(o.lower(), t.lower()) for o, t in r.rows}
@@ -969,7 +969,7 @@ class OracleEngine(Engine):
         if not cat.schemas:
             return {}
         block = ("DECLARE r CLOB; v NUMBER; BEGIN DBMS_LOB.CREATETEMPORARY(r, TRUE); "
-                 "FOR s IN (SELECT sequence_owner o, sequence_name n, last_number l FROM all_sequences "
+                 "FOR s IN (SELECT sequence_owner o, sequence_name n, last_number l FROM sys.all_sequences "
                  "WHERE sequence_owner IN %s ORDER BY 1, 2) LOOP BEGIN "
                  "EXECUTE IMMEDIATE 'SELECT \"' || s.o || '\".\"' || s.n || '\".CURRVAL FROM dual' INTO v; "
                  "DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || TO_CHAR(v) || CHR(10)); "
