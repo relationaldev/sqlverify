@@ -340,7 +340,8 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   an extension or of PostgreSQL itself that is neither on the list of harmless routines nor declared to change
   nothing (`IMMUTABLE`, `STABLE`). When your functions use helpers in a schema of their own, name it too
   (`?schema=app,util`): its routines are then read and followed. A view of the target that reaches such code, takes a
-  sequence's value or leaves the transaction is not read. What the reader cannot place leaves the function out, with
+  sequence's value or leaves the transaction is not read. A function that reads a foreign table is left out, since the
+  read reaches another server. What the reader cannot place leaves the function out, with
   the place named: a statement or a called name of PostgreSQL that it does not know, a character outside ASCII that is
   no letter in the code of the other engines. On a PostgreSQL source (upgrade mode) every call and
   read runs in a read-only transaction that is rolled back, and the rule is default deny again: what a read-only
@@ -1510,12 +1511,27 @@ that takes a transaction-level advisory lock (`pg_advisory_xact_lock` and the li
 so: the lock ends with the call's rolled-back transaction, and a call that waits for a lock another session holds
 runs out of time (`--call-timeout`).
 
+#### What runs without a call by its name
+
+On either side, a PostgreSQL database runs code that no text calls. The tool asks the catalog where that is so and
+reads the code behind it like any other: the check and the default of a domain, a cast, an operator, an operator class
+and a range type that the application defines, a parameter's default, a row policy, and a view of a schema that the URL
+does not name. When that code takes a sequence's value, acts outside the call (`dblink`, a file, another session), runs
+dynamic SQL or is not read, every function and view that may reach it is left out, with the place in the reason: `runs
+code through the check of the type app.order_no: calls util.log_it, code of a schema that is not read: what it does is
+unknown`. A function or view may reach a type when it names the type, or a table, a view or a routine that holds it; an
+operator when its sign stands in the text. With `--compare-effects` a table is not written when one of its defaults,
+checks, indexes, rules or column types leads to such code; `--copy-rows` does not copy into it, and a table with such a
+row policy is not read. A routine that runs a query given to it as text (`query_to_xml`, `ts_stat`, `crosstab`) or that
+reads a view or a type named in a text (`table_to_xml`, `pg_input_is_valid`) is not called. An ordinary domain, operator
+or default changes nothing.
+
 Which application routines a text calls (`sources.Units`) is read where a routine's name stands in call position:
 followed by `(` and not a word of the grammar there. `DELETE FROM t`, `CREATE TABLE`, `INSERT INTO t (...)`, `UPDATE
 t SET`, `VALUES (`, `IN (`, `EXISTS (`, `COALESCE(` are no calls of routines named `delete`, `create` and the like; nor
 is a name the statement creates, drops or fills (`CREATE TABLE t (`, `DROP FUNCTION f(`, `EXECUTE FUNCTION f()` of a
 `CREATE TRIGGER`), a cast (`::numeric(10, 2)`) or an alias's columns (`AS t(a, b)`); `"create"(x)`, quoted, is a call;
-a routine of one parameter of a composite type called as `x.f` counts too. When two schemas read hold routines of one
+a routine that takes one argument, called as `x.f` or `(expression).f`, counts too. When two schemas read hold routines of one
 name, each is read apart (`schema.name` in a reason): a qualified call reaches that schema's, an unqualified one those
 of the schemas of its search path that hold it (the routine's own `SET search_path`, else the schemas read and
 `public`). On Oracle, SQL Server and Db2, where a routine may be called without parentheses, a unit's name anywhere
@@ -2528,10 +2544,8 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 - **Upgrades: the reading of the texts decides what is called.** On a PostgreSQL source the server refuses writes to
   tables, but what it does not refuse (a sequence, a notification, a session setting, a foreign table, an extension's
   code) is kept from being called only by reading the routines' texts (`pg_builtins`). A call is a name followed by
-  `(`; a routine reached another way is not seen: through an operator or a cast an application defines, through a
-  view a routine reads (the view is checked when it is read itself, not as part of the routine; a write through it is
-  refused by the server and listed), or through a trigger fired by a routine's write (with the two options: triggers are read
-  as between engines). A name that is a routine of both the application and `pg_catalog` is taken as the application's.
+  `(`; what runs without a call by its name is read from the catalog (What runs without a call by its name). The code of
+  a type, an operator class or an extension written in C is not read. A name that is a routine of both the application and `pg_catalog` is taken as the application's.
 - **Upgrades: overloads and procedures.** Functions pair by name and argument types, overload by overload; procedures
   pair as between engines (by schema, name and parameters), not by their argument types. A function left out in phase
   1 under the name of one overload (`f(integer)`) is not taken up again by the comparison by effects.

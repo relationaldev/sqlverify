@@ -34,6 +34,16 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   from a file or a program of the server in every form, `DO` with its text in single quotes, aggregates,
   quoted names of routines, functions written with `BEGIN ATOMIC` or `RETURN`, and functions that read a view that
   moves a sequence are seen.
+- **PostgreSQL: code that runs without a call by its name is read**, on both sides: the check and the default of a
+  domain, casts, operators, operator classes and range types of the application, parameters' defaults, row policies,
+  and views of schemas that the URL does not name. When such code writes outside the call, moves a sequence or is not
+  read, every function and view that may reach it is left out, with the place in the reason. With `--compare-effects` the
+  same holds for the defaults, checks, indexes, rules, column types and trigger conditions of a table that is written, for the triggers of
+  its partitions and children, and for a trigger function in another language than PL/pgSQL; `--copy-rows` does not
+  copy into such a table and does not refresh such a materialized view.
+- PostgreSQL: a routine called as a field (`(expression).f`) or behind two dots (`1..f(3)`), one found through a
+  `search_path` that a text sets, and routines that run a query given to them as text (`query_to_xml`, `ts_stat`,
+  `crosstab`) are seen. A function of the target that reads a foreign table is left out, as on a source.
 - Comments and strings are read as the engine reads them: `--/*`, nested comments (PostgreSQL, SQL Server), a comment
   ended by a carriage return (PostgreSQL), `q'[...]'`, `E'...'`, a quote inside a quoted name.
 - Every read of a view on a PostgreSQL target is rolled back.

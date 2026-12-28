@@ -446,7 +446,7 @@ NOT_READ = {  # function -> (its body on the target, a piece of the reason)
     "f_variable": ("DECLARE function text := 'SELECT 1'; BEGIN EXECUTE function; END", "dynamic SQL"),
     "f_aggregate": ("PERFORM sqlverify_t.agg_w(id) FROM sqlverify_t.t", "a sequence"),
     "f_internal": ("PERFORM sqlverify_t.abs_c(1)", "is written in the language internal"),
-    "f_xml": ("PERFORM query_to_xml('SELECT 1', true, true, '')", "calls query_to_xml, a PostgreSQL-supplied routine")}
+    "f_xml": ("PERFORM query_to_xml('SELECT 1', true, true, '')", "calls query_to_xml, which runs the statement")}
 READ = {"f_ok": "PERFORM sqlverify_t.größe(1), sqlverify_t.\"Is Ok\"(1), upper('a'), sqlverify_t.agg_ok(id) FROM "
                 "sqlverify_t.t",
         "f_words": "WITH q(a, b) AS (SELECT 1, 2) SELECT a INTO p FROM q u(a, b); p := p::numeric(10, 0)"}
@@ -561,9 +561,20 @@ PLACES = {  # table -> its columns besides id and a, and what else it has; each 
     "w_part": ("c int", "CREATE INDEX ON sqlverify_t.w_part (a) WHERE sqlverify_u.ran(a) > 0"),
     "w_generated": ("c int GENERATED ALWAYS AS (sqlverify_u.ran(a)) STORED", ""),
     "w_type": ('c sqlverify_t."Log T" DEFAULT 1', ""),
-    "w_rule": ("c int", "CREATE RULE r AS ON INSERT TO sqlverify_t.w_rule DO ALSO SELECT sqlverify_u.ran(1)")}
+    "w_rule": ("c int", "CREATE RULE r AS ON INSERT TO sqlverify_t.w_rule DO ALSO SELECT sqlverify_u.ran(1)"),
+    "w_when": ("c int", "CREATE FUNCTION sqlverify_t.tr() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; CREATE TRIGGER "
+                        "r BEFORE INSERT ON sqlverify_t.w_when FOR EACH ROW WHEN (sqlverify_u.ran(new.a) > 0) EXECUTE FUNCTION "
+                        "sqlverify_t.tr()"),
+    "w_lang": ("c int", "CREATE FUNCTION sqlverify_t.ti() RETURNS trigger LANGUAGE internal AS 'suppress_redundant_updates_trigger'; "
+                        "CREATE TRIGGER r BEFORE UPDATE ON sqlverify_t.w_lang FOR EACH ROW EXECUTE FUNCTION sqlverify_t.ti()"),
+    "w_child": ("c int", "CREATE TABLE sqlverify_t.w_kid () INHERITS (sqlverify_t.w_child); CREATE FUNCTION sqlverify_u.tk() RETURNS "
+                         "trigger LANGUAGE plpgsql AS 'BEGIN PERFORM sqlverify_u.ran(1); RETURN new; END'; CREATE TRIGGER r AFTER "
+                         "UPDATE ON sqlverify_t.w_kid FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tk()")}
 PLACES_OK = {"k_default": ("c int DEFAULT sqlverify_t.same(1)", ""), "k_check": ("CHECK (sqlverify_t.same(a) > 0)", ""),
              "k_index": ("c int", "CREATE INDEX ON sqlverify_t.k_index (sqlverify_t.same(a)) WHERE a > 0"),
+             "k_when": ("c int", "CREATE FUNCTION sqlverify_t.tk() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; "
+                                 "CREATE TRIGGER r BEFORE INSERT ON sqlverify_t.k_when FOR EACH ROW WHEN (new.a > 0) EXECUTE "
+                                 "FUNCTION sqlverify_t.tk()"),
              "k_type": ('c sqlverify_t."Is Ok" DEFAULT 1', "")}
 
 
@@ -588,7 +599,7 @@ def test_a_table_whose_writing_runs_what_is_not_read_is_not_written(pg, other, t
     objs, left = {o["name"] for o in res["objects"]}, {x["name"]: x["reason"] for x in res["left_out"]}
     assert {"p_" + t for t in PLACES_OK} <= objs, (objs, left)
     for t in PLACES:
-        assert "p_" + t not in objs and "sqlverify_u.ran" in left["p_" + t], (t, left)
+        assert "p_" + t not in objs and ("language internal" if t == "w_lang" else "sqlverify_u.ran") in left["p_" + t], (t, left)
     assert moved == [[[False]], [[False]]]
 
 

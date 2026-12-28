@@ -410,12 +410,12 @@ class OracleEngine(Engine):
         from ..builtins import Supplied
         from ..plsql import calls_in
         r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM all_synonyms WHERE owner IN %s" % sin)
-        if r.ok:
-            for syn, town, tname, link in r.rows:
-                if link:
-                    cat.synonyms[syn.lower()] = ("@" + link, tname or "")
-                elif town and tname:
-                    cat.synonyms[syn.lower()] = (town, tname)
+        _need(r)
+        for syn, town, tname, link in r.rows:
+            if link:
+                cat.synonyms[syn.lower()] = ("@" + link, tname or "")
+            elif town and tname:
+                cat.synonyms[syn.lower()] = (town, tname)
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}

@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
+from ..sources import NOT_READ, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, clean
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -66,6 +67,16 @@ _UNWRITTEN = ("=", "<>", "<", "<=", ">", ">=", "~~", "!~~", "~~*", "!~~*", "~", 
 def _expr(text: str | None, calls: str | None) -> str:
     """An expression of the catalog and the calls of its functions as one text to read."""
     return "select (%s); %s" % (text or "", calls or "")
+
+
+def _constant_call(text: str) -> bool:
+    """Whether an expression of the catalog holds a call without a column in its arguments."""
+    c = clean(text, "postgres")
+    for m in _PG_CALL.finditer(c):
+        args = re.sub(r"::\s*%s(?:\s*\([\d\s,]*\))?" % QUALIFIED, " ", c[m.end():_closing(c, m.end())])
+        if not set(re.findall(r"(?:%s)(?!\s*\()" % _PG_IDENT, args)) - {"true", "false", "null", "array"}:
+            return True
+    return False
 
 
 def _oids(oids: list) -> str:
@@ -615,7 +626,8 @@ class PostgresEngine(Engine):
         for sch, name, text in rows("""SELECT n.nspname, c.relname, pg_get_viewdef(c.oid) FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'v' AND %s AND n.nspname NOT IN %s
                 ORDER BY 1, 2""" % (ours("n"), sin)):
-            out.append(Hidden("the view %s.%s" % (sch, name), text or "", names={name.lower()}))
+            out.append(Hidden("the view %s.%s" % (sch, name), text or "", names={"%s.%s" % (sch.lower(), name.lower())},
+                              view=(sch.lower(), name.lower())))
         # the places of a table: of a partition or a child too, which a statement on the parent reaches
         up: dict[tuple, set] = {}
         for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
@@ -629,7 +641,7 @@ class PostgresEngine(Engine):
                 cat.foreign_tables.setdefault(t, cat.foreign_tables["%s.%s" % key])
         k_used = self._CALLS % (self._USED % (("pg_constraint", "x.oid") * 2) +
                                 " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop)")
-        for what, when, name, text, calls, table, where in (
+        for what, kind, name, text, calls, table, where in (
                 ("the row policy %s of", "read", "x.polname", "concat_ws(', ', pg_get_expr(x.polqual, x.polrelid), "
                  "pg_get_expr(x.polwithcheck, x.polrelid))", used("pg_policy", "x.oid"),
                  "pg_policy x JOIN pg_class c ON c.oid = x.polrelid", "true"),
@@ -651,9 +663,32 @@ class PostgresEngine(Engine):
                     "SELECT n.nspname, c.relname, %s, %s, %s FROM %s JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE %s AND (%s) ORDER BY 1, 2, 3" % (name, text, calls, table, ours("n"), where)):
                 key = (sch.lower(), tab.lower())
+                # the planner computes a call of constants in an index or a check when the table is only read
+                when = "read" if kind == "read" or _constant_call(tx or "") else "write"
                 out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
-                                  names={tab.lower()} if when == "read" else set(),
-                                  tables=_above(key, up) if when == "write" else {key}, when=when))
+                                  names={t for _, t in _above(key, up)} if when == "read" else set(),
+                                  tables=_above(key, up), when=when))
+        # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
+        # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
+        for sch, tab, name, fn, lang, src, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
+                pn.nspname || '.' || p.proname, CASE WHEN pn.nspname = 'pg_catalog' THEN 'plpgsql' ELSE l.lanname END,
+                CASE WHEN pn.nspname = 'pg_catalog' THEN '' ELSE p.prosrc END, CASE WHEN g.tgqual IS NULL THEN '' ELSE
+                substring(pg_get_triggerdef(g.oid) FROM ' WHEN \\((.*)\\) EXECUTE ') END, %s
+                FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_proc p ON p.oid = g.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
+                JOIN pg_language l ON l.oid = p.prolang WHERE NOT g.tgisinternal AND g.tgenabled <> 'D' AND %s
+                ORDER BY 1, 2, 3""" % (self._CALLS % (self._USED % (("pg_trigger", "g.oid") * 2) + " EXCEPT SELECT g.tgfoid::oid"),
+                                       ours("n"))):
+            key = (sch.lower(), tab.lower())
+            where = "%s of the table %s.%s" % (name, sch, tab)
+            if cond:
+                out.append(Hidden("the condition of the trigger " + where, _expr(cond, calls), tables=_above(key, up),
+                                  when="write"))
+            if lang != "plpgsql":
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function "
+                                  "%s is written in the language %s, which is not read: %s" % (fn, lang, NOT_READ)))
+            elif _above(key, up) - {key}:
+                out.append(Hidden("the trigger " + where, src or "", tables=_above(key, up) - {key}, when="write", body=True))
         cat.hidden = out
 
     def _reached_by_type(self, of_type: list, rows: Any) -> None:
@@ -670,7 +705,7 @@ class PostgresEngine(Engine):
                     WHERE a.atttypid::int8 = ANY(%(o)s) AND a.attnum > 0 AND c.reltype <> 0
                 UNION SELECT g.rngtypid::int8, g.rngsubtype::int8 FROM pg_range g WHERE g.rngsubtype::int8 = ANY(%(o)s)
                 %(multi)s""" % {"o": _oids(new), "multi": """UNION SELECT g.rngmultitypid::int8, g.rngtypid::int8
-                    FROM pg_range g WHERE g.rngtypid::int8 = ANY(%s)""" % _oids(new) if self.major >= 14 else ""})
+                    FROM pg_range g WHERE g.rngtypid::int8 = ANY(%s)""" % _oids(new) if not 0 < self.major < 14 else ""})
             new = []
             for holder, held in found:
                 holds.setdefault(held, set()).add(holder)

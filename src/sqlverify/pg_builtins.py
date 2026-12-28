@@ -26,8 +26,13 @@ name: the reader does not understand the place.
 A PostgreSQL target (`Resolver(cat, target=True)`), whatever the source: a routine of a schema that is not read is left
 out in the same way, so is one of PostgreSQL's or of an extension unless it is on PURE or declared to change nothing
 (IMMUTABLE or STABLE); what a rolled-back transaction undoes (a setting, a notification, a large object) is allowed
-there. Operators and the casts PostgreSQL applies by itself call built-in routines too:
-those of pg_catalog are taken as harmless; a user-defined operator or cast is a known limit (README, Known limits).
+there.
+
+What runs without a call by its name (`base.Hidden`, read from the catalog by `PostgresEngine._hidden`): domains' checks
+and defaults, casts, operators, operator classes and range types of the application, parameters' defaults, row
+policies, views of schemas not read, and what the writing of a table runs. Each is judged as a routine is (`_runs`); a
+text that may reach one that must not run is left out (`hidden_reasons`). The operators and casts of pg_catalog are
+taken as harmless.
 """
 from __future__ import annotations
 
@@ -432,8 +437,13 @@ _STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 
 def _names_and_signs(text: str) -> tuple[set[str], list[str]]:
-    """The names a text holds (lower case, without their quotes) and its runs of operator signs."""
-    return words(text, "postgres"), sorted(set(_SYMBOLS.findall(re.sub(r'"(?:[^"]|"")*"', " ", clean(text, "postgres")))))
+    """The names a text holds (lower case, without their quotes), alone and as schema.name, and its runs of operator
+    signs."""
+    named = words(text, "postgres")
+    for w in re.findall(QUALIFIED, clean(text, "postgres")):
+        parts = [_unq(x) for x in re.findall(ANY_NAME, w)] if "." in w else []
+        named |= {".".join(parts[i:i + 2]) for i in range(len(parts) - 1)}
+    return named, sorted(set(_SYMBOLS.findall(re.sub(r'"(?:[^"]|"")*"', " ", clean(text, "postgres")))))
 
 
 def _reaches(h: Any, named: set[str], signs: list[str]) -> bool:
@@ -460,6 +470,10 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
         cat.runs_when_read = ({}, [], {})
         return cat.runs_when_read
     units = Units(cat, "postgres")
+    res = Resolver(cat, target=True)
+    for h in hidden.values():
+        if h.view and h.view[0] in res._paths():
+            h.names.add(h.view[1])
     texts = {**{"view " + n: t for n, t in views.items()}, **{n: h.text for n, h in hidden.items()},
              **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts}
     shown = {n: h.what for n, h in hidden.items()}
@@ -483,26 +497,29 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             calls[n] = units.calls(t, n) + ["view " + w for w in sorted(named & set(views))] + [
                 m for m in dict.fromkeys(places) if m != n]
         return calls[n]
-    res = Resolver(cat, target=True)
     own: dict[str, list[str]] = {}
 
     def says(n: str) -> list[str]:
         if n not in own:
             t = texts[n]
             # an expression of the catalog is no statement: only what it calls counts
-            by_text = [x for x in direct_reasons(t, "postgres")] if n not in hidden else \
+            by_text = [x for x in direct_reasons(t, "postgres")] if n not in hidden or hidden[n].body else \
                 [x for x in direct_reasons(t, "postgres") if x == "a sequence" or "outside the call" in x]
-            own[n] = sorted({x for x in by_text + res.called(t, units.paths.get(n)) + [units.not_read.get(n, "")]
+            unread = hidden[n].not_read if n in hidden else units.not_read.get(n, "")
+            if not unread and not t.strip() and (n.startswith(("view ", "stored ")) or n in hidden and hidden[n].view):
+                unread = "its text could not be read: " + NOT_READ
+            own[n] = sorted({x for x in by_text + res.called(t, units.paths.get(n)) + [unread]
                              if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
         return own[n]
 
-    def reasons(start: str) -> list[str]:
+    def reasons(start: str, sequences: bool = True) -> list[str]:
         order = [start]
         for n in order:  # grows while it is read
             order += [m for m in called(n) if m not in order]
         # what must never run first: the text is cut, and `effects` tells it from a sequence
         return ["%s%s" % ("" if n == start else "calls %s: " % n if n not in shown else "through %s: " % shown[n],
-                          "; ".join(says(n))) for n in sorted(order, key=lambda n: says(n) == ["a sequence"]) if says(n)]
+                          "; ".join(says(n))) for n in sorted(order, key=lambda n: says(n) == ["a sequence"])
+                if says(n) and (sequences or says(n) != ["a sequence"])]
     out: dict[str, str] = {}
     for v in sorted(views):
         rs = reasons("view " + v)
@@ -510,10 +527,8 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, "; ".join(rs)[:300])
     places = []
     for n, h in hidden.items():
-        rs = reasons(n)
         # a table's default that takes a value of a sequence is ordinary: what is written is read as before
-        if h.when == "write":
-            rs = [x for x in rs if not x.endswith("a sequence") or ";" in x]
+        rs = reasons(n, sequences=h.when != "write")
         if rs:
             places.append((h, "; ".join(rs)[:300]))
     refreshed = {k: "; ".join(rs)[:300] for n, k in stored.items() for rs in [reasons(n)] if rs}

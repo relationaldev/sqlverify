@@ -185,6 +185,11 @@ class Hidden:
     always: bool = False
     tables: set = field(default_factory=set)  # {(schema, name)}, lower case
     when: str = ""
+    # of a view of a schema not read: (schema, name). `names` holds schema.name; the name alone reaches it only where the
+    # schema is on a search path (`pg_builtins._runs`)
+    view: tuple = ()
+    body: bool = False  # `text` is a routine's whole text (a trigger's), not an expression of the catalog
+    not_read: str = ""  # why the text says nothing of what it runs
 
 
 @dataclass

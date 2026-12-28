@@ -82,6 +82,12 @@ With default options:
   whose name holds a letter outside ASCII, or in quotes a blank or a sign; on Oracle also one named like a word of
   another engine's grammar (`NORMALIZE`, `POSITION`, `LIMIT`, `OFFSET`), `s."NEXTVAL"` in quotes, and a view read
   through `DBURITYPE`. **Repaired in 0.4.1**, on Oracle with the help of `ALL_DEPENDENCIES`.
+- **PostgreSQL: a statement that the tool could not read was taken for harmless** (added 2026-12-28; reproduced on
+  PostgreSQL 17.12). A function whose `DO` block is given as a quoted string (`DO '...'`, `DO E'...'`), alone or with
+  `#variable_conflict` and other `#` lines, a label, declarations or nested blocks, was called with whatever the block
+  does: with `dblink` inside, 120 of 288 such functions were called and left rows on both sides, with and without the
+  door. The same held for `COPY` with parentheses inside parentheses, and for a trigger function in another language
+  than PL/pgSQL (with the door). **Repaired in 0.4.1:** what cannot be read leaves the function out, with that reason.
 - **PostgreSQL target: a helper in a schema that the URL does not name was called without being read** (added
   2026-12-28), and functions in another language than SQL and PL/pgSQL, `DO` with its text in single quotes, and
   `EXECUTE` of a variable named `function` or `procedure`. **Repaired in 0.4.1:** what is not read leaves the function
@@ -91,17 +97,19 @@ With default options:
   errors, and what it writes stays. Before a run, look into `DBA_TRIGGERS` for the event `ERROR`, and disable such
   triggers on the copy.
 - **`--copy-rows` refreshes every materialized view of the target schemas** (added 2026-12-28; by reading the code),
-  also those that read no copied table: their queries run, with the functions they call.
-- **Row security policies run at every read of their table** (added 2026-12-28; reproduced on Oracle, not run on
-  PostgreSQL). The function of an Oracle policy (`DBMS_RLS`) that writes and commits does so when the tool reads the
+  also those that read no copied table: their queries run, with the functions they call. **Since 0.4.1** a view whose
+  query runs code that must not run (a sequence, another database, code that is not read) is not refreshed.
+- **Oracle: row security policies run at every read of their table** (added 2026-12-28; reproduced on Oracle). The
+  function of a policy (`DBMS_RLS`) that writes and commits does so when the tool reads the
   table, as it does for every other reader. The tool does not look for such policies. The same holds for the handler
   of a fine-grained audit policy (`DBMS_FGA`; reproduced on Oracle): it runs at every read the policy covers. Before a
   run, look into `DBA_POLICIES` and `DBA_AUDIT_POLICIES` (column `PF_FUNCTION`), and disable such policies on the copy.
-- **PostgreSQL target: code reached without a call by its name is not seen** (added 2026-12-28): through an operator, a
-  cast, a domain's check, a parameter's default, or `(row).function`. What it writes is rolled back; a sequence it
-  moves stays moved. An aggregate of the application, a name written `U&"..."` and `query_to_xml` are **repaired in
-  0.4.1**. On Oracle: a view
-  read through the text of an XQuery (`fn:collection("oradb:/...")`) is not seen.
+- **PostgreSQL: code reached without a call by its name was not seen** (added 2026-12-28): through an operator, a cast,
+  a domain's check, a parameter's default, `(row).function`, an aggregate, a name written `U&"..."`, or a query given
+  as text (`query_to_xml`). What it wrote through `dblink` or into a file stayed. **Repaired in 0.4.1** (README, What
+  runs without a call by its name). Still not looked at: what a type, an operator class or a procedural language written
+  in C does, and event triggers of the server's `login` event, which run when the tool connects.
+- **Oracle: a view read through the text of an XQuery** (`fn:collection("oradb:/...")`) is not seen (added 2026-12-28).
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it

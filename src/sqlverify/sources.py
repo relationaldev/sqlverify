@@ -281,6 +281,9 @@ def pg_statements(c: str) -> list[tuple[str, str]]:
     return out
 
 
+_DO_NOT_READ = "runs a DO block whose text is not read (a quoted string, or another language): %s" % NOT_READ
+
+
 def unplaced(c: str, engine: str) -> list[str]:
     """What in a routine's cleaned text this version cannot place, each with the reason it is not read."""
     if engine != "postgres":
@@ -292,11 +295,15 @@ def unplaced(c: str, engine: str) -> list[str]:
     out = []
     if re.search(r'(?<![\w$])u&"', c):
         out.append('holds a name written U&"...", which is not read: %s' % NOT_READ)
+    # a DO block whose body was read here as PL/pgSQL, but whose language, named behind it, is another
+    if re.search(r"(?<![\w$.])do\b(?!\s+(?:nothing|update|also|instead)\b)", c) and \
+            any(x != "plpgsql" for x in re.findall(r"(?<![\w$.\"])language\s*(\"?[\w$]+|'')", c)):
+        out.append(_DO_NOT_READ)
     for w, nxt in pg_statements(c):
         if w == "copy" and nxt not in (":=", "=", ".", "[") and not re.search(COPY, c):
             out.append("COPY (to or from a file or a program of the server), which acts outside the call")
         elif w == "do":
-            out.append("runs a DO block whose text is not read (a quoted string, or another language): %s" % NOT_READ)
+            out.append(_DO_NOT_READ)
         elif not (w in _PG_STATEMENTS or w == "(" or nxt in (":=", "=", ".", "[")) or \
                 w in ("create", "alter", "drop") and not re.search(CHANGE[-1][1], c):
             out.append("holds a statement that begins with %s, which this version does not read: %s" % (

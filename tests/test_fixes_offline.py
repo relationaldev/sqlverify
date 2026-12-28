@@ -711,6 +711,55 @@ def test_its_twin_says_nothing_however_its_tokens_are_spaced(statement: str) -> 
         assert sources.direct_reasons("begin %s; return 1; end" % s, "postgres") == [], s
 
 
+_LINES = ["", "#variable_conflict use_column\n", "\n  #option dump\n", "#print_strict_params on\n#variable_conflict error\n",
+          "/* c */ -- x\n"]
+_BLOCKS = ["BEGIN PERFORM util.log_it('x'); END", "<<a>> BEGIN PERFORM util.log_it('x'); END a", "DECLARE i int := 1; BEGIN "
+           "PERFORM util.log_it('x'); END", "BEGIN DECLARE j int; BEGIN BEGIN PERFORM util.log_it('x'); END; END; END",
+           "BEGIN PERFORM 1/0; EXCEPTION WHEN others THEN PERFORM util.log_it('x'); END", "DECLARE b boolean := "
+           "util.log_it('x'); BEGIN NULL; END"]
+
+
+@pytest.mark.parametrize("language", ["%s", "LANGUAGE plpgsql %s", "%s LANGUAGE plpgsql", "LANGUAGE plperl %s", "%s LANGUAGE plperl",
+                                      "%s LANGUAGE 'plpgsql'"])
+def test_a_do_block_is_read_or_leaves_the_routine_out(language: str) -> None:
+    from sqlverify import pg_builtins, writes
+    quote = [lambda b: "'%s'" % b.replace("'", "''"), lambda b: "$q$%s$q$" % b, lambda b: "$$%s$$" % b,
+             lambda b: "E'%s'" % b.replace("'", "\\'").replace("\n", "\\n")]
+    cat = _tcat({"b%d_%d_%d_%d" % (i, j, k, m): form % ("DO " + language % q(line + block)) for i, line in enumerate(_LINES)
+                 for j, block in enumerate(_BLOCKS) for k, q in enumerate(quote)
+                 for m, form in enumerate(["begin %s; return 1; end", "%s", "begin if p > 1 then %s; end if; end"])})
+    got = functions.closure(cat, "postgres", pg_builtins.unit_reasons(cat, target=True))
+    called = [cat.units[n] for n, rs in got.items() if not rs]
+    assert not called, (len(called), called[:3])
+    res = pg_builtins.Resolver(cat, target=True)  # with the door: what is never called
+    called = [t for t in cat.units.values() if not writes.forbidden(t, "postgres") + res.reasons(t)]
+    assert not called, (len(called), called[:3])
+
+
+@pytest.mark.parametrize("text,read", [
+    ("begin do $$ begin null; end $$ language plperl; end", False), ("begin do $$ begin null; end $$language'plperl'; end", False),
+    ("begin do $$ begin null; end $$/**/language plpgsql; end", True), ("select language from app.t", True)])
+def test_the_language_named_behind_a_do_block_counts(text: str, read: bool) -> None:
+    assert (sources.direct_reasons(text, "postgres") == []) is read
+
+
+@pytest.mark.parametrize("text", [
+    "begin do $$ begin perform 1; end $$; return 1; end", "begin do $$\n#variable_conflict use_column\ndeclare i int; begin i := 1; end $$; end",
+    "begin do language plpgsql $q$ <<a>> begin null; end a $q$; end", "begin do $$ begin null; end $$ language plpgsql; end"])
+def test_a_do_block_that_is_read_and_does_nothing_changes_nothing(text: str) -> None:
+    assert sources.direct_reasons(text, "postgres") == []
+
+
+def test_a_view_or_a_place_without_a_text_is_not_taken_for_harmless() -> None:
+    from sqlverify import pg_builtins
+    cat = _with_hidden({"f": "select 1 from v", "g": "select 1 from util.w"}, ("the view util.w", "", {"names": {"util.w"}, "view": ("util", "w")}),
+                       ("the trigger x of the table app.t", "", {"tables": {("app", "t")}, "when": "write", "not_read": "its function f is "
+                        "written in the language plperl, which is not read: what it does is unknown"}), views={"v": ""})
+    assert "could not be read" in pg_builtins.views_that_run(cat)["v"]
+    assert "could not be read" in pg_builtins.unit_reasons(cat, target=True)["g"][0]
+    assert "plperl" in pg_builtins.Resolver(cat, target=True).on_write(("app", "t"))[0]
+
+
 # ---------------------------------------------------------------- what runs without a call by its name (PostgreSQL)
 
 def _with_hidden(units: dict, *places: tuple, views: dict | None = None) -> Catalog:
@@ -772,6 +821,17 @@ def test_a_routine_is_judged_by_its_parameters_too_and_a_view_and_a_type_by_what
     assert "reads the view v" in pg_builtins.reads_views(cat, "postgres")["h"][0]
 
 
+def test_a_view_of_a_schema_not_read_is_reached_by_its_full_name_or_by_the_search_path() -> None:
+    from sqlverify import pg_builtins
+    units = {"f": "select a from util . v", "g": 'select a from "util"."v"', "h": "select v from app.t", "k": "select a from v"}
+    place = ("the view util.v", "select util.log_it(1);", {"names": {"util.v"}, "view": ("util", "v")})
+    got = pg_builtins.unit_reasons(_with_hidden(units, place), target=True)
+    assert [n for n in units if got[n]] == ["f", "g"], got
+    cat = _with_hidden({**units, "sets": "set local search_path = util"}, place)
+    got = pg_builtins.unit_reasons(cat, target=True)
+    assert [n for n in units if got[n]] == ["f", "g", "h", "k"], got
+
+
 def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs() -> None:
     from sqlverify import pg_builtins
     cat = _with_hidden({"next_id": "select nextval('app.s')"},
@@ -787,6 +847,15 @@ def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs
     assert res.on_write(("app", "u")) == [] and res.on_write(("app", "w")) == []  # ordinary: the table's own numbers
     assert res.reasons("select a from app.t") == [] and "the row policy p" in res.reasons("select a from app.r")[0]
     assert pg_builtins.table_runs(cat, ("app", "t")) == "" and "util.log_it" in pg_builtins.table_runs(cat, ("app", "r"))
+
+
+@pytest.mark.parametrize("text,constant", [
+    ("(util.f(1) > 0)", True), ("(util.f('x'::character varying(10)) AND a > 0)", True), ("(util.f() = 1)", True),
+    ("util.f(ARRAY[1, 2])", True), ("(util.f(a) > 0)", False), ("util.f((a)::text, 1)", False), ("(a > 0)", False),
+    ("util.f(upper('x'::text))", True), ("util.f(\"A b\", 'x')", False), ("(now() > d)", True)])
+def test_a_call_of_constants_in_an_index_or_a_check_runs_when_the_table_is_read(text: str, constant: bool) -> None:
+    from sqlverify.engines.postgres import _constant_call
+    assert _constant_call(text) is constant
 
 
 @pytest.mark.parametrize("text,name", [
