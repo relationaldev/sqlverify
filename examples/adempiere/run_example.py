@@ -11,8 +11,9 @@ One command, on a machine with Docker:
 2. starts Oracle Database Free and PostgreSQL 17 in two local containers (ports bound to 127.0.0.1 only);
 3. loads the seed dumps (Oracle with `imp`, PostgreSQL with `psql`, both inside the containers), drops the functions
    and views the dumps carry, and creates the application's own functions and views from its scripts, per engine;
-4. runs `sqlverify --copy-rows` on views and functions: it copies Oracle's rows into the PostgreSQL tables, checks
-   that every table holds the same rows on both, and compares every view and function present on both;
+4. runs `sqlverify --copy-rows --source-is-a-copy --target-is-a-copy` on views and functions: it copies Oracle's rows
+   into the PostgreSQL tables, checks that every table holds the same rows on both, and compares every view and
+   function present on both;
 5. prints a short summary and compares the verdicts with `expected.json` beside this script (object names, verdicts
    and cause ids only);
 6. removes the containers and their volumes (unless `--keep` is given).
@@ -588,7 +589,8 @@ def run_sqlverify(c: Containers, out: str, log: Log) -> int:
     cmd = [sys.executable, "-m", "sqlverify",
            "--source", "oracle://ADEMPIERE@127.0.0.1:%d/FREEPDB1" % c.ora_port,
            "--target", "postgresql://postgres@127.0.0.1:%d/%s?schema=%s" % (c.pg_port, SCHEMA, SCHEMA),
-           "--copy-rows", "--out", out, "--verbose"]
+           "--copy-rows", "--out", out, "--verbose",
+           "--source-is-a-copy", "--target-is-a-copy"]  # the two containers this script started
     log.say("running: sqlverify " + " ".join(cmd[3:]))
     env = dict(os.environ)
     env["SQLVERIFY_SOURCE_PASSWORD"], env["SQLVERIFY_TARGET_PASSWORD"] = c.ora_pw, c.pg_pw

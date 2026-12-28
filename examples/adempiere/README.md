@@ -20,7 +20,7 @@ drivers), Python's standard library and Docker:
 3. loads the Oracle seed with `imp` and the PostgreSQL seed with `psql`, inside the containers; drops the functions
    and views the dumps carry; creates the application's own functions, procedures and views from its scripts on each
    engine (several passes, for objects that need one created later);
-4. runs `sqlverify --copy-rows` on views and functions: Oracle's rows are copied into the PostgreSQL tables, every
+4. runs `sqlverify --copy-rows --source-is-a-copy --target-is-a-copy` on views and functions: Oracle's rows are copied into the PostgreSQL tables, every
    table is checked to hold the same rows on both, and every view and function present on both is compared;
 5. prints a summary and compares every verdict with `expected.json` (object names, verdicts and cause ids only);
 6. removes the two containers and their volumes (unless `--keep` is given).
@@ -88,6 +88,9 @@ functions compared: 47 {"DIFFERENT": 17, "NO DIFFERENCE IN n CALLS": 29, "UNDEFI
 left out: {"function": 7, "view": 9}
 against expected.json: 225 of 225 verdicts as expected
 ```
+
+Since 0.4.1 the first of these lines begins with the number of the objects left out: `sqlverify: Not clean for sign-off;
+16 objects were left out and are not covered: 178 views, ...`.
 
 So, after nearly twenty years of maintenance by hand on both engines: of the 178 views under the same name on both,
 46 return no row on the demonstration data and tell nothing; of the 132 that return rows, 23 give different results

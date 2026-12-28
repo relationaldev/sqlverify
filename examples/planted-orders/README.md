@@ -146,7 +146,7 @@ with this version, so how long it takes end to end was not measured. Each of the
 line:
 
 ```text
-sqlverify: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in .../pg_schema_per_package
+sqlverify: Not clean for sign-off; 13 objects were left out and are not covered: 4 views, 42 functions compared; 19 differ (9 with a named cause; 1 only with an empty string); 0 undefined on this data, 0 cannot tell; 13 left out; exit code 1; reports in .../pg_schema_per_package
 ```
 
 and the score against the key was the same for the three databases:
@@ -159,7 +159,7 @@ pg_schema_per_package: 0 wrong pairs; 59 of 59 objects with a counterpart paired
   key class B package function: differs 14
   key class C package function: NO DIFFERENCE IN n CALLS 4
   key class D package function: NO DIFFERENCE IN n CALLS 2; left out: a PL/SQL-only type: a collection declared in a package (the result, TABLE (PKG_ORD.T_NUM_LIST)) 1; left out: a PL/SQL-only type: a record (the result, PL/SQL RECORD (CUSTOMERS)) 1; left out: changes data: source: INSERT; COMMIT; an autonomous transaction; target: INSERT 1; left out: changes data: source: INSERT; target: INSERT 1; left out: changes data: source: a sequence; target: a sequence 1; left out: changes data: source: calls PKG_ADMIN.WRITE_TOUCH (UPDATE); target: calls write_touch (UPDATE) 1; left out: dynamic SQL: source: dynamic SQL; target: dynamic SQL 1; left out: no counterpart on the target 1
-  key class D package procedure: left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy) 2
+  key class D package procedure: left out: a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy) 2
   key class D private function: left out: private to the package body (not declared in the specification) 2
   key class D private procedure: left out: private to the package body (not declared in the specification) 1
   key class DIFFERENT view: differs 2

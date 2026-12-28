@@ -159,7 +159,8 @@ To reproduce, in outline: install the four libraries into Oracle Database Free w
 run Ora2Pg 25.0 against that schema at its default settings (with the connection, the schema and `PG_VERSION 17`),
 make the three loading changes above, and load its output into PostgreSQL 17; copy or load the same rows on both
 sides; then run `sqlverify` with the Oracle schema as the source and the PostgreSQL database as the target (the
-packages' schemas are found from the target; no mapping file is needed).
+packages' schemas are found from the target; no mapping file is needed). Since 0.4.1 the options `--source-is-a-copy`
+and `--target-is-a-copy` are needed too.
 
 ## Procedures and triggers by their effects, on the same libraries
 

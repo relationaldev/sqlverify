@@ -30,6 +30,13 @@ change it.
 
 0.4.1 repairs what is marked "Repaired in 0.4.1" below. Everything else in this list is open in 0.4.1.
 
+**What 0.4.1 does about the rest.** It looks in the texts for code that writes, commits or acts outside the database, and
+leaves out what holds it. This can miss, and the list below says where it is known to. So 0.4.1 calls no function, reads
+no view and no row of a table before you state with `--source-is-a-copy` and `--target-is-a-copy` that both databases are
+copies: servers that may be changed or lost, cut off from mail, database links, jobs and other systems, never production.
+Without the two options it reads the catalogs only and says what it would compare. **When both options are given, the
+open items below apply in full.** What is misread then still runs, on both copies.
+
 ## About this list
 
 Every item was reproduced with the code of 0.4.0 on live servers (Oracle AI Database 26ai Free, PostgreSQL 16, 17 and
@@ -38,7 +45,7 @@ not checked; assume they are affected.
 
 ## It can change a database it was told only to read
 
-With default options:
+With default options in 0.4.0; in 0.4.1 only once both databases are stated to be copies:
 
 - **Views of an Oracle source are read without checking what they call.** If a view calls a function that
   commits on its own (`PRAGMA AUTONOMOUS_TRANSACTION`), takes the next value of a sequence, or reaches outside
@@ -63,8 +70,8 @@ With default options:
   Database 26ai Free to PostgreSQL 17.12). This is how the functions of most extensions are written, such as those that
   send a request to another service or write a file outside the database. The tool cannot read what such code does, calls
   the function all the same, many times, and can report NO DIFFERENCE. A rollback does not undo what happened
-  outside the database, and a copy of the database does not prevent it. With `--compare-effects` and
-  `--source-is-a-copy` the same holds for procedures. Before a run, look for functions that use such an extension,
+  outside the database, and a copy of the database does not prevent it. With `--compare-effects`
+  the same holds for procedures. Before a run, look for functions that use such an extension,
   and leave them out with `--exclude`, or remove the extension's access to the outside from the server you run
   against. **Repaired in 0.4.1** but for one case: a routine that its extension declares to change nothing (`IMMUTABLE`
   or `STABLE`) is trusted on a target.
@@ -142,7 +149,37 @@ With default options:
   an escape string continued on the next line, a name longer than 63 bytes, a name with a character such as a no-break
   space or the euro sign. The function or view is then run although it calls code that writes. **Repaired in 0.4.1.**
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
-  that the URL names is run when it has the name of a built-in the tool uses.
+  that the URL names is run when it has the name of a built-in the tool uses. **Repaired in 0.4.1.**
+
+**Known to be missed in 0.4.1** (added 2026-12-28; each reproduced, on Oracle AI Database 26ai Free or between
+PostgreSQL 17.12 and 18.7; 0.4.0 misses them too). The function, view or procedure is called or read although it reaches
+code that acts beyond the call:
+
+- PostgreSQL, words of SQL as names: an own function named `hash`, `list` or `range` called in `ORDER BY`; a function in
+  `JOIN ... ON f(...)` when a column named `index` stands before it in the statement.
+- PostgreSQL, a function called as a field of a row (`x.f` for `f(x)`), in its rarer forms: with the schema, table and
+  function in one name, behind an alias that is named like a schema, on a value that is no row, or followed by a column.
+- PostgreSQL, the end of a statement misjudged: a dollar quote whose tag holds a character beyond the first 65,536 of
+  Unicode (an emoji), with an apostrophe inside; `DO '...'` behind a column or an alias named `case`, or in an SQL
+  function that declares a cursor.
+- PostgreSQL, code that runs while a query is planned: an index or `CREATE STATISTICS` on an expression that calls a
+  function with constants only, where a constant's type has a name of two words (`character varying`), or in `CREATE
+  STATISTICS` at all.
+- PostgreSQL, with `--compare-effects`, the way from one table to the next: a rule that writes a second table, a trigger
+  of a partition that writes another table, and a foreign key that refers to a partition or to a table that inherits. The
+  triggers of the table reached last are not read.
+- PostgreSQL, two schemas read that hold the same name: a routine with its own `SET search_path`, or one that sets the
+  path in its body, may write or call that of the other schema, while the tool reads its own schema's.
+- PostgreSQL, two views whose names differ only by case: one of the two texts is read for both.
+- Oracle, code that the server calls on its own: the cost function of `ASSOCIATE STATISTICS`, when a statement is planned,
+  and the routines of an index type of the application's own, when its table is written.
+- `--plan-only` reads the rows of the tables, without the two options: the row policies (Oracle, PostgreSQL) and virtual
+  columns (Oracle) of these tables run for it as for any reader, except those the tool finds and leaves out.
+- Connecting is an event: an Oracle trigger `AFTER LOGON` or `AFTER SERVERERROR` (the tool asks for catalog views that
+  the account may not have) and a PostgreSQL event trigger on `login` run also when only the catalogs are read.
+
+The other direction, a loss and no harm: on Oracle a schema that is not read and is named like a table leaves out the
+routines that name a column's type (`orders.status%TYPE`).
 
 Run sqlverify only on servers that are copies, source and target both, never on production
 or on a target that is already in use; and on copies that cannot reach anything outside (no database links or foreign
@@ -166,8 +203,9 @@ run it against a server with `standard_conforming_strings` off.
   `UPDATE t * SET`, `UPDATE ONLY (t) SET`, `UPDATE t "an alias" SET` (an alias with a space), `MERGE INTO ONLY t`,
   `UPDATE app . t SET` (spaces round the dot) and names written as `U&"..."`. A procedure that writes one value on the
   source and another on the target is then reported as `NO ERROR ON ONE SIDE IN n CALLS`. Reproduced with 0.4.0 between
-  PostgreSQL servers. By reading the code, not run: Oracle's `UPDATE t PARTITION (p)`, `UPDATE (SELECT ...)` and
-  `UPDATE TABLE(...)` are missed in the same way. Meanwhile: where a report says that no call of a
+  PostgreSQL servers and, for Oracle's `UPDATE t PARTITION (p)`, `UPDATE (SELECT ...)` and `INSERT INTO TABLE(...)`, on
+  Oracle. The triggers of such a table ran without being read. **Repaired in 0.4.1:** the spaces and the alias are read,
+  and a write in which no table's name is found leaves the procedure out. In 0.4.0: where a report says that no call of a
   procedure changed a row, and the procedure is meant to change some, check it by hand.
 
 - **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
@@ -188,7 +226,8 @@ run it against a server with `standard_conforming_strings` off.
 
 - **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
   routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
-  does not make a run unclean. Read the list of objects left out and the rows section before you sign off.
+  does not make a run unclean. Read the list of objects left out and the rows section before you sign off. **Since 0.4.1**
+  the first sentence of the sign-off summary and the last line on the screen give the number of the objects left out.
 - **One call that is not repeatable hides a function's other differences.** If a single call returns another
   value on its second read (a clock, for instance), every differing value of that function is dropped and the
   verdict is UNDEFINED ON THIS DATA, exit code 0.
@@ -225,5 +264,5 @@ run it against a server with `standard_conforming_strings` off.
 - The reports hold row values and call arguments (the README says so), and every file is written readable by
   all users of the machine. Set `umask 077` before a run, and keep the output folder private.
 - The row fingerprints in `report.json` can be reversed by guessing for rows of few, guessable values.
-- With the options that allow routines that write to be run on a copy: a password inside quoted dynamic SQL
+- With `--compare-effects`: a password inside quoted dynamic SQL
   (`ALTER USER ... IDENTIFIED BY ...`) is quoted into the report.

@@ -2,12 +2,36 @@
 
 ## 0.4.1 (2026-12-28): repairs
 
+**This version breaks scripts: every command that compares needs two more options, `--source-is-a-copy` and
+`--target-is-a-copy`.** Without them nothing is compared and the exit code is 2 (the next section).
+
 A small release: faults through which 0.4.0 could write to a database it was told only to read, show a password, or
-call a run clean without ground. No new option, but options must be written in full; `report.json` keeps its keys. More
-functions than before are left out, each with the reason. Update, and run it on copies only: the
-security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
+call a run clean without ground. Options must be written in full; `report.json` keeps its keys and gains one,
+`catalogs_only`, in a run that read the catalogs only. More functions than before are left out, each with the reason.
+Update, and run it on copies only: the security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
+
+### Changed: nothing runs before both databases are stated to be copies
+
+- **Without both `--source-is-a-copy` and `--target-is-a-copy` the tool reads the catalogs only**: no view, no function
+  and no row of a table, on neither side. It says what it would compare (numbers by kind), what it would leave out and
+  why, that nothing was compared, and the exact command to go on with. Not clean for sign-off, **exit code 2**.
+- A copy is a server that may be changed or lost, cut off from mail, database links, jobs and other systems, never
+  production. The tool cannot check it: the two options are your statement.
+- `--target-is-a-copy` is new. `--source-is-a-copy` no longer needs `--compare-effects`. `--compare-effects` and
+  `--copy-rows` need both. `--plan-only` is as it was and needs neither.
+- The reason: the tool looks in the texts for code that writes, commits or acts outside the database, and leaves out
+  what holds it. The repairs below make it find more. It can still miss such code, and what it misses runs.
+- In a script, add `--source-is-a-copy --target-is-a-copy` to each command, once you have made sure that both are true.
+
+### Changed: the result says how many objects it is not about
+
+- When objects were left out, the sign-off summary, the last line on the screen and `exit_code_meaning` say so with the
+  number: "Clean for sign-off for the 12 objects compared; 23 objects were left out and are not covered." `clean` and
+  the exit code are decided as before. A script that reads the last line finds this in front of the counts.
 
 ### Fixed: code that writes was called
+
+What follows is looked for now. That is not a promise that every such code is found.
 
 - **Oracle: what the account cannot see is no longer taken for nothing.** A function that uses a helper, package body,
   type, view, table or synonym that the account may not see (`ALL_DEPENDENCIES` and the names in its text) is left
@@ -24,6 +48,14 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   function reads are followed. A view, or a table with a virtual column or a column of an object type, whose reading
   runs code that commits on its own, moves a sequence, runs dynamic SQL, acts outside the database or cannot be read
   is itself not read.
+- Oracle: a static method of an object type called in a view or a package (`t_rate.today()`) is followed, and what a
+  chain of functions and views reaches is not lost on the way when the chain is long.
+- With `--compare-effects`: what the `INSTEAD OF` trigger of a view calls is read. On Oracle, what writes a table whose
+  triggers the account cannot see (it reads the table by `SELECT ANY TABLE` or `READ ANY TABLE`) is left out until
+  `GRANT READ ON SYS.DBA_TRIGGERS` shows them, and so is a routine that writes with `LOG ERRORS`.
+- With `--compare-effects`: a routine that writes in a form in which no table's name is found is left out (`UPDATE (SELECT
+  ...) SET`, `UPDATE t PARTITION (p) SET`, `INSERT INTO TABLE(...)`, `UPDATE ONLY (t) SET`, `UPDATE t * SET`, `MERGE INTO
+  ONLY t`). Before, the triggers of that table ran without being read, and the change was not compared.
 - Oracle: `OPEN cursor FOR` a text, SQL macros and `DBMS_SQL` through a synonym are dynamic SQL; code in C, Java or
   JavaScript, operators, requests through `HTTPURITYPE` and views read through `DBURITYPE` are not called.
 - **Names are read as the engine reads them**: with the letters of any language (`prüf_log`), and in quotes with blanks
@@ -32,8 +64,12 @@ security notice and the issues that stay open are in `docs/KNOWN_ISSUES.md`.
   `ALL_DEPENDENCIES` says a unit uses is followed too, however its text names it.
 - **PostgreSQL target: what is not read leaves a function out**, as on a source: a routine of a schema that the URL does
   not name, a routine in another language than SQL and PL/pgSQL, a routine of an extension that is not declared to
-  change nothing. Name a helper's schema in the URL (`?schema=app,util`) to have it read. A view of the target that
+  change nothing (`uuid_generate_v1`, `uuid_generate_v4`, `gen_salt`, `gen_random_bytes` and `normal_rand` are known to
+  change nothing). Name a helper's schema in the URL (`?schema=app,util`) to have it read. A view of the target that
   reaches such code, a sequence or another database is not read.
+- PostgreSQL: a routine named like a word of the grammar and called with its schema (`app.normalize(x)`) is a call.
+- **The tool's own catalog queries name the server's own objects** (`pg_catalog.`, `sys.`), so that a function or a view
+  of the application with the name of a built-in is not used in its place.
 - PostgreSQL: a statement or a name before a `(` that this version cannot place leaves the function out, with the place
   named, instead of being passed over.
 - PostgreSQL: `EXECUTE(...)` without a blank and `EXECUTE` of a variable of any name are dynamic SQL; `COPY` to or

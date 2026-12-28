@@ -243,7 +243,7 @@ def run_sqlverify(c: Containers, db: str, out: str) -> tuple[int, str]:
     _, _, schema, extra = DATABASES[db]
     cmd = [sys.executable, "-m", "sqlverify", "--source", "oracle://ORDAPP@127.0.0.1:%d/FREEPDB1" % c.ora_port,
            "--target", "postgresql://postgres@127.0.0.1:%d/%s?schema=%s" % (c.pg_port, db, schema)] + extra + \
-        ["--out", out]
+        ["--out", out, "--source-is-a-copy", "--target-is-a-copy"]  # the two containers this script started
     env = dict(os.environ)
     env["SQLVERIFY_SOURCE_PASSWORD"], env["SQLVERIFY_TARGET_PASSWORD"] = c.ora_pw, c.pg_pw
     p = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -467,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             say('  export SQLVERIFY_TARGET_PASSWORD="$(docker exec %s printenv POSTGRES_PASSWORD)"' % c.pg)
             for db, (_, _, schema, extra) in DATABASES.items():
                 say('  sqlverify --source "oracle://ORDAPP@127.0.0.1:%d/FREEPDB1" --target '
-                    '"postgresql://postgres@127.0.0.1:%d/%s?schema=%s"%s --out %s' % (
+                    '"postgresql://postgres@127.0.0.1:%d/%s?schema=%s"%s --out %s --source-is-a-copy --target-is-a-copy' % (
                         c.ora_port, c.pg_port, db, schema, (' %s "%s"' % tuple(extra)) if extra else "",
                         db))
             say("remove them with: docker rm -f -v %s" % " ".join(c.created))

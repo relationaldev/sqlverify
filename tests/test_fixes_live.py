@@ -223,8 +223,10 @@ HC_TEXTS = [
     "PACKAGE hc_init AS c CONSTANT NUMBER := 0; v NUMBER := 0; END;",
     "PACKAGE BODY hc_init AS BEGIN hc_log('init'); END;",
     "PACKAGE hc_spec AS v NUMBER := hc_w('spec'); END;",
-    "TYPE hc_ty AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
-    "TYPE BODY hc_ty AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN hc_log('type'); RETURN x; END; END;",
+    "TYPE hc_ty AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER, STATIC FUNCTION s RETURN NUMBER)",
+    "TYPE BODY hc_ty AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN hc_log('type'); RETURN x; END; STATIC FUNCTION s "
+    "RETURN NUMBER IS BEGIN hc_log('static'); RETURN 0; END; END;",
+    "VIEW hc_vs AS SELECT id, amt + hc_ty.s() amt FROM hc_t",
     "TYPE hc_tab AS TABLE OF NUMBER", "SEQUENCE hc_s NOCACHE",
     "TYPE hc_tc AS OBJECT (x NUMBER, MEMBER FUNCTION g RETURN NUMBER)",
     "TYPE BODY hc_tc AS MEMBER FUNCTION g RETURN NUMBER IS n NUMBER := x; BEGIN RETURN n; END; END;",
@@ -260,7 +262,7 @@ HC_CALLED = {"hc_plain", "hc_reads"}
 def _hc_drop() -> None:
     import oracledb
     for typ, name in [("FUNCTION", n) for n in HC_FUNCTIONS] + [
-            ("VIEW", "hc_vu"), ("VIEW", "hc_vg"), ("PACKAGE", "hc_ü"), ("PROCEDURE", "hc_prüf"), ("PROCEDURE", '"Hc Log"'),
+            ("VIEW", "hc_vs"), ("VIEW", "hc_vu"), ("VIEW", "hc_vg"), ("PACKAGE", "hc_ü"), ("PROCEDURE", "hc_prüf"), ("PROCEDURE", '"Hc Log"'),
             ("PROCEDURE", "normalize"), ("FUNCTION", "hc_größe"), ("SEQUENCE", "hc_s"),
             ("VIEW", "hc_v"), ("VIEW", "hc_vok"), ("PACKAGE", "hc_init"), ("PACKAGE", "hc_spec"), ("TYPE", "hc_ty"),
             ("TYPE", "hc_tab"), ("SYNONYM", "hc_syn"), ("FUNCTION", "hc_w"), ("PROCEDURE", "hc_log"),
@@ -282,7 +284,7 @@ def hidden(estate: str) -> str:
     assert _oracle(["SELECT object_name FROM user_objects WHERE status <> 'VALID' AND object_name LIKE 'HC%'"]) == [[]]
     if READER:
         user = parse(READER, "NONE").user
-        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_tv", "hc_v", "hc_vok", "hc_vu", "hc_vg",
+        _oracle(["GRANT SELECT ON %s TO %s" % (n, user) for n in ("hc_t", "hc_tv", "hc_v", "hc_vok", "hc_vs", "hc_vu", "hc_vg",
                                                                           "hc_s")] +
                 ["GRANT EXECUTE ON %s TO %s" % (n, user) for n in list(HC_FUNCTIONS) + ["hc_tab"]])
     eng = connect(parse(estate, "SQLVERIFY_TEST_PG_PASSWORD"))
@@ -290,7 +292,8 @@ def hidden(estate: str) -> str:
                "CREATE TABLE app.hc_tv (id int PRIMARY KEY, v numeric)", "INSERT INTO app.hc_tv VALUES (1, 1)",
                "CREATE TABLE app.hc_l (who varchar(40))", "CREATE VIEW app.hc_v AS SELECT id, amt FROM app.hc_t",
                "CREATE VIEW app.hc_vok AS SELECT id, amt FROM app.hc_t", "CREATE VIEW app.hc_vu AS SELECT id, amt FROM "
-               "app.hc_t", "CREATE VIEW app.hc_vg AS SELECT id, amt FROM app.hc_t"] + \
+               "app.hc_t", "CREATE VIEW app.hc_vg AS SELECT id, amt FROM app.hc_t", "CREATE VIEW app.hc_vs AS SELECT id, amt "
+               "FROM app.hc_t"] + \
             ["CREATE FUNCTION app.%s(p numeric) RETURNS numeric LANGUAGE sql AS 'SELECT p'" % n for n in HC_FUNCTIONS]:
         r = eng.run(st)
         assert r.ok, r.error
@@ -316,7 +319,7 @@ def test_nothing_that_writes_is_called_whoever_reads_the_catalog(who: str, hidde
     left = {x["name"]: x["reason"] for x in res["left_out"]}
     seen = {"hc_letters", "hc_calmtype"} if who == "owner" else set()  # the reader does not see the text of HC_GRÖßE, nor HC_TC's body
     assert {n for n in objs if n in HC_FUNCTIONS} == HC_CALLED | seen, (objs, left)
-    assert "must not run" in left["hc_vu"] and ("hc_vg" in objs) == (who == "owner"), left
+    assert "must not run" in left["hc_vs"] and "must not run" in left["hc_vu"] and ("hc_vg" in objs) == (who == "owner"), left
     states = {t["table"]: t for t in res["rows"]["tables"]}
     assert states["hc_t"]["status"] == "identical" and "must not run" in states["hc_tv"]["note"]
     assert objs["hc_vok"] == "SAME ON n" and "must not run" in left["hc_v"] and code == 0
@@ -358,4 +361,51 @@ def test_a_body_whose_dependencies_the_account_cannot_see_is_unknown_until_a_gra
 def test_a_table_with_an_index_on_a_function_that_writes_is_not_written(hidden: str, tmp_path: os.PathLike) -> None:
     objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "c"), "--compare-effects")
     assert "hc_index" not in objs and "autonomous transaction" in left["hc_index"], left
+    assert _oracle(["SELECT who FROM hc_l"]) == [[]]
+
+
+# ---------------------------------------------------------------- before both sides are stated to be copies
+
+def _asked_on_the_target(target: str) -> tuple:
+    """Every scan of a table and every call of a function of the target's application so far, as its server counts."""
+    from sqlverify.engines import connect
+    eng = connect(parse(target, "SQLVERIFY_TEST_PG_PASSWORD"))
+    out = [eng.run(q) for q in ("SELECT relname, seq_scan, COALESCE(idx_scan, 0) FROM pg_stat_user_tables ORDER BY 1",
+                                "SELECT funcname, calls FROM pg_stat_user_functions ORDER BY 1")]
+    eng.close()
+    assert all(r.ok for r in out), out
+    return tuple(tuple(tuple(x) for x in r.rows) for r in out)
+
+
+def test_the_servers_are_asked_for_their_catalogs_only_before_both_are_stated_to_be_copies(
+        hidden: str, tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch) -> None:
+    import oracledb
+    from sqlverify.engines import connect
+    asked: list[str] = []
+    execute = oracledb.Cursor.execute
+
+    def seen(self: oracledb.Cursor, statement: str, *a: object, **k: object) -> object:
+        asked.append(re.sub(r"'(?:[^']|'')*'", "''", statement or "").upper())
+        return execute(self, statement, *a, **k)
+    eng = connect(parse(hidden, "SQLVERIFY_TEST_PG_PASSWORD"))
+    assert eng.run("ALTER DATABASE %s SET track_functions = 'all'" % DATABASE).ok
+    eng.close()
+    before = _asked_on_the_target(hidden)
+    base = ["--source", ORA, "--target", hidden, "--source-password-env", "SQLVERIFY_TEST_ORA_PASSWORD",
+            "--target-password-env", "SQLVERIFY_TEST_PG_PASSWORD", "--only", "^hc_", "--out", os.path.join(str(tmp_path), "g")]
+    monkeypatch.setattr(oracledb.Cursor, "execute", seen)
+    names = re.compile(r"(?<![\w$#])\"?HC_")
+    for given in ([], ["--source-is-a-copy"], ["--target-is-a-copy"], ["--time-zone", "Europe/Paris", "--verbose"],
+                  ["--objects", "views"], ["--objects", "functions", "--source-is-a-copy"]):
+        assert cli.main(base + given) == 2
+        res = json.load(open(os.path.join(str(tmp_path), "g", "report.json"), encoding="utf-8"))
+        assert res["catalogs_only"]["would_compare"] and not res["objects"] and not res["signoff"]["clean"], given
+        assert asked and not [q for q in asked if names.search(q)], given
+        assert _asked_on_the_target(hidden) == before, given
+    for given in (["--compare-effects"], ["--copy-rows", "--source-is-a-copy"], ["--compare-effects", "--target-is-a-copy"]):
+        asked.clear()
+        assert cli.main(base + given) == 2 and asked == []  # stopped before anything connects
+    cli.main(base + ["--source-is-a-copy", "--target-is-a-copy"])
+    assert [q for q in asked if names.search(q)] and _asked_on_the_target(hidden) != before  # the witnesses see a run
+    monkeypatch.undo()
     assert _oracle(["SELECT who FROM hc_l"]) == [[]]

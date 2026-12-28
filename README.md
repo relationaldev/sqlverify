@@ -6,8 +6,9 @@
 > a database they were told only to read. The gravest case is an Oracle source read by an account that does not own the
 > application: a helper whose text that account may not see was taken for one that does nothing. They can also print or
 > store a password that was typed in the wrong place, and call a run clean that compared nothing. 0.4.1 repairs these.
-> Other issues are open in 0.4.1. Run sqlverify only on copies, source and target both, never on production, and read
-> the list of objects left out before you rely on "Clean for sign-off". The notice and the full list, with what to do
+> Which code writes is told from its text, and that can miss. So 0.4.1 reads the catalogs only, and compares nothing,
+> until you state with `--source-is-a-copy` and `--target-is-a-copy` that both databases are copies. Never state it of
+> production, and read the list of objects left out before you rely on "Clean for sign-off". The notice and the full list, with what to do
 > meanwhile: [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
 
 When an application moves from one database engine to another, its views and stored functions are rewritten, by
@@ -52,18 +53,23 @@ What it is and what it is not:
   call is listed in the report. A difference found is certain; "no difference" is not a proof. In the checks of this
   tool, a checker that made more calls kept finding more functions that differ
   ([`docs/FINDINGS.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/FINDINGS.md)).
-- It does not translate or create anything. By default it changes no data on the source: it reads, and calls only
-  functions it has decided from their texts change no data, each call in a transaction it rolls back. It writes to
-  the target only when asked to copy the rows first (`--copy-rows`). It names a likely cause where its
+- It does not translate or create anything. Without the two options `--source-is-a-copy` and `--target-is-a-copy` it
+  reads the catalogs and nothing else: no view, no function, no row of a table, on neither side. It then says what it
+  would compare, and the command to go on with (Two copies, or the catalogs only, below).
+- **Run it on two copies.** Once you have stated that both are copies, it reads the views and calls the functions. It
+  looks in the texts for code that writes, commits, or acts outside the database, and leaves out what holds it and what
+  it cannot read; each call runs in a transaction that is rolled back. This reading can miss such code. A copy is a
+  server that may be changed or lost, cut off from mail, database links, jobs and other systems, never production. It
+  writes the target's tables when asked to copy the rows first (`--copy-rows`). It names a likely cause where its
   cause table knows one ([`docs/CAUSES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/CAUSES.md)); many
   differences get none.
-- **Two options, both required, for code that changes data.** Procedures, functions that change data and triggers
-  are compared by what they do only when you give BOTH `--compare-effects` and `--source-is-a-copy` (the second states that the source is
-  a copy that may be written to). Then they are called on both sides, the source included (for a trigger: the same
-  statements are run on its table on both sides), each call inside a transaction that is rolled back. One option without the other stops the run (exit code 2) before anything connects. A routine
-  that could end or leave that transaction (COMMIT, ROLLBACK, an autonomous transaction, DDL), runs dynamic SQL or
-  acts outside the database is never called; after every call the tool checks that its transaction is still the one
-  in force and stops the whole run (exit code 2) if it is not. What a rollback does not undo, sequences, moves: the
+- **A third option for code that changes data.** Procedures, functions that change data and triggers are compared by
+  what they do only with `--compare-effects`, which needs the two statements above. Then they are called on both sides,
+  the source included (for a trigger: the same statements are run on its table on both sides), each call inside a
+  transaction that is rolled back. Without the two statements the option stops the run (exit code 2) before anything
+  connects. A routine is not called when the tool finds in what it reaches that it could end or leave that transaction
+  (COMMIT, ROLLBACK, an autonomous transaction, DDL), run dynamic SQL or act outside the database; after every call the
+  tool checks that its transaction is still the one in force and stops the whole run (exit code 2) if it is not. What a rollback does not undo, sequences, moves: the
   report lists every sequence that moved. See Procedures and functions that change data, and Triggers, below.
 
 A sample report, from the Quickstart below, is in
@@ -159,7 +165,7 @@ docker exec $P-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$SQ
 ```
 
 Running `sqlverify` with `--source "mssql://sa@..."` connects as the server's administrator, which is simplest
-for a local sample. The verifier only reads the source.
+for a local sample. In this comparison the verifier only reads the source.
 
 **4. PostgreSQL 17 with the port's tables and views.** The port's `install.sql` loads CSV files that this
 quickstart does not make; its `\copy` steps fail with "No such file or directory" and its tables stay empty. That
@@ -189,13 +195,14 @@ done. The environment goes to `~/sqlverify-venv`, outside `~/sqlverify-aw`. Then
 cd ~/sqlverify-aw
 ```
 
-**6. Run it.** One command: copy the rows, check them, compare the 20 views.
+**6. Run it.** One command: copy the rows, check them, compare the 20 views. The two options at its end state that
+both databases are copies: these containers hold nothing but the sample.
 
 ```sh
 S=person,humanresources,production,purchasing,sales
 sqlverify --source "mssql://sa@127.0.0.1:$MSSQL_PORT/AdventureWorks?schema=$S" \
           --target "postgresql://postgres@127.0.0.1:$PG_PORT/adventureworks?schema=$S" \
-          --copy-rows --out aw-report
+          --copy-rows --out aw-report --source-is-a-copy --target-is-a-copy
 echo "exit code $?"
 ```
 
@@ -204,7 +211,7 @@ The run takes about 40 seconds on a laptop (copying and checking the rows includ
 below for what the counts mean):
 
 ```text
-sqlverify: 20 views compared; 9 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 1 left out; exit code 1; reports in aw-report
+sqlverify: Not clean for sign-off; 1 object was left out and is not covered: 20 views compared; 9 differ (7 with a named cause); 0 undefined on this data, 0 cannot tell; 1 left out; exit code 1; reports in aw-report
 exit code 1
 ```
 
@@ -232,7 +239,8 @@ rm -rf ~/sqlverify-venv
 `examples/adempiere/run_example.py` downloads ADempiere from its own public repository at a pinned commit (the
 seed dumps and the application's scripts of functions, procedures and views for both engines; ADempiere is GPL-2.0
 and none of it ships with this package), starts Oracle Database Free and PostgreSQL 17 in two local containers,
-loads the application on both, runs `sqlverify --copy-rows` on its views and functions, prints a summary and compares
+loads the application on both, runs `sqlverify --copy-rows --source-is-a-copy --target-is-a-copy`
+on its views and functions, prints a summary and compares
 every verdict with `examples/adempiere/expected.json`. It removes its containers and their volumes at the end.
 
 Oracle Database Free is licensed by Oracle under its own terms; the script starts nothing until you state that you
@@ -275,14 +283,14 @@ object one verdict:
 | verdict | meaning |
 |---|---|
 | `SAME ON n` | a view: every one of its n rows agreed |
-| `NO DIFFERENCE IN n CALLS` | a function, or a routine compared by its effects, its outputs or its rows (the entry's `compared_by` says which; procedures and functions that change data only with `--compare-effects` and `--source-is-a-copy`): no difference was found in the n calls made (each returned the same value on both sides, or, for a routine compared by its effects, had the same OUT values, result, returned rows and rows inserted, updated and deleted, or raised an error on both). The report lists every call. The function or routine is not shown to be the same: other arguments may still differ |
+| `NO DIFFERENCE IN n CALLS` | a function, or a routine compared by its effects, its outputs or its rows (the entry's `compared_by` says which; procedures and functions that change data only with `--compare-effects`): no difference was found in the n calls made (each returned the same value on both sides, or, for a routine compared by its effects, had the same OUT values, result, returned rows and rows inserted, updated and deleted, or raised an error on both). The report lists every call. The function or routine is not shown to be the same: other arguments may still differ |
 | `DIFFERENT` | both ran, with the same number of rows and columns, and at least one value differs |
 | `SHAPE` | both ran, and the number of rows, the number of columns, the column names, or a column type that cannot hold the same value (a number against a text) differ |
 | `ERROR ON ONE SIDE` | one side raised an error where the other returned a result: a view read, or, for a function, a procedure or a trigger's statement, at least one call or statement that failed on one side only while none differed otherwise. A call after which one server closed the connection twice (the second time in a new session) counts as an error on that side |
 | `UNDEFINED ON THIS DATA` | one side's own result changed when run again, or when run with another plan, on the same rows (the clock, a random value, an order the text leaves open). For a view, the columns that changed are set aside and named, and the other columns agree; when they do not, the view is `DIFFERENT` (or `SHAPE`) instead, with the set-aside columns named |
 | `CANNOT TELL` | nothing to compare, with the reason: both sides failed (for a routine: every call failed on both sides, and the reason gives the commonest error of each side), the calls or the read ran out of time, neither side returned a row, no call could be made (every argument tuple holds a value that does not fit a parameter), both sides returned more than 100000 rows, the source's result is longer than its SQL returns, or (a trigger's table) the table has no row. Neither a difference nor an agreement |
-| `NO DIFFERENCE IN n STATEMENTS` | a table and an event (insert, update or delete) compared by its triggers (only with `--compare-effects` and `--source-is-a-copy`): no difference was found in the n statements run on both sides (the same rows changed, in that table and in every table the triggers write, and the same errors). The triggers are not shown to do the same: other rows and values may still differ |
-| `ONE SIDE ONLY` | a table and an event whose triggers exist on one side only (none of the other side fires on the event; only with the two options): a difference by itself, whatever the statements showed, which the entry also gives |
+| `NO DIFFERENCE IN n STATEMENTS` | a table and an event (insert, update or delete) compared by its triggers (only with `--compare-effects`): no difference was found in the n statements run on both sides (the same rows changed, in that table and in every table the triggers write, and the same errors). The triggers are not shown to do the same: other rows and values may still differ |
+| `ONE SIDE ONLY` | a table and an event whose triggers exist on one side only (none of the other side fires on the event; only with `--compare-effects`): a difference by itself, whatever the statements showed, which the entry also gives |
 | `NO ERROR ON ONE SIDE IN n CALLS` | such a routine whose calls showed nothing but whether they raised an error: no call changed a row or handed back a value or rows, on either side, so only errors were compared, and none was raised on one side only. Weaker than `NO DIFFERENCE IN n CALLS`: what the routine does otherwise was not observed (the package variables it sets, named in its reason, are not compared). Counted with the objects with no difference found |
 | `DIFFERENT EFFECTS` | such a routine: at least one call did something else on the two sides (an OUT value, returned rows, a changed row, a row written on one side only, a write to another table); such a table and event: at least one statement did, or failed on both sides with errors of different classes ("a different error", Triggers below). Calls that failed on one side only are counted in its reason too |
 
@@ -323,17 +331,17 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
 - It compares only what runs on the rows you have. A view that returns no row tells nothing (`CANNOT TELL`); a
   function is called with arguments taken from your data, the constants its own source compares its parameters
   with, and values chosen by the parameter's type (see How functions are called), not with every possible argument.
-- Functions: without the two options, only functions that change no data, decided by reading their
-  source on both sides: scalar functions called from SQL, functions that only PL/SQL can call (an OUT or IN OUT
+- Functions: without `--compare-effects`, only functions in whose source, on both sides, the tool finds nothing that
+  changes data: scalar functions called from SQL, functions that only PL/SQL can call (an OUT or IN OUT
   parameter, a cursor, a BOOLEAN on an Oracle server without SQL BOOLEAN) and functions that return rows (table
   functions; see Procedures and functions that change data). Functions
   that write (INSERT, UPDATE, DELETE, MERGE, COMMIT, sequences, DDL) or run dynamic SQL are left out and listed;
-  with `--compare-effects` and `--source-is-a-copy`, those that only INSERT, UPDATE, DELETE, MERGE or take a sequence
+  with `--compare-effects`, those that only INSERT, UPDATE, DELETE, MERGE or take a sequence
   value are compared by their effects.
   On an Oracle source the rule is default deny: a function that reaches, directly or through any routine it calls,
   code whose effect the verifier cannot read (an Oracle-supplied routine that is not on the list in Oracle-supplied
   code below, a schema that is not read, a database link, a wrapped body) is left out and listed with the routine
-  and its package named. Leaving a function out is the safe choice: it is never called. On a PostgreSQL target,
+  and its package named. Leaving a function out is the safe choice: it is not called. On a PostgreSQL target,
   routines whose effect outlives a rollback (`dblink`, `lo_import` and `lo_export`, session-level advisory locks,
   `pg_terminate_backend` and the like) leave a function out too, and so does code that is not read: a routine of a
   schema that the target URL does not name, a routine written in another language than SQL and PL/pgSQL, a routine of
@@ -352,29 +360,28 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   `INFORMATION_SCHEMA`, Db2's `SYSCAT` and `SYSIBM`) are left out as not comparable, with the catalog named: two
   engines never hold their catalogs alike. A name merely qualified with `pg_catalog` (`OPERATOR(pg_catalog.||)`,
   `pg_catalog.upper`) reads no catalog.
-  Stored procedures and triggers are compared only with `--compare-effects` and `--source-is-a-copy`.
+  Stored procedures and triggers are compared only with `--compare-effects`.
 - Packages: only Oracle packages are read, and of them only the routines their specifications declare are
-  compared. Their procedures are compared only with the two options; their private routines (defined in
+  compared. Their procedures are compared only with `--compare-effects`; their private routines (defined in
   the body only), functions that take or return a record or a collection declared in a package, and functions that
   take a collection or object of a SQL type created with `CREATE TYPE` (not one value) are listed with the reason,
   not compared. Db2 modules and the routines of other engines' packages are not read.
 - Names: a pair of objects is found by the same name, by a rule for the functions of Oracle packages, or by a pair
   the mapping file gives. Columns are not mapped: a column renamed on the target still makes its table's stored
   columns differ and its view `SHAPE`.
-- Without `--compare-effects` and `--source-is-a-copy` it changes no data on the source. On the target it writes
-  only when you pass `--copy-rows`, and only into a PostgreSQL target (copying into Oracle or SQL Server is not in
-  this version). It still calls the source's functions, inside transactions it rolls back, after deciding from their
-  texts that they change no data; a rule read from a text can be wrong. The safest way to run it against a source
-  is with an account that may read the application's tables and execute its functions but not change them (no
-  INSERT, UPDATE, DELETE or other write privilege on them), against a standby or a copy of the database rather than
-  the production server. On Oracle such an account does not see the text of the helpers, package bodies and types
+- It cannot promise that nothing is written. What it may call is decided from the texts, and a rule read from a text
+  can be wrong; what an autonomous transaction, a job, a message or another server received, no rollback takes back.
+  This is why nothing but the catalogs is read before you state that both databases are copies. It means to change no
+  data on the source without `--compare-effects`, and on the target only with `--copy-rows`, and only in a PostgreSQL
+  target (copying into Oracle or SQL Server is not in this version). An account that may read the application's tables
+  and execute its functions but not change them (no INSERT, UPDATE, DELETE or other write privilege on them) limits the
+  harm further, but not that of a function that runs with its owner's rights. On Oracle such an account does not see the text of the helpers, package bodies and types
   behind the functions it may execute: a function that uses one is left out with that reason, and to have them read
   the account needs `GRANT DEBUG ANY PROCEDURE ON SCHEMA app TO account` (Oracle Database 23ai and later; before that
   the system privilege `DEBUG ANY PROCEDURE`, which holds for every schema). An account with `DEBUG` on single
   packages and types needs `GRANT READ ON SYS.DBA_OBJECTS TO account` besides: Oracle does not show it what their
   bodies use.
-- With both options it writes on both sides, inside transactions it rolls back: give them only against a copy.
-  Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
+- With `--compare-effects` it writes on both sides, inside transactions it rolls back. Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
   could do what a rollback does not undo (see Known limits).
 - A change of type whose values agree (Oracle `NUMBER` against PostgreSQL `integer`) is a note, not a verdict.
 - The undefined-result test changes plans with session settings and query hints; it does not reorder rows on disk,
@@ -404,8 +411,11 @@ export SQLVERIFY_SOURCE_PASSWORD='the source password'
 export SQLVERIFY_TARGET_PASSWORD='the target password'
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" \
           --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --out report/
+          --out report/ --source-is-a-copy --target-is-a-copy
 ```
+
+Give the last two options only when they are true. Without them the same command reads the catalogs of both databases
+and says what it would compare (Two copies, or the catalogs only, below).
 
 URLs: `oracle://USER@HOST:PORT/SERVICE`, `mssql://USER@HOST:PORT/DATABASE`, `postgresql://USER@HOST:PORT/DATABASE`,
 `db2://USER@HOST:PORT/DATABASE`. `postgres://` and `sqlserver://` are accepted as other spellings. The reports name
@@ -421,11 +431,11 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--source URL`, `--target URL` | the two databases (both required); a PostgreSQL source with a PostgreSQL target is an upgrade comparison (Upgrades: PostgreSQL to PostgreSQL, below) |
 | `--source-is-a-copy`, `--target-is-a-copy` | state that the source, and that the target, is a copy: a server that may be changed or lost, cut off from mail, database links, jobs and other systems, never production. Without both, only the catalogs are read, nothing is compared, and the exit code is 2 (Two copies, or the catalogs only, below) |
 | `--out DIR` | where `report.md` and `report.json` are written (required; made if missing) |
-| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS` |
+| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); needs the two statements that both sides are copies; stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS` |
 | `--objects views,functions` | what to compare: `views`, `functions`, `procedures`, `triggers` (default views and functions; with `--compare-effects` also procedures and triggers, which need it) |
 | `--only REGEX`, `--exclude REGEX` | choose objects by name (repeatable) |
 | `--call-timeout 30`, `--statement-timeout 120` | seconds per call (of a function, procedure or trigger statement) and per view read; a routine 3 of whose calls reach the call timeout gets no further call (When calls keep running out of time, below); on a PostgreSQL side, source or target, with any other engine, `--statement-timeout` is also the session's `statement_timeout` |
-| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing and call nothing; `report.md`, which lists every pair (source object, target object, how it was found; a standalone procedure with whether it would be compared, which needs the two options), the objects left without a counterpart and the mapping file's entries, is printed and the exit code is 0 |
+| `--plan-only` | connect, read both catalogs, pair the objects and make sure of the rows; compare nothing and call nothing; `report.md`, which lists every pair (source object, target object, how it was found; a standalone procedure with whether it would be compared, which needs `--compare-effects`), the objects left without a counterpart and the mapping file's entries, is printed and the exit code is 0. It reads every row of the tables both sides hold, and needs no other option |
 | `--mapping FILE` | a mapping file (TOML) of names that differ between the two sides (see Names that differ, below) |
 | `--package-naming auto` | how the target names the functions of Oracle packages: `schema`, `dollar`, `underscore`, `double-underscore`, or `auto` (default: detected per package) |
 | `--time-zone UTC` | the session time zone set on both sides before anything is read or called: `UTC` (default), an offset (`+05:30`; a negative one written with an equals sign, `--time-zone=-05:00`, so that it is not taken for an option) or a region name (`Europe/Paris`) that both engines know; recorded in both reports |
@@ -434,8 +444,8 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--exit-on-new` | the exit code is 1 only for a difference that is new or changed since the previous report (`--previous` or `--recheck`) and is not accepted |
 | `--recheck REPORT` | run only the objects that were not in agreement in that `report.json`; it is also the previous report unless `--previous` names another |
 | `--write-acceptance FILE` | after the run, write an acceptance file with one entry per difference not accepted, each with an empty reason; FILE must not exist |
-| `--compare-effects` | also compare procedures, functions that change data and triggers, by their effects: every call or statement runs on both sides inside a transaction that is rolled back (needs `--source-is-a-copy`; see Procedures and functions that change data, and Triggers) |
-| `--effects-max-rows 100000` | with the two options: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
+| `--compare-effects` | also compare procedures, functions that change data and triggers, by their effects: every call or statement runs on both sides inside a transaction that is rolled back (needs `--source-is-a-copy` and `--target-is-a-copy`; see Procedures and functions that change data, and Triggers) |
+| `--effects-max-rows 100000` | with `--compare-effects`: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
 | `--version` | prints `sqlverify 0.4.1` and stops |
@@ -447,6 +457,11 @@ When the run ends, one line is printed, for example:
 ```text
 sqlverify: 12 views, 3 functions compared; 2 differ (1 with a named cause); 1 undefined on this data, 1 cannot tell; 0 left out; exit code 1; reports in out
 ```
+
+When objects were left out, the result says nothing about them, and the line begins with that: `sqlverify: Clean for
+sign-off for the 12 objects compared; 23 objects were left out and are not covered: 12 views compared; ...`. The report's
+sign-off summary begins with the same sentence, and `exit_code_meaning` in `report.json` gives the number too. Neither
+`clean` nor the exit code changes by it.
 
 "compared" counts the objects run on both sides. "differ" counts the objects `DIFFERENT`, `SHAPE`, `ERROR ON ONE
 SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY` (the ones that make the exit code 1), and "with a named cause" how many of them have a cause from the cause
@@ -462,7 +477,7 @@ the file states tolerance rules, how many objects agree only under them; with `-
 objects are new, changed and fixed since the last run (see Since the last run, below):
 
 ```text
-sqlverify: 16 views, 8 functions compared; 10 differ (1 with a named cause); 2 accepted, 8 not accepted; 7 agree only under the rules; since the last run: 2 new, 3 changed, 2 fixed; 3 undefined on this data, 0 cannot tell; 1 left out; exit code 1; reports in run2
+sqlverify: Not clean for sign-off; 1 object was left out and is not covered: 16 views, 8 functions compared; 10 differ (1 with a named cause); 2 accepted, 8 not accepted; 7 agree only under the rules; since the last run: 2 new, 3 changed, 2 fixed; 3 undefined on this data, 0 cannot tell; 1 left out; exit code 1; reports in run2
 ```
 
 Exit codes:
@@ -471,13 +486,42 @@ Exit codes:
 |---|---|---|
 | **0** | something was compared (a table's rows or an object; an object that `CANNOT TELL` is not compared, nor is an empty table) and no object differs (`DIFFERENT`, `SHAPE`, `ERROR ON ONE SIDE`, `DIFFERENT EFFECTS` or `ONE SIDE ONLY`, under the tolerance rules in force) unless an entry of the acceptance file accepts it | something was compared, and no object that differs and is not accepted is NEW, CHANGED or APPEARED since the previous report |
 | **1** | at least one object differs and no entry accepts it | at least one object differs, is not accepted, and is NEW, CHANGED or APPEARED since the previous report |
-| **2** | nothing was compared (the reports are written and say so), or the run could not be made: a connection failed, the two URLs lead to one database and read the same schema in it, a wrong argument or combination of options (`--compare-effects` without `--source-is-a-copy`, or the reverse), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
+| **2** | nothing was compared (the reports are written and say so; always so without `--source-is-a-copy` and `--target-is-a-copy`), or the run could not be made: a connection failed, the two URLs lead to one database and read the same schema in it, a wrong argument or combination of options (`--compare-effects` or `--copy-rows` without `--source-is-a-copy` and `--target-is-a-copy`), the guard stopped the run (a routine left the transaction the tool opened), an acceptance file, mapping file or previous report that cannot be used, an unexpected error | the same |
 
 Without `--accept` no object is accepted and no rule is in force, so the exit code is that of version 0.1.0: 1 when
 an object differs. `UNDEFINED ON THIS DATA` and `CANNOT TELL` never make the exit code 1; read them in the report.
 A `--recheck` of a report in which nothing is left to recheck runs no object and ends with 0; it says so, and it is not
 clean for sign-off.
 An entry of the acceptance file that no longer fits (below) accepts nothing.
+
+### Two copies, or the catalogs only
+
+Without **both** `--source-is-a-copy` and `--target-is-a-copy` the tool reads the catalogs of the two databases and
+nothing else: no view, no function and no row of a table, on neither side. It pairs the objects, reads their texts,
+writes the two reports, and prints
+
+- how many objects of each kind it would compare, and of how many tables it would read the rows for that;
+- how many it would leave out, each with its reason in the report;
+- that nothing was compared, which of the two statements is missing, and the exact command to go on with.
+
+Such a run is not clean for sign-off and ends with exit code 2.
+
+The two options are statements about your databases that the tool cannot check. **A copy** is a server that may be
+changed or lost, cut off from mail, database links, jobs and other systems, never production. State it of each side only
+when it is true of it.
+
+Why this is asked: once both are stated, views are read and functions are called, some of them many times. Before that
+the tool reads their texts, and the texts of what they reach, and looks for what would act beyond the call: statements
+that change rows, `COMMIT`, autonomous transactions, DDL, sequences, dynamic SQL, routines that act outside the
+database, code it cannot see or does not know, and on PostgreSQL code that runs without a call by its name. What holds
+one of these, or cannot be read, is left out with the reason. This reading can miss: SQL and its procedural languages
+have more forms than any reader of texts knows, and `docs/KNOWN_ISSUES.md` lists those known to be missed. On a copy that is cut
+off, what was missed does no harm. In production it could.
+
+What remains without the two statements: connecting is itself an event of the server. A trigger `AFTER LOGON` (Oracle) or
+an event trigger on `login` (PostgreSQL 17 and later) runs then, as for any client; and a trigger `AFTER SERVERERROR`
+(Oracle) runs when the server refuses the tool a catalog view. `--plan-only` is not such a run: it reads the rows of the
+tables that both sides hold, and with them row policies and virtual columns, but no view and no function.
 
 ### Same rows first
 
@@ -491,7 +535,7 @@ the source (triggers and foreign keys not fired while loading), then checked the
 ### How functions are called
 
 A function is compared when it exists on both sides with the same number of parameters, returns one value, and its
-source on both sides changes no data. Its argument tuples come from the places the application calls it (views and
+source on both sides holds nothing the tool knows to change data. Its argument tuples come from the places the application calls it (views and
 other code, with column arguments), else from columns whose names match the parameters' names (at most 50 tuples).
 Then each parameter is given, in turn, these values:
 
@@ -852,7 +896,7 @@ routines that only the package body defines are listed as private to the package
 defaults; the texts are read from `ALL_SOURCE`. A procedure, a pipelined table function, a function with an OUT or IN
 OUT parameter, one that takes or returns a cursor or (where SQL cannot pass it) a BOOLEAN, and one that changes data
 are compared by Procedures and functions that change data, below (a procedure, and a function that changes data,
-only with `--compare-effects` and `--source-is-a-copy`; otherwise each is left out with the reason it had before).
+only with `--compare-effects`; otherwise each is left out with the reason it had before).
 A function is otherwise left out, with the first reason that holds, when it takes or returns a PL/SQL-only type (a
 record or a collection declared in a package), a collection or object of a schema-level SQL type (created with `CREATE TYPE`,
 listed in Oracle's type catalog: the reason names it so) or another type that is not one value of SQL, its package does not compile or has no body, it has no
@@ -1005,40 +1049,40 @@ sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql:/
 ## Procedures and functions that change data
 
 Until version 0.3.0 sqlverify called only code that changes no data. Comparing what a procedure does means running it,
-and running it writes. So this part runs only when two options are both given, and every call is rolled back and guarded.
+and running it writes. So this part runs only when asked for, on two copies, and every call is rolled back and guarded.
 
-### The door: two options, both required
+### The door: three options, all required
 
-The tool's messages, its help text and `report.json` (the field `door`) call these two options together "the door".
+The tool's messages, its help text and `report.json` (the field `door`) call these three options together "the door".
 
 ```sh
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --compare-effects --source-is-a-copy --out effects/
+          --compare-effects --source-is-a-copy --target-is-a-copy --out effects/
 ```
 
-`--compare-effects` asks for the comparison by effects; `--source-is-a-copy` states that the source is a copy that
-may be written to. One without the other (or `--effects-max-rows`, `--objects procedures` or `--objects triggers`
-without both) stops the run before anything connects, with exit code 2 and the reason. Without them nothing that
-changes data is called, on either side: procedures are not called, no statement is run on a trigger's table,
-functions that change data stay left out with the reason they had, and on a PostgreSQL source the session stays read
-only. Every standalone procedure is still listed in `left_out`, under the name a run with the two options gives it, with the
-reason `a procedure: compared only with --compare-effects and --source-is-a-copy, which were not given` (one without
-a counterpart keeps that reason first); package procedures are listed as left out, as before. On Oracle and
-PostgreSQL every table's triggers are listed too, by table and event as a run with the two options names them
+`--compare-effects` asks for the comparison by effects; `--source-is-a-copy` and `--target-is-a-copy` state that both
+databases are copies that may be written to (Two copies, or the catalogs only, above). `--compare-effects` without both
+statements (and `--effects-max-rows`, `--objects procedures` or `--objects triggers` without `--compare-effects`) stops
+the run before anything connects, with exit code 2 and the reason. With the two statements but without
+`--compare-effects`, procedures are not called, no statement is run on a trigger's table,
+functions found to change data stay left out with their reason, and on a PostgreSQL source the session stays read
+only. Every standalone procedure is still listed in `left_out`, under the name a run with the door gives it, with the
+reason `a procedure: compared only with --compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all
+given` (one without a counterpart keeps that reason first); package procedures are listed as left out, as before. On Oracle and
+PostgreSQL every table's triggers are listed too, by table and event as a run with the door names them
 (`orders:insert`), with the reason `the statements that fire the triggers of this table and event are compared only
-with --compare-effects and --source-is-a-copy, which were not given`; an entry the two options would leave out keeps its own
-reason first. Only the catalogs are read for these lists; no verdict and no finding changes. When reading the
+with --compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given`; an entry the door would
+leave out keeps its own reason first. Only the catalogs are read for these lists; no verdict and no finding changes. When reading the
 triggers' catalog fails, the triggers are not listed and `could_not` says why; the rest of the run is as it was. With them,
 `--objects` takes `procedures` and `triggers` too, and is `views,functions,procedures,triggers` unless you name
 fewer.
 
-Why two options and not one: comparing what a routine does means running it on the source as well as on the target,
-and every such call writes, inside a transaction that is then rolled back. The first option asks for that comparison;
-the second is a statement about the database you point it at, which the tool cannot check for itself: that the source
-is a copy, so that a routine whose text the rules misread, or a sequence that moves for good, does no harm to a
-database anyone depends on. Neither is assumed from the other.
+Why an option of its own: comparing what a routine does means running it on the source as well as on the target, and
+every such call writes, inside a transaction that is then rolled back. The statements say that a routine whose text the
+rules misread, or a sequence that moves for good, does no harm to a database anyone depends on; `--compare-effects` asks
+for the comparison. None is assumed from the others.
 
-### Which routines, and which are never called
+### Which routines, and which are not called
 
 Routines are paired as functions are: standalone ones by name and the `[functions]` table of the mapping file
 (which pairs standalone procedures too), those of Oracle packages under the package's naming convention and
@@ -1058,9 +1102,9 @@ its name (without prefixes such as `p_`), else of its position; a call that retu
 that returns several rows differs. A target that fits two ways, or two targets of the name that fit, are never paired
 on a guess: the routine is left out with that reason.
 
-`--plan-only` lists the standalone procedures paired, each with whether it would be compared (with the two options)
+`--plan-only` lists the standalone procedures paired, each with whether it would be compared (with the door)
 or not (without them); its plan summary counts them. Procedures found on one side only are listed in Unmatched
-objects, with the nearest name, in a run with the two options and with `--plan-only` (without the options a run
+objects, with the nearest name, in a run with the door and with `--plan-only` (without it a run
 reports what it reported before, and pairs no standalone procedure).
 
 What each routine reaches is read from texts: its own, every unit it calls (to any depth; for a routine of an Oracle
@@ -1069,13 +1113,17 @@ they call, on Oracle the functions of their indexes, and the tables that a forei
 `CASCADE`, `SET NULL` or `SET DEFAULT` makes it write. When that table is in a schema that is not read, or (on Oracle)
 may exist without the account seeing it, a routine that deletes from (or updates) the table it refers to is not called:
 on Oracle `GRANT READ ON SYS.DBA_CONSTRAINTS TO account` shows every such table; without it, the owner of a table is
-only in doubt when another schema was granted `REFERENCES` on it, and any other account always. A routine is **never called, whatever the options**, and is listed with the text that holds the
-reason, when anything it reaches (`writes.forbidden`):
+only in doubt when another schema was granted `REFERENCES` on it, and any other account always. Oracle shows an account
+the triggers of the tables granted to it one by one; of a table that it reads by `SELECT ANY TABLE` or `READ ANY TABLE`
+it shows none and does not say so: what writes such a table is not called until `GRANT READ ON SYS.DBA_TRIGGERS TO
+account` shows them. This reading can miss (Two copies, or the catalogs only, above). A routine is **not called, whatever the options**, and is listed with the text that holds the
+reason, when the tool finds that anything it reaches (`writes.forbidden`):
 
 - can end or leave the transaction: `COMMIT`, `ROLLBACK` (`ROLLBACK TO` a savepoint stays inside it and is allowed),
   `PRAGMA AUTONOMOUS_TRANSACTION` (a trigger's too);
 - runs DDL (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `RENAME`, `COMMENT ON`, `ANALYZE`: on Oracle
-  each commits) or `ALTER SESSION` (a setting the rollback does not undo);
+  each commits) or `ALTER SESSION` (a setting the rollback does not undo), or writes with `LOG ERRORS` (Oracle keeps the
+  rows of the error table);
 - runs dynamic SQL: when its text is built at run time, what it runs cannot be read; when it is a fixed literal of
   the source (`EXECUTE IMMEDIATE 'TRUNCATE TABLE t'`), the reason quotes it (shortened) and the routine is left out
   all the same, since the tool does not read a statement given as text;
@@ -1088,7 +1136,8 @@ reason, when anything it reaches (`writes.forbidden`):
 
 A routine is also left out, with the reason, when it writes a name the catalog cannot place as a table of the
 schemas read (a view without an `INSTEAD OF` trigger, a table of another schema, a name over a database link: the
-tool cannot tell which rows it changes; on PostgreSQL an automatically updatable view, one that
+tool cannot tell which rows it changes; the same for a write in a form in which no table's name is found, such as
+`UPDATE (SELECT ...) SET`, `UPDATE t PARTITION (p) SET` or `UPDATE ONLY (t) SET`; on PostgreSQL an automatically updatable view, one that
 `pg_relation_is_updatable` reports updatable, with no rule of its own and exactly one relation in its definition, is
 resolved to that relation, through such views to a table, and the routine is compared by its effects on that table,
 the record noting `writes through the view S.V, an automatically updatable view of the table S.T`), writes a table of more than `--effects-max-rows` rows (default 100000; the
@@ -1279,15 +1328,15 @@ so its behaviour after a set-up call was not compared; `summary.reads_state_set_
 functions), and its calls; `effects` holds the run's count
 and the sequences that moved. The acceptance file takes `kind = "procedure"`; Since the last run, `--recheck`,
 `--exit-on-new`, fingerprints (over the calls that differ, by what was compared) and the sign-off summary treat these
-records as any other object. Without the two options the report is that of the version before, with the functions
+records as any other object. Without the door the report is that of the version before, with the functions
 of the section above added.
 
 ## Triggers
 
-Triggers are compared only with `--compare-effects` and `--source-is-a-copy` (`--objects` takes `triggers`; with the
-two options it is in the default), by what they do: the same statements are run on their table on both sides, each
+Triggers are compared only with `--compare-effects` (`--objects` takes `triggers`; with that option
+it is in the default), by what they do: the same statements are run on their table on both sides, each
 inside a transaction that is rolled back, guarded after every statement as a routine's call is, and what changed is
-compared (`src/sqlverify/triggers.py`). Without the two options no statement is run.
+compared (`src/sqlverify/triggers.py`). Without it no statement is run.
 
 **One entry per table and event, never per trigger name.** The unit compared is a table and an event, named
 `table:event` in lower case (`orders:update`, kind `trigger`): that is the name the report prints, and the name an
@@ -1308,10 +1357,10 @@ that find no counterpart of the same timing and level, the entry is judged by th
 says so. A disabled trigger does
 not fire and is listed as disabled.
 
-**Never run.** The statements of an event are never run when a trigger they fire, or anything that trigger reaches
+**Not run.** The statements of an event are not run when the tool finds that a trigger they fire, or anything that trigger reaches
 (the units it calls, the triggers of the tables it writes, the tables a foreign key with an action changes), can end
 or leave the transaction (COMMIT, ROLLBACK, an autonomous transaction), runs DDL or dynamic SQL, or acts outside the
-database: the same rules and the same reading as for routines (Which routines, and which are never called, above).
+database: the same rules and the same reading as for routines (Which routines, and which are not called, above).
 The entry is left out with the text that holds the reason; the other events of the same table, whose triggers reach
 no such thing, still run. An event whose triggers write a name the catalog cannot place is left out too.
 
@@ -1401,7 +1450,7 @@ entry as any object. What is left out is listed in Left out and in the section.
 A PostgreSQL source with a PostgreSQL target is an upgrade comparison: one major version against another (16 against
 18, say), the same code and the same rows on both, for example a copy restored on the new server or the cluster
 after `pg_upgrade` beside the old one. Everything compared between engines is compared here too: views, functions by
-value and by rows through the same call paths, and, with the two options, procedures, functions that
+value and by rows through the same call paths, and, with `--compare-effects`, procedures, functions that
 change data and triggers by their effects. The verdicts, the exit codes, the reports and the sign-off are the same;
 the report's head says that the run is an upgrade comparison and names both versions:
 
@@ -1417,15 +1466,15 @@ export SQLVERIFY_SOURCE_PASSWORD='the old server password'
 export SQLVERIFY_TARGET_PASSWORD='the new server password'
 sqlverify --source "postgresql://app@127.0.0.1:5416/app?schema=app" \
           --target "postgresql://app@127.0.0.1:5418/app?schema=app" \
-          --out upgrade-report/
+          --out upgrade-report/ --source-is-a-copy --target-is-a-copy
 ```
 
-With the two options (the source must be a copy that may be written to, each call rolled back):
+With `--compare-effects` besides (both copies are written to, each call rolled back):
 
 ```sh
 sqlverify --source "postgresql://app@127.0.0.1:5416/app?schema=app" \
           --target "postgresql://app@127.0.0.1:5418/app?schema=app" \
-          --compare-effects --source-is-a-copy --out upgrade-effects/
+          --compare-effects --source-is-a-copy --target-is-a-copy --out upgrade-effects/
 ```
 
 **Pairing.** Objects pair by the same schema and name; a function or procedure also by the same argument types
@@ -1433,7 +1482,7 @@ sqlverify --source "postgresql://app@127.0.0.1:5416/app?schema=app" \
 with its types, `f_fmt(integer)` and `f_fmt(text)`. A source overload with no target function of the same argument
 types is left out with the types of both sides. The mapping file applies as between engines; `--package-naming` does
 not (PostgreSQL has no packages). A trigger function (`RETURNS trigger`) is never called alone: it is compared through
-its triggers, with the two options; one that no trigger on a table of the compared schemas fires is listed as `a trigger
+its triggers, with `--compare-effects`; one that no trigger on a table of the compared schemas fires is listed as `a trigger
 function that no trigger of the compared schemas uses: never called alone and compared through no trigger, so it is
 not compared` (an event trigger's function: `an event trigger function: never called alone; event triggers (DDL) are
 not compared`, or, when no event trigger of the database uses it, `an event trigger function that no event trigger of
@@ -1459,18 +1508,18 @@ domain is reported by the server as the domain's base type. A PostgreSQL target 
 names its types the same way.
 
 **Functions that change data.** In PostgreSQL a function is the usual way to write a procedure: it changes data
-and returns `void`, `SETOF ...` or `TABLE(...)`, or has OUT parameters. With the two options such a
+and returns `void`, `SETOF ...` or `TABLE(...)`, or has OUT parameters. With `--compare-effects` such a
 function is compared by its effects, as a procedure is, and by what it returns as well: its rows (at most 100,000 of
 a call, as every routine's) or its OUT values. It is left out only for another reason (dynamic SQL, the default deny,
 the reasons of the effects listed above), and then that reason is given, as for a function of one value
 (`dynamic SQL: ...`, `not called on a PostgreSQL source (default deny): ...`), not the shape of what it returns.
-Without the options nothing that may change data is called, on either side; a function that changes data, whatever
+Without it what is found to change data is not called, on either side; a function that changes data, whatever
 it returns, is listed as `changes data: source: INSERT; target: INSERT; compared by its effects only with
---compare-effects and --source-is-a-copy, which were not given`. One whose texts give another reason gets that reason,
-with and without the options: DDL (`never called: ... DDL (its own text)`), dynamic SQL, the default deny (a
+--compare-effects, --source-is-a-copy and --target-is-a-copy, which were not all given`. One whose texts give another reason gets that reason,
+with and without `--compare-effects`: DDL (`never called: ... DDL (its own text)`), dynamic SQL, the default deny (a
 session-level advisory lock among them), a read of the catalog; `does not return a single value` is given only when
 nothing else keeps it from being compared. A function of one value whose own text both changes rows and runs DDL or
-holds `COMMIT` is listed without the options as `changes data: source: INSERT; COMMIT; DDL; ...`, and with them as
+holds `COMMIT` is listed without that option as `changes data: source: INSERT; COMMIT; DDL; ...`, and with them as
 `never called: ... COMMIT (its own text) ... DDL (its own text)`; it is called in neither run.
 
 **What the source's role needs.** The same as an Oracle source: to read the catalog (`pg_proc`, `pg_class`,
@@ -1479,20 +1528,21 @@ holds `COMMIT` is listed without the options as `changes data: source: INSERT; C
 `pg_extension`, `pg_foreign_table`, `pg_foreign_server`, `pg_settings`, `pg_database`: objects, argument types, defaults, overloads, OUT parameters,
 return types, set-returning functions, procedures, triggers with their table, timing, events and level), to read the
 routines' texts (`prosrc`, from which it decides what may be called), to read the tables' rows (values from the data)
-and to execute the routines; to set the session's time zone. With the two options it must also be able to write the tables
+and to execute the routines; to set the session's time zone. With `--compare-effects` it must also be able to write the tables
 the routines write (every call rolled back).
 
 ### What is and is not called on the source and the target
 
-Without the two options both sides run read only, and nothing that may change data is called on either side. A function
+This section is about a run on two stated copies. Without `--compare-effects` both sides run read only, and what is
+found to change data is not called on either side. A function
 (whatever it returns: one value, `void`, `SETOF`, `TABLE`, OUT parameters; overloaded or not) whose own text, the
 text of another overload of its name, or the text of any application routine it reaches (to any depth) changes data,
 runs DDL or dynamic SQL, or falls under the default deny below, is called neither on the source nor on the target: it
 is listed as left out with its reason, and where the only obstacle is that it changes rows, the reason says that it
-is compared by its effects only with `--compare-effects` and `--source-is-a-copy`. When unsure, it is left out and
+is compared by its effects only with the door. When unsure, it is left out and
 listed. A function that only reads, and returns one value, rows or OUT values, is compared as before.
 
-Without the two options every statement the tool sends to either side runs in a transaction declared `READ ONLY` (`BEGIN;
+Without `--compare-effects` every statement the tool sends to either side runs in a transaction declared `READ ONLY` (`BEGIN;
 SET TRANSACTION READ ONLY`) and rolled back: every call, every view read, every catalog read and every read of a
 table's rows, and the two reads made when the tool connects (the session's time zone, the server's version); both
 sessions also have `default_transaction_read_only = on` (the target's report entry says so under `read_only`). Only
@@ -1504,12 +1554,12 @@ calls a writing function, a `SELECT ... FOR UPDATE`) is not a difference: the ob
 reason `writes data: the source refused a write in the call's read-only transaction (...)` (or `the target refused`)
 and the server's message; no further call of it is made on either side, and it is never retried without `READ ONLY`.
 With `--copy-rows` the target's tables are written as asked, before anything is compared; its session is read only
-again right after. With the two options the target runs as between engines.
+again right after. With `--compare-effects` the target runs as between engines.
 
 A read-only transaction does not stop everything: a routine can still take a value from a sequence, send a
 notification, take a session-level advisory lock, sleep, set a setting for the whole session, or call routines that
 act outside the transaction. So a function or view whose text, or the text of any application routine it reaches (to
-any depth), holds one of the following is left out and listed with the reason, never called or read. The rule is
+any depth), is found to hold one of the following is left out and listed with the reason, not called or read. The rule is
 default deny, in the style of the list for Oracle-supplied code (Oracle-supplied code: default deny): every routine of
 `pg_catalog` a text calls must be on a list of PostgreSQL-supplied routines known to change no data, to act nowhere
 outside the transaction and to leave nothing behind its rollback (`src/sqlverify/pg_builtins.py`, `PURE`: 418 names,
@@ -1589,7 +1639,7 @@ catalog and is no reason, in upgrade mode or between engines. The target's texts
 target (What it does and does not do, above): what is not read leaves a function out, what the rollback undoes does
 not.
 
-With the two options the same list applies to the routines compared by their effects and to the routines their triggers
+With `--compare-effects` the same list applies to the routines compared by their effects and to the routines their triggers
 reach, except the sequences, whose moves are reported (Values that differ by nature; Sequences that moved).
 
 **Errors on both sides.** With the same engine on both sides the SQLSTATE of an error is comparable: a call, a
@@ -1600,7 +1650,7 @@ text is not compared, and two errors with the same SQLSTATE count as agreement, 
 lost connection), 53 (insufficient resources) or 57 (a statement time limit) on either side is never such a
 difference. Between two engines this does not apply.
 
-**The guard.** Each call with the two options runs in a transaction the tool opens (`BEGIN`, `SET TRANSACTION READ
+**The guard.** Each call with `--compare-effects` runs in a transaction the tool opens (`BEGIN`, `SET TRANSACTION READ
 WRITE`, then a savepoint). Inside a transaction block that the client opened, PostgreSQL refuses `COMMIT` and
 `ROLLBACK` in a procedure: the procedure fails with SQLSTATE 2D000, `invalid transaction termination`, and nothing is
 committed (a function can never commit). That is how a commit is prevented. It is also how it is detected: on a
@@ -1658,7 +1708,7 @@ by = ""
 
 ```sh
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --out run1/ --write-acceptance accept.toml
+          --out run1/ --write-acceptance accept.toml --source-is-a-copy --target-is-a-copy
 ```
 
 **2. Reasons.** Open `accept.toml`. Delete each entry you do not accept (its object keeps counting), and write a
@@ -1679,7 +1729,8 @@ end, in a comment, without an entry: they do not differ, so there is nothing to 
 
 ```sh
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --accept accept.toml --previous run1/report.json --out run2/
+          --accept accept.toml --previous run1/report.json --out run2/ \
+          --source-is-a-copy --target-is-a-copy
 ```
 
 **4. Fix, then recheck.** After a fix on the target, `--recheck` runs only the objects that were not in agreement
@@ -1687,7 +1738,8 @@ in the report given (rows are still checked, and copied with `--copy-rows`), and
 
 ```sh
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --accept accept.toml --recheck run2/report.json --out run3/
+          --accept accept.toml --recheck run2/report.json --out run3/ \
+          --source-is-a-copy --target-is-a-copy
 ```
 
 **5. The run for sign-off**: a full run (a recheck is never clean for sign-off: it runs only some objects), compared
@@ -1698,7 +1750,8 @@ with the sign-off summary.
 
 ```sh
 sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" \
-          --accept accept.toml --previous run2/report.json --out signoff/
+          --accept accept.toml --previous run2/report.json --out signoff/ \
+          --source-is-a-copy --target-is-a-copy
 ```
 
 In a build pipeline, `--exit-on-new` with `--previous` (or `--recheck`) makes the exit code 1 only for a difference
@@ -1950,7 +2003,8 @@ The first section of `report.md`, and `signoff` in `report.json`:
   identically).
 
 Undefined objects, objects that cannot be told and objects left out do not make a run unclean: they are counted in
-the summary, to be read before signing.
+the summary, to be read before signing. When objects were left out, the summary's first sentence says so with their
+number: `Clean for sign-off for the 12 objects compared; 23 objects were left out and are not covered.`
 
 ### Repeatable runs
 
@@ -2110,7 +2164,7 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
 `report.md` has, in order:
 
 1. **Sign-off summary** (see The sign-off summary, in Accepting differences and signing off): clean for sign-off or
-   not and why, the counts, and the record of the run with the SHA-256 of the files used.
+   not, for how many objects compared and how many left out, and why, the counts, and the record of the run with the SHA-256 of the files used.
 2. The run's settings, among them the session time zone and what each server reports, the tolerance rules in force
    (`none` without them), the acceptance file and the previous report.
 3. **Result**: the exit code and what it means for the options in force, a table of verdicts for views and functions (the readings under the rules in force)
@@ -2171,12 +2225,12 @@ call results keep the value as read (its UTC time, tagged `TSZ:`).
    and left out; then every routine: `package.function`, its target, how the target was found, its verdict or the
    reason it is left out, and the package variables it reads or sets.
 13. **Unmatched objects**: the tables, views, functions and package functions found on one side only (and, with the
-   two options or `--plan-only`, the standalone procedures), each with the most similar name among the
+   door or `--plan-only`, the standalone procedures), each with the most similar name among the
    unmatched objects of the other side when one is close (to complete a mapping file).
 14. **Mapping file** (with `--mapping`): every entry, applied or the reason it was not.
 15. With procedures or the functions of Procedures and functions that change data: **Procedures and functions
-   compared by their effects, outputs or rows**, with the sequences that moved (with the two options) and every call
-   of each routine; with the two options, **Triggers**: every table and event compared, the triggers that take part,
+   compared by their effects, outputs or rows**, with the sequences that moved (with the door) and every call
+   of each routine; with the door, **Triggers**: every table and event compared, the triggers that take part,
    every statement, and the triggers left out.
 16. **Function calls made**: for every function, whatever its verdict, every call with how it was built, its
    arguments, both results, the outcome (`same`, `differs`, `not_comparable`, `error_source`, `error_target`,
@@ -2265,7 +2319,7 @@ environment.
 ### How to turn it on
 
 ```sh
-sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" --out report/ --model-mode --proposer anthropic
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" --out report/ --source-is-a-copy --target-is-a-copy --model-mode --proposer anthropic
 ```
 
 The Anthropic API proposer needs the SDK: install the package with the extra `model` (for example
@@ -2277,7 +2331,7 @@ another model unless `--model-fallbacks none` is given; the model that answered 
 proposed.
 
 ```sh
-sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" --out report/ --model-mode --proposer-command "my-proposer --fast"
+sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql://app@127.0.0.1:5432/app?schema=app" --out report/ --source-is-a-copy --target-is-a-copy --model-mode --proposer-command "my-proposer --fast"
 ```
 
 With the file exchange, `--proposer-command` names a command run in each round's folder between writing the task files
@@ -2405,8 +2459,8 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
   read are compared, by the columns both sides hold.
 - **Effects: the guard sees the tool's own transaction.** It finds a COMMIT or a ROLLBACK that ended the transaction
   it opened. Work committed elsewhere (an autonomous transaction, a database link, a job, a file) is out of its
-  sight: such routines are never called because their texts name these things, so a text the rules misread could
-  still do what a rollback does not undo. Run it against a copy.
+  sight: such routines are left out when their texts name these things, so a text the rules misread could
+  still do what a rollback does not undo. This is why both sides must be stated to be copies.
 - **Effects: sequences on Oracle.** A sequence is reported as moved when the tool's own session took a value from
   it: its `CURRVAL` became defined or changed, read without taking a value. That is exact for the values the tool's
   session took. What remains inexact: Oracle offers its sessions no reading of a sequence's next value that does not
@@ -2573,7 +2627,7 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
   interval ("invalid input syntax for type interval") and the newer one returns; an infinite interval reached
   another way, for example by subtracting infinite timestamps (on 16: "cannot subtract infinite timestamps"), gets
   no cause.
-- **Upgrades: dynamic SQL is never called**, with or without the options: on the three open-source libraries of the
+- **Upgrades: dynamic SQL is not called**, with or without `--compare-effects`: on the three open-source libraries of the
   checks, 27 of the 89 functions (pgmq builds its table names at run time). Aggregates and window functions are
   listed as left out, never compared.
 - **Upgrades: a trigger function that no trigger uses is compared nowhere.** When the application creates the
@@ -2586,7 +2640,7 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
   Unusual values; on the planted test application 2 of 10 differences that need unusual values were not found, both
   needing such characters.
 - **Upgrades: the target is read only in upgrade mode only.** On Oracle, Db2 and SQL Server sources the PostgreSQL
-  target is not made read only without the two options; only in an upgrade run are both sides read only. Oracle
+  target is not made read only without `--compare-effects`; only in an upgrade run are both sides read only. Oracle
   packages and their PostgreSQL targets still merge two schemas' routines of one name (which errs toward leaving
   out).
 - **Upgrades: what was checked.** Only PostgreSQL 16.16, 17.12 and 18.7 were run, no managed service (RDS, Aurora).
@@ -2622,10 +2676,10 @@ the last run; name `columns` in a view's entry to make the acceptance narrower.
 | `src/sqlverify/history.py`, `fingerprint.py` | the previous report: reading it, what `--recheck` runs, and the categories of Since the last run; the fingerprints that compare an object's evidence between runs |
 | `src/sqlverify/signoff.py` | after the comparisons: the acceptance file applied, the exit code, the sign-off summary, and the start of an acceptance file (`--write-acceptance`) |
 | `src/sqlverify/clock.py` | the views and functions whose texts reach a clock or a random value |
-| `src/sqlverify/effects.py` | procedures, functions that change data, functions only PL/SQL can call and functions that return rows: pairing, what is never called, calls on both sides, values by nature, verdicts |
+| `src/sqlverify/effects.py` | procedures, functions that change data, functions only PL/SQL can call and functions that return rows: pairing, what is not called, calls on both sides, values by nature, verdicts |
 | `src/sqlverify/capture.py` | one guarded run in a rolled-back transaction and the rows it changed (for routine calls, and for any statement: `Capturer.run_statement`) |
 | `src/sqlverify/triggers.py` | triggers: the tables and events compared, the pairing of triggers by timing and level, what is never run, the statements, values by nature reduced to what is stable, errors by class, verdicts |
-| `src/sqlverify/writes.py` | reading routine texts for effects: the tables written, what must never be called, the columns fed by a clock, a random value or a sequence |
+| `src/sqlverify/writes.py` | reading routine texts for effects: the tables written, what must not be called, the columns fed by a clock, a random value or a sequence |
 | `src/sqlverify/model_mode.py`, `proposer_api.py`, `data/proposer_prompt.md` | the model mode: the file exchange, the checks of proposals, the Anthropic API proposer and its prompt |
 | `docs/HOW_IT_WAS_CHECKED.md` | how the verifier was checked, and the evidence behind the measured figures in this README |
 | `docs/FINDINGS.md` | what was measured on real applications: views and functions that differ after a migration |

@@ -406,7 +406,8 @@ def test_the_acceptance_file_example_is_one_the_tool_reads(tmp_path: os.PathLike
 def test_the_summary_line_of_a_signoff_run_is_what_the_cli_prints() -> None:
     res = {"summary": {"compared": {"view": 16, "function": 8}, "differ": 10, "differ_with_cause": 1, "undefined": 3,
                        "cannot_tell": 0, "accepted": 2, "differ_not_accepted": 8, "agree_only_under_rules": 7},
-           "since_last_run": {"counts": {"NEW": 2, "CHANGED": 3, "FIXED": 2}}, "left_out": [{}], "exit_code": 1}
+           "since_last_run": {"counts": {"NEW": 2, "CHANGED": 3, "FIXED": 2}}, "left_out": [{}], "exit_code": 1,
+           "signoff": {"clean": False}, "objects": [{}] * 24}
     line = cli.summary_line(res, "run2")
     assert line in [l for b in _blocks("text") for l in b.splitlines()]
 

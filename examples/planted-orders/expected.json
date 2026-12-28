@@ -402,7 +402,7 @@
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -412,7 +412,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -509,7 +509,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
@@ -947,7 +947,7 @@
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -957,7 +957,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -1054,7 +1054,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
@@ -1492,7 +1492,7 @@
     {
      "kind": "procedure",
      "name": "pkg_admin.reset_counter",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     },
     {
      "kind": "procedure",
@@ -1502,7 +1502,7 @@
     {
      "kind": "procedure",
      "name": "pkg_ord.close_order",
-     "reason": "a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)"
+     "reason": "a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)"
     }
    ],
    "exit_code": 1,
@@ -1599,7 +1599,7 @@
       ]
      },
      "D package procedure": {
-      "left out: a procedure (procedures are compared by their effects only with --compare-effects and --source-is-a-copy)": [
+      "left out: a procedure (procedures are compared by their effects only with --compare-effects, --source-is-a-copy and --target-is-a-copy)": [
        "PKG_ADMIN.RESET_COUNTER",
        "PKG_ORD.CLOSE_ORDER"
       ]
