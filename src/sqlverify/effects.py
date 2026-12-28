@@ -358,10 +358,11 @@ class Reacher:
             if not text.strip():
                 return ["the trigger's text cannot be read by this account: what it does is unknown"]
             return self.resolver.unnamed(label[8:].split(" on ")[0].split(".")[-1].lower(), text, ("TRIGGER",))
-        if label == "its own text":
-            unit = start[1][1] if start is not None else name
-        else:
-            unit = label[5:].lower() if label.startswith("unit ") else ""
+        if label == "its own text" and start is not None:
+            # the catalog says what the package uses, not which of its routines: read with the whole package's text
+            pk = self.cat.packages.get(start[1])
+            return self.resolver.unnamed(start[1][1], "%s\n%s" % (pk.spec, pk.body) if pk is not None else text)
+        unit = name if label == "its own text" else label[5:] if label.startswith("unit ") else ""
         return self.resolver.unnamed(unit.lower(), text) if unit else []
 
     def event_tables(self, own: str, own_schema: str, fires: dict) -> list[tuple]:

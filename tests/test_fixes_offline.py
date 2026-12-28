@@ -634,3 +634,26 @@ def test_a_routine_that_takes_a_sequence_is_compared_by_its_effects_and_a_hidden
     assert got["ADD_ROW"] == [], got
     assert "whose text this account cannot see" in got["CALLS_H"][0], got  # also when H itself was read before
     assert got["ODD"] == ["a sequence (APP.S1, which its text does not show it use) (its own text)"], got
+
+
+def test_a_package_routine_is_not_charged_with_what_another_routine_of_the_package_takes() -> None:
+    from sqlverify import effects, packages
+    from sqlverify.engines.base import Package
+    parts = {"add_row": "PROCEDURE add_row(p NUMBER) IS BEGIN INSERT INTO t VALUES (p); END;",
+             "take_no": "FUNCTION take_no RETURN NUMBER IS BEGIN RETURN s1.NEXTVAL; END;",
+             "log_h": "PROCEDURE log_h IS BEGIN h('x'); END;", "both": "PROCEDURE both IS BEGIN log_h; END;"}
+    pk = Package("APP", "PK", "PACKAGE pk AS %s END;" % " ".join(t.split(" IS ")[0] + ";" for t in parts.values()),
+                 "PACKAGE BODY pk AS %s END;" % "\n".join(parts.values()), "VALID", "VALID")
+    cat = _seen({}, {}, {"PK": ["PACKAGE", "PACKAGE BODY"]})
+    cat.packages, cat.units = {pk.key: pk}, {"pk": pk.spec + "\n" + pk.body}
+    cat.unread.texts = {("APP", "PK", "PACKAGE"): pk.spec, ("APP", "PK", "PACKAGE BODY"): pk.body}
+    cat.unread.refs = {("APP", "PK", "PACKAGE BODY"): [("APP", "S1", "SEQUENCE", ""), ("APP", "H", "PROCEDURE", "")],
+                       ("APP", "PK", "PACKAGE"): []}
+    r = effects.Reacher(type("E", (), {"engine": "oracle", "read_only": False})(), cat,
+                        packages.clock_reach(cat, set()).reach)
+    got = {n: r.read(t, "app", ("own", pk.key, n, t))["forbidden"] for n, t in parts.items()}
+    assert got["add_row"] == [] and got["take_no"] == [], got
+    assert any("this account cannot see" in x for x in got["log_h"]), got
+    assert any("this account cannot see" in x for x in got["both"]), got
+    cat.unread.refs[("APP", "PK", "PACKAGE BODY")].append(("APP", "T_X", "TYPE", ""))  # named nowhere in the package
+    assert any("T_X" in x for x in r.read(parts["add_row"], "app", ("own", pk.key, "add_row", parts["add_row"]))["forbidden"])
