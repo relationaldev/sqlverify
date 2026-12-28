@@ -332,6 +332,7 @@ class PostgresEngine(Engine):
             return False
         key = secrets.randbits(62)
         with self.conn.transaction(force_rollback=True):
+            self.conn.execute("SET TRANSACTION READ ONLY")
             self.conn.execute("SELECT pg_advisory_xact_lock(%d)" % key)
             r = other.run("SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = "
                           "current_database() AND l.locktype = 'advisory' AND l.classid::bigint = %d AND "
