@@ -40,30 +40,31 @@ ORA_DDL = [
 PG_DDL = """
 CREATE SCHEMA app_lc;
 CREATE SCHEMA lc_x;
-CREATE FUNCTION lc_x.end_session() RETURNS boolean LANGUAGE sql AS 'SELECT pg_terminate_backend(pg_backend_pid())';
+CREATE FUNCTION lc_x.end_session(p numeric) RETURNS boolean LANGUAGE sql AS 'SELECT pg_terminate_backend(pg_backend_pid())';
+CREATE OPERATOR lc_x.!! (FUNCTION = lc_x.end_session, RIGHTARG = numeric);  -- an operator's function is not seen
 CREATE TABLE app_lc.lc_t (id numeric(10) PRIMARY KEY, n numeric);
 INSERT INTO app_lc.lc_t VALUES (1, 1);
 CREATE SEQUENCE app_lc.lc_once_seq;
 CREATE PROCEDURE app_lc.lc_add(p_n numeric) LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO app_lc.lc_t VALUES (2, p_n);
-  IF p_n IS NULL THEN PERFORM lc_x.end_session(); END IF;
+  IF p_n IS NULL THEN PERFORM OPERATOR(lc_x.!!) 1.0; END IF;
 END $$;
 CREATE PROCEDURE app_lc.lc_once(p_n numeric) LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO app_lc.lc_t VALUES (3, p_n);
   IF p_n IS NULL THEN
-    IF nextval('app_lc.lc_once_seq') = 1 THEN PERFORM lc_x.end_session(); END IF;
+    IF nextval('app_lc.lc_once_seq') = 1 THEN PERFORM OPERATOR(lc_x.!!) 1.0; END IF;
   END IF;
 END $$;
 CREATE PROCEDURE app_lc.lc_both(p_n numeric) LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO app_lc.lc_t VALUES (4, p_n);
-  IF p_n IS NULL THEN PERFORM lc_x.end_session(); END IF;
+  IF p_n IS NULL THEN PERFORM OPERATOR(lc_x.!!) 1.0; END IF;
 END $$;
 CREATE FUNCTION app_lc.lc_f(p_n numeric) RETURNS numeric LANGUAGE plpgsql AS $$
 BEGIN
-  IF p_n IS NULL THEN PERFORM lc_x.end_session(); END IF;
+  IF p_n IS NULL THEN PERFORM OPERATOR(lc_x.!!) 1.0; END IF;
   RETURN coalesce(p_n, 0) * 2;
 END $$;
 """

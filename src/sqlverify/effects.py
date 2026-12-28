@@ -182,7 +182,7 @@ class Reacher:
             # in its schema (`sources.Units`): when that is more than the own text, the overloads it calls are read
             k = self._own
             unit = self.units.texts.get(k, "") if self.overloads else ""
-            out.append(("unit " + k.upper(), unit if unit.strip() != (own or "").strip() else ""))
+            out.append(("unit " + k.upper(), unit if unit.strip("; \r\n\t") != (own or "").strip("; \r\n\t") else ""))
         if start is not None and self.reach is not None:
             order, _ = self.reach.reach(start)
             for n in order[1:]:
@@ -267,13 +267,18 @@ class Reacher:
             says, changing, bad, cats, written = self._says(t)
             changes = changes or changing
             own_text = label == "its own text"
+            of_own = own_text or start is None and self._own != "" and label == "unit " + self._own.upper()
             key = ("of", label, trig_table, self.session_by_nature, t)
-            if own_text or key not in self._kept:
-                self._kept[key] = (
-                    self._unread(label, t, name, start) if self.resolver is not None else [],
-                    writes.fed_by_nature(t, trig_table, out_params if own_text else None, self.session_by_nature,
-                                         self.eng.engine))
-            unread, fed = self._kept[key]
+            got = None if of_own else self._kept.get(key)
+            if got is None:
+                # the own unit's text is empty when it is the own text: what is not seen of it is said there
+                got = (self._unread(label, t, name, start) if self.resolver is not None and
+                       (own_text or t or not of_own) else [],
+                       writes.fed_by_nature(t, trig_table, out_params if own_text else None, self.session_by_nature,
+                                            self.eng.engine))
+                if not of_own:  # another routine reaches this unit as a unit it calls
+                    self._kept[key] = got
+            unread, fed = got
             forbidden += ["%s (%s)" % (r, label) for r in says + unread]
             for w in bad:
                 changes = True

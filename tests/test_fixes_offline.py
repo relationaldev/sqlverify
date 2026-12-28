@@ -606,3 +606,31 @@ def test_the_functions_own_search_path_decides_whose_routine_a_name_is() -> None
     assert sources.closure(cat, "postgres", functions.target_reasons(cat, "postgres"))["f"] == []
     cat.functions[0].config = ["search_path=util, app"]
     assert "util.log_it" in sources.closure(cat, "postgres", functions.target_reasons(cat, "postgres"))["f"][0]
+
+
+def test_a_routine_without_overloads_is_read_once_in_an_upgrade() -> None:
+    from sqlverify import effects
+    from sqlverify.engines.base import Catalog, Function
+    texts = {"one": ["BEGIN CREATE TABLE z (a int); END;"], "two": ["BEGIN RETURN 1; END;", "BEGIN TRUNCATE t; END;"]}
+    cat = Catalog(schemas=["app"])
+    cat.functions = [Function("app", n, [], "int", t, "plpgsql") for n, ts in texts.items() for t in ts]
+    cat.units = {n: "".join("\n;\n" + t for t in ts) for n, ts in texts.items()}  # as `runner` puts them together
+    r = effects.Reacher(type("E", (), {"engine": "postgres", "read_only": True})(), cat, overloads=True)
+    assert r.read(texts["one"][0], "app", name="one")["forbidden"] == ["DDL (its own text)"]
+    assert r.read(texts["two"][0], "app", name="two")["forbidden"] == ["TRUNCATE (DDL) (unit TWO)"]  # its overload
+
+
+def test_a_routine_that_takes_a_sequence_is_compared_by_its_effects_and_a_hidden_one_is_not() -> None:
+    from sqlverify import effects
+    texts = {"ADD_ROW": "PROCEDURE add_row(p NUMBER) IS BEGIN INSERT INTO t VALUES (s1.NEXTVAL, p); END;",
+             "H": "", "CALLS_H": "PROCEDURE calls_h(p NUMBER) IS BEGIN h(p); END;",
+             "ODD": "PROCEDURE odd(p NUMBER) IS BEGIN x := s1.odd; END;"}
+    refs = {("ADD_ROW", "FUNCTION"): [("S1", "SEQUENCE")], ("CALLS_H", "FUNCTION"): [("H", "FUNCTION")],
+            ("ODD", "FUNCTION"): [("S1", "SEQUENCE")]}
+    cat = _seen(texts, refs, {n: ["FUNCTION"] for n in texts})
+    del cat.unread.texts[("APP", "H", "FUNCTION")]
+    r = effects.Reacher(type("E", (), {"engine": "oracle", "read_only": False})(), cat)
+    got = {n: r.read(texts[n], "app", name=n.lower())["forbidden"] for n in ("ADD_ROW", "H", "CALLS_H", "ODD")}
+    assert got["ADD_ROW"] == [], got
+    assert "whose text this account cannot see" in got["CALLS_H"][0], got  # also when H itself was read before
+    assert got["ODD"] == ["a sequence (APP.S1, which its text does not show it use) (its own text)"], got
