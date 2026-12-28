@@ -62,9 +62,9 @@ With default options:
   send a request to another service or write a file outside the database. The tool cannot read what such code does, calls
   the function all the same, many times, and can report NO DIFFERENCE. A rollback does not undo what happened
   outside the database, and a copy of the database does not prevent it. With `--compare-effects` and
-  `--source-is-a-copy` the same holds for procedures. Before a run, look for functions
-  that use such an extension, and leave them out with `--exclude`, or remove the extension's access to the outside from the
-  server you run against.
+  `--source-is-a-copy` the same holds for procedures. Before a run, look for functions that use such an extension,
+  and leave them out with `--exclude`, or remove the extension's access to the outside from the server you run
+  against.
 
 - **Oracle: a helper the account cannot see was taken for nothing** (added 2026-12-28; see the security notice):
   functions, procedures, package bodies, types, views, tables, operators and synonyms. **Repaired in 0.4.1.**
@@ -93,8 +93,8 @@ With default options:
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it
   is in a schema the URL does not name, and nothing puts them back. The report does not say so. A partition's trigger
   that is set to `ENABLE ALWAYS` also fires during the copy (added 2026-12-28: that of an ordinary table too). **The
-  trigger is repaired in 0.4.1** (the run stops before it changes anything); the inheriting table is not. Do not use `--copy-rows` on a target that has such
-  tables, or that holds rows you need.
+  trigger is repaired in 0.4.1** (the run stops before it changes anything); the inheriting table is not. Do not use
+  `--copy-rows` on a target that has such tables, or that holds rows you need.
 - **`--copy-rows` empties your tables when both URLs lead to the same database** (added 2026-12-25; reproduced on
   PostgreSQL 18). The target's tables are emptied before the source's rows are read. When `--source` and `--target`
   lead to one database (the same URL twice, a second port, another name for the same host), no row is left to copy:
@@ -107,9 +107,9 @@ With default options:
   statement does. The barrier against commits does not always hold: in one test a function committed an update to
   an application table on every call, and the run ended with NO DIFFERENCE and exit code 0.
   **Repaired in 0.4.1.**
-- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone (repaired in 0.4.1), an
-  escape string continued on the next line, a name longer than 63 bytes, a name with a character such as a
-  no-break space or the euro sign. The function or view is then run although it calls code that writes.
+- **More ways to write PostgreSQL code are misread** (added 2026-12-22): a comment ended by a carriage return alone
+  (repaired in 0.4.1), an escape string continued on the next line, a name longer than 63 bytes, a name with a
+  character such as a no-break space or the euro sign. The function or view is then run although it calls code that writes.
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses.
 
