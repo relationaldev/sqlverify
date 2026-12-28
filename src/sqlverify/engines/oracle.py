@@ -902,9 +902,9 @@ class OracleEngine(Engine):
         r = self.run("SELECT USER FROM sys.dual")
         _need(r)
         user = r.rows[0][0]
-        r = self.run("SELECT COUNT(*) FROM sys.session_privs WHERE privilege = 'CREATE ANY TRIGGER'")
+        r = self.run("SELECT privilege FROM sys.session_privs WHERE privilege = 'CREATE ANY TRIGGER'")
         _need(r)
-        if int(r.rows[0][0]):  # shown every trigger
+        if r.rows:  # shown every trigger
             return
         r = self.run("SELECT DISTINCT table_schema, table_name FROM sys.all_tab_privs WHERE table_schema IN %s AND privilege "
                      "IN ('SELECT', 'READ')" % sin)

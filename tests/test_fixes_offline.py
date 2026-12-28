@@ -1276,7 +1276,7 @@ def test_triggers_that_the_account_cannot_see_are_unknown(user: str, any_trigger
     def run(sql: str, *a: Any, **k: Any) -> Result:
         if "FROM sys.dual" in sql:
             return Result(rows=[[user]])
-        return Result(rows=[["APP", x] for x in direct] if "all_tab_privs" in sql else [[any_trigger]])
+        return Result(rows=[["APP", x] for x in direct] if "all_tab_privs" in sql else [["CREATE ANY TRIGGER"]] * any_trigger)
     eng.run = run  # type: ignore[method-assign]
     eng._unseen_triggers(cat, "('APP')")
     assert {k[1] for k, f in cat.facts.items() if f.unseen_triggers} == told
