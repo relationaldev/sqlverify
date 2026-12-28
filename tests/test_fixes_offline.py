@@ -821,6 +821,16 @@ def test_a_routine_is_judged_by_its_parameters_too_and_a_view_and_a_type_by_what
     assert "reads the view v" in pg_builtins.reads_views(cat, "postgres")["h"][0]
 
 
+def test_a_name_longer_than_the_server_keeps_is_that_of_its_first_63_bytes() -> None:
+    from sqlverify import pg_builtins
+    for name in ("t" * 70, "größe" * 12):
+        kept = name.encode()[:63].decode("utf-8", "ignore")
+        cat = _with_hidden({"f": 'select 1::app."%s"' % name, "g": "select 1::app.%s" % name, "h": "select 1::app.%s" % kept[:-1]},
+                           ("the check of the type app.x", "select util.log_it(1);", {"names": {kept}}))
+        got = pg_builtins.unit_reasons(cat, target=True)
+        assert got["f"] and got["g"] and not got["h"], (name, got)
+
+
 def test_a_view_of_a_schema_not_read_is_reached_by_its_full_name_or_by_the_search_path() -> None:
     from sqlverify import pg_builtins
     units = {"f": "select a from util . v", "g": 'select a from "util"."v"', "h": "select v from app.t", "k": "select a from v"}

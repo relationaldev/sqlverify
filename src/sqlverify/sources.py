@@ -737,7 +737,10 @@ def catalog_closure(units: object, engine: str) -> dict[str, list[str]]:
 def words(src: str, engine: str = "") -> set[str]:
     """The words of a text, read as `clean` reads the engine's text (comments removed, literals emptied)."""
     c = clean(src, engine)
-    return set(re.findall(IDENT, c)) | {x.replace('""', '"') for x in re.findall(r'"((?:[^"]|"")+)"', c)} | \
+    out = set(re.findall(IDENT, c)) | {x.replace('""', '"') for x in re.findall(r'"((?:[^"]|"")+)"', c)}
+    if engine == "postgres":  # a longer name is that of its first 63 bytes
+        out |= {_unq(x) for x in out if len(x) > 20}
+    return out | \
         (set(re.findall(r"\[([^\[\]]+)\]", c)) if engine in ("", "mssql") else set())
 
 
