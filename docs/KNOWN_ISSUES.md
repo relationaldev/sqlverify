@@ -158,7 +158,8 @@ code that acts beyond the call:
 - PostgreSQL, words of SQL as names: an own function named `hash`, `list` or `range` called in `ORDER BY`; a function in
   `JOIN ... ON f(...)` when a column named `index` stands before it in the statement.
 - PostgreSQL, a function called as a field of a row (`x.f` for `f(x)`), in its rarer forms: with the schema, table and
-  function in one name, behind an alias that is named like a schema, on a value that is no row, or followed by a column.
+  function in one name, behind an alias that is named like a schema, on a value that is no row (`g.f` where `g` is the
+  alias of a function such as `generate_series`), or followed by a column.
 - PostgreSQL, the end of a statement misjudged: a dollar quote whose tag holds a character beyond the first 65,536 of
   Unicode (an emoji), with an apostrophe inside; `DO '...'` behind a column or an alias named `case`, or in an SQL
   function that declares a cursor.
@@ -168,11 +169,15 @@ code that acts beyond the call:
 - PostgreSQL, with `--compare-effects`, the way from one table to the next: a rule that writes a second table, a trigger
   of a partition that writes another table, and a foreign key that refers to a partition or to a table that inherits. The
   triggers of the table reached last are not read.
+- PostgreSQL, with `--compare-effects`, `TRUNCATE"app"."t"CASCADE` with quoted names and no blank: the trigger that the
+  table has on `TRUNCATE` is not read.
 - PostgreSQL, two schemas read that hold the same name: a routine with its own `SET search_path`, or one that sets the
   path in its body, may write or call that of the other schema, while the tool reads its own schema's.
 - PostgreSQL, two views whose names differ only by case: one of the two texts is read for both.
 - Oracle, code that the server calls on its own: the cost function of `ASSOCIATE STATISTICS`, when a statement is planned,
   and the routines of an index type of the application's own, when its table is written.
+- Oracle, a query given as a text to `DBMS_XMLGEN` through a synonym of the application's own that is written with its
+  schema (`app.syn.getxml('SELECT f FROM dual')`): the function named in the text is not read.
 - `--plan-only` reads the rows of the tables, without the two options: the row policies (Oracle, PostgreSQL) and virtual
   columns (Oracle) of these tables run for it as for any reader, except those the tool finds and leaves out.
 - Connecting is an event: an Oracle trigger `AFTER LOGON` or `AFTER SERVERERROR` (the tool asks for catalog views that
