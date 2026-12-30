@@ -271,6 +271,13 @@ run it against a server with `standard_conforming_strings` off.
   `--target-is-a-copy`, and `--exclude` and `--objects` do not avoid it, since all texts are read first. No wrong
   verdict comes from it: the run gives none. Short names, and such letters in comments and quoted texts, are not
   affected, nor is Oracle code. Until the next release, shorten such names on both copies.
+- Added 2026-12-30, new in 0.4.1 (0.4.0 does not have it): **a PostgreSQL escape string with a long line of dashes
+  directly behind it**, for example `v := E'a\t' ----------------------------------------`. The time to read the text
+  doubles with every one or two further dashes: with 30 dashes a run of one small function took 3 seconds, with 40 it
+  took 21, and with 60 it had not ended after two minutes. It also happens without the two options
+  `--source-is-a-copy` and `--target-is-a-copy`. No wrong verdict comes from it: the run gives none. An ordinary string
+  (`'a'`) is not affected, nor are dashes on a line of their own. Until the next release, shorten such lines of dashes on
+  both copies.
 
 ## Secrets and files
 
