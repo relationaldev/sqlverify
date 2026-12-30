@@ -226,7 +226,8 @@ run it against a server with `standard_conforming_strings` off.
   looks at `app.t`. In the test the source added 1 and the target added 7; the report said `NO DIFFERENCE`, "Clean for
   sign-off", exit code 0. The same with `SET LOCAL search_path` or `set_config` in the body, for procedures, and for most
   changes made by triggers; also when both schemas stand in the URL. Reproduced with 0.4.0 and 0.4.1 between PostgreSQL
-  17 servers; an Oracle source was not tried. When only one of the two schemas has a table of that name, it is not
+  17 servers, and with 0.4.1 from Oracle AI Database 26ai Free to PostgreSQL 17: a function that writes nothing on
+  Oracle and changes `oth.t` in the port was reported as `NO DIFFERENCE`, exit code 0. When only one of the two schemas has a table of that name, it is not
   affected. Until the next release, look for `search_path` in the texts and settings of your routines (`pg_proc.prosrc`
   and `pg_proc.proconfig`), and check by hand those that write to such a table.
 
