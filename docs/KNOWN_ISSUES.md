@@ -284,7 +284,8 @@ run it against a server with `standard_conforming_strings` off.
   test it wrote a row in an autonomous transaction: with `DBMS_SESSION` two such rows stayed on the source without
   `--compare-effects` and three with it, exit code 0. Reproduced with 0.4.1. Until the next release, connect with an
   account of its own that owns nothing, or look first with `SELECT owner, object_name, object_type FROM all_objects WHERE
-  object_name LIKE 'DBMS\_%' ESCAPE '\' AND owner <> 'SYS'`; synonyms of that name count too.
+  object_name LIKE 'DBMS\_%' ESCAPE '\' AND oracle_maintained = 'N'`; a synonym of that
+  name counts too.
 - **Added 2026-12-30: Oracle, with `--compare-effects`, an `UPDATE` or `DELETE` of a view whose `INSTEAD OF` trigger is
   for `INSERT` only.** The tool takes the trigger for all three events. Oracle carries an `UPDATE` of such a view out on
   the table under it, and that table's triggers run without having been read. In the test, a trigger on the table sent
