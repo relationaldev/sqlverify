@@ -278,6 +278,13 @@ run it against a server with `standard_conforming_strings` off.
   acceptance file holds a rule in `[rules]` (`trailing_blanks` in the test), and another result of the call agrees only
   under that rule, the report says `NO DIFFERENCE`, "Clean for sign-off", exit code 0, and has no word about the rows that
   were not compared. Reproduced with 0.4.1 from PostgreSQL 16 to 18, with a cursor of 100,001 rows.
+- **Added 2026-12-30: Oracle, the tool itself can call a package of the application named like one of Oracle's.** Its own
+  statements call `DBMS_SESSION`, and with `--compare-effects` also `DBMS_TRANSACTION` and `DBMS_LOB`, without `SYS.` in
+  front. When the tool connects as the owner of a schema that has a package with such a name, that package runs. In the
+  test it wrote a row in an autonomous transaction: with `DBMS_SESSION` two such rows stayed on the source without
+  `--compare-effects` and three with it, exit code 0. Reproduced with 0.4.1. Until the next release, connect with an
+  account of its own that owns nothing, or look first with `SELECT owner, object_name, object_type FROM all_objects WHERE
+  object_name LIKE 'DBMS\_%' ESCAPE '\' AND owner <> 'SYS'`; synonyms of that name count too.
 - **Added 2026-12-30: Oracle, with `--compare-effects`, an `UPDATE` or `DELETE` of a view whose `INSTEAD OF` trigger is
   for `INSERT` only.** The tool takes the trigger for all three events. Oracle carries an `UPDATE` of such a view out on
   the table under it, and that table's triggers run without having been read. In the test, a trigger on the table sent
