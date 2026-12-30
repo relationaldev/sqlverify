@@ -178,6 +178,12 @@ code that acts beyond the call:
   and the routines of an index type of the application's own, when its table is written.
 - Oracle, a query given as a text to `DBMS_XMLGEN` through a synonym of the application's own that is written with its
   schema (`app.syn.getxml('SELECT f FROM dual')`): the function named in the text is not read.
+- Oracle, a function reached through a synonym (added 2026-12-30), in two forms. A function of a package calls a function
+  of the application through a **public** synonym: one schema is enough, when the account can read the package's body (the
+  schema's owner, for example). Or two schemas are read and each has a private synonym of the same name: the tool follows
+  only one of the two, so a function can be judged by the harmless one while it calls the other. In both forms code that
+  commits on its own was called and its rows stayed on the source; in the second form a call of `UTL_HTTP` behind such a
+  synonym was made too.
 - `--plan-only` reads the rows of the tables, without the two options: the row policies (Oracle, PostgreSQL) and virtual
   columns (Oracle) of these tables run for it as for any reader, except those the tool finds and leaves out.
 - Connecting is an event: an Oracle trigger `AFTER LOGON` or `AFTER SERVERERROR` (the tool asks for catalog views that
