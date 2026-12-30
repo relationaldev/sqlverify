@@ -219,6 +219,17 @@ run it against a server with `standard_conforming_strings` off.
   and a write in which no table's name is found leaves the procedure out. In 0.4.0: where a report says that no call of a
   procedure changed a row, and the procedure is meant to change some, check it by hand.
 
+- **Added 2026-12-30: with `--compare-effects`, a PostgreSQL routine that sets its own `search_path` can write another
+  table than the one the tool watches, and a difference there is not seen.** It takes two tables of the same name: one in
+  the routine's own schema, and one in the schema that the path names first. Example: `app.t` and `oth.t` both exist,
+  and `app.fn` has the clause `SET search_path = oth, app` and runs `UPDATE t ...`. The server changes `oth.t`, the tool
+  looks at `app.t`. In the test the source added 1 and the target added 7; the report said `NO DIFFERENCE`, "Clean for
+  sign-off", exit code 0. The same with `SET LOCAL search_path` or `set_config` in the body, for procedures, and for most
+  changes made by triggers; also when both schemas stand in the URL. Reproduced with 0.4.0 and 0.4.1 between PostgreSQL
+  17 servers; an Oracle source was not tried. When only one of the two schemas has a table of that name, it is not
+  affected. Until the next release, look for `search_path` in the texts and settings of your routines (`pg_proc.prosrc`
+  and `pg_proc.proconfig`), and check by hand those that write to such a table.
+
 - **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
   names a schema without objects, or the account sees none, or when there were only empty tables or only objects that
   `CANNOT TELL`. **Repaired in 0.4.1:** not clean, exit code 2.
