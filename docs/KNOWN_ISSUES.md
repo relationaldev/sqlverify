@@ -263,8 +263,9 @@ run it against a server with `standard_conforming_strings` off.
   the source and the target says that such a function is left out on both sides. That holds when the source's function
   does it; when only the port does, it is called (in a transaction that is rolled back) and not named. A sequence that
   only the port moves (`nextval`, `setval`, with `--compare-effects`) is in the report's list of sequences that moved,
-  and the run is still clean. Reproduced with 0.4.1 between PostgreSQL 17 databases. Until the next release, search the
-  ported routines for these words, and look at the list of sequences that moved.
+  and the run is still clean. A `setval` to the value at which the sequence already stands is not in that list either.
+  Reproduced with 0.4.1 between PostgreSQL 17 databases, the last case also from Oracle to PostgreSQL 18. Until the next
+  release, search the ported routines for these words, and look at the list of sequences that moved.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
