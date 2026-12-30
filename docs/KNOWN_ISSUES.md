@@ -174,6 +174,11 @@ code that acts beyond the call:
 - PostgreSQL, two schemas read that hold the same name: a routine with its own `SET search_path`, or one that sets the
   path in its body, may write or call that of the other schema, while the tool reads its own schema's.
 - PostgreSQL, two views whose names differ only by case: one of the two texts is read for both.
+- PostgreSQL, with `--compare-effects`: a table whose name differs only by case from one in a schema that is not read
+  (added 2026-12-30; reproduced on PostgreSQL 17). With `app."Tt"` in the schema named in the URL, a function that
+  writes `tt` is taken to write `app."Tt"`. PostgreSQL writes `public.tt`, whose defaults and triggers the tool has not
+  read. Where one of them acts outside the transaction (`dblink`), what it did stayed on both copies, and the
+  function was reported as `NO DIFFERENCE`.
 - Oracle, code that the server calls on its own: the cost function of `ASSOCIATE STATISTICS`, when a statement is planned,
   and the routines of an index type of the application's own, when its table is written.
 - Oracle, a query given as a text to `DBMS_XMLGEN` through a synonym of the application's own that is written with its
