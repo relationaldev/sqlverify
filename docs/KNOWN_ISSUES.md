@@ -200,6 +200,20 @@ run it against a server with `standard_conforming_strings` off.
 
 ## It can report agreement, or a clean sign-off, that is not there
 
+- **PostgreSQL: names that differ only in upper and lower case are taken for one** (added 2026-12-30; reproduced with
+  0.4.1 between PostgreSQL 17 servers, and from 16 to 18). When a schema holds `"T1"` beside `t1`, or a table has a
+  column `"Q"` beside `q`, only one of the two is compared: the other is left out, and the report does not say so. A
+  view, a table's rows or a column that differed was reported as the same, "Clean for sign-off", exit code 0. Which of
+  the two views is read depends on the order in which they were created. Functions `"G"` and `g` are each compared with
+  both, so a correct port is reported as `DIFFERENT`. An Oracle source was not tried. To find such names, run on both
+  sides (no row: none was found):
+
+  ```sql
+  SELECT n.nspname, lower(c.relname), count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r','p','v','m','f') GROUP BY 1, 2 HAVING count(*) > 1;
+  SELECT a.attrelid::regclass, lower(a.attname), count(*) FROM pg_attribute a
+  WHERE a.attnum > 0 AND NOT a.attisdropped GROUP BY 1, 2 HAVING count(*) > 1;
+  ```
 - **Added 2026-12-23: a column whose two types cannot hold the same value counts as equal in changed rows, in rows
   written by triggers and in the rows of cursors.** For example a text column that became an enum, or an integer that
   became a boolean. A procedure that sets a status to `CLOSED` on the source and to `CANCELLED` on the target, or a
