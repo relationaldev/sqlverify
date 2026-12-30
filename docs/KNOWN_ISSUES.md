@@ -129,7 +129,8 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   The same holds for an XPath with `document("oradb:/...")` in `EXTRACT`, `EXTRACTVALUE`, `EXISTSNODE`, `UPDATEXML`,
   `DELETEXML` and in the methods `extract` and `existsNode` of `XMLTYPE` (added 2026-12-30; reproduced with 0.4.1): the
   function is called, with and without `--compare-effects`, and what the view's functions do outside the transaction
-  stays; in the test, messages in a pipe. Until the next release, search the application's code for `oradb:`.
+  stays; in the test, messages in a pipe. Until the next release, search the application's code for `oradb`
+  (Oracle also takes the address as `/oradb/...`).
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it
