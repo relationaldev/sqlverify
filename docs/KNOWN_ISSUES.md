@@ -209,13 +209,13 @@ run it against a server with `standard_conforming_strings` off.
 
 ## It can report agreement, or a clean sign-off, that is not there
 
-- **PostgreSQL: names that differ only in upper and lower case are taken for one** (added 2026-12-30; reproduced with
-  0.4.1 between PostgreSQL 17 servers, and from 16 to 18). When a schema holds `"T1"` beside `t1`, or a table has a
-  column `"Q"` beside `q`, only one of the two is compared: the other is left out, and the report does not say so. A
-  view, a table's rows or a column that differed was reported as the same, "Clean for sign-off", exit code 0. Which of
-  the two views is read depends on the order in which they were created. Functions `"G"` and `g` are each compared with
-  both, so a correct port is reported as `DIFFERENT`. An Oracle source was not tried. To find such names, run on both
-  sides (no row: none was found):
+- **Names that differ only in upper and lower case are taken for one** (added 2026-12-30; reproduced with 0.4.1 between
+  PostgreSQL 17 servers, and from Oracle AI Database 26ai Free to PostgreSQL). When a schema holds `"T1"` beside `t1`,
+  or a table has a column `"Q"` beside `q`, only one of the two is compared: the other is left out, and the report does
+  not say so. A view or a column that differed was reported as the same, "Clean for sign-off", exit code 0, with both
+  sources; between PostgreSQL servers a table's rows too. Which of two views is read depends, in PostgreSQL, on the
+  order in which they were created. Functions `"G"` and `g` are each compared with both, so a correct port is reported
+  as `DIFFERENT`. To find such names in PostgreSQL, run on both sides (no row: none was found):
 
   ```sql
   SELECT n.nspname, lower(c.relname), count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
