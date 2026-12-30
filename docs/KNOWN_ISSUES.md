@@ -255,6 +255,17 @@ run it against a server with `standard_conforming_strings` off.
 - **`--call-timeout 0` means no time limit**, without a message; the stop after three time limits then never
   comes.
 
+## It can take hours, or seem to hang
+
+- Added 2026-12-30, new in 0.4.1 (0.4.0 does not have it): **PostgreSQL code with a long name in letters outside ASCII**
+  (Cyrillic or Greek, for example). When a function's text holds one word with more than about 20 such letters, the
+  reading of the texts takes twice as long for each further letter: one small function that names a table of 21 letters
+  took 13 seconds, 24 letters two minutes, and with 26 to 31 letters (31 is the longest Cyrillic name PostgreSQL keeps)
+  the run was stopped without a result. It also happens without the two options `--source-is-a-copy` and
+  `--target-is-a-copy`, and `--exclude` and `--objects` do not avoid it, since all texts are read first. No wrong
+  verdict comes from it: the run gives none. Short names, and such letters in comments and quoted texts, are not
+  affected, nor is Oracle code. Until the next release, shorten such names on both copies.
+
 ## Secrets and files
 
 - A password in the connection URL is accepted, although the README says it is never taken from there; and a
