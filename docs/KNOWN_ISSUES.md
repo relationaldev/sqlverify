@@ -179,6 +179,10 @@ code that acts beyond the call:
   writes `tt` is taken to write `app."Tt"`. PostgreSQL writes `public.tt`, whose defaults and triggers the tool has not
   read. Where one of them acts outside the transaction (`dblink`), what it did stayed on both copies, and the
   function was reported as `NO DIFFERENCE`.
+- Oracle, with `--compare-effects`: a package of the application whose name differs only by case from one of Oracle's own
+  (added 2026-12-30). With a package `"Dbms_Pipe"` in the schema read, on which the reading account has the right to
+  execute, a function that calls Oracle's `DBMS_PIPE` is called: what it sent stayed in the pipe. With `"Utl_Http"` the
+  same holds for `UTL_HTTP`, where only the server's access list (ACL) stopped the request.
 - Oracle, code that the server calls on its own: the cost function of `ASSOCIATE STATISTICS`, when a statement is planned,
   and the routines of an index type of the application's own, when its table is written.
 - Oracle, a query given as a text to `DBMS_XMLGEN` through a synonym of the application's own that is written with its
