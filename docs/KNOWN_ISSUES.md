@@ -230,6 +230,25 @@ run it against a server with `standard_conforming_strings` off.
   affected. Until the next release, look for `search_path` in the texts and settings of your routines (`pg_proc.prosrc`
   and `pg_proc.proconfig`), and check by hand those that write to such a table.
 
+- **Added 2026-12-30: what a PostgreSQL target does besides changing rows and returning a value is not compared, and the
+  report does not say so.** In the test the source function only returned 1; the ported function also did one of these,
+  and returned 1: `NOTIFY` or `pg_notify`, a large object (`lo_from_bytea`), `set_config(..., false)`,
+  `pg_advisory_xact_lock` (the record says that it takes a lock, not that the source takes none), `RAISE WARNING` or
+  `RAISE NOTICE`. Each time the report said `NO DIFFERENCE`, "Clean for sign-off", exit code 0, with `--compare-effects`;
+  without it too, except for the large object, which is then left out. The README's section What is and is not called on
+  the source and the target says that such a function is left out on both sides. That holds when the source's function
+  does it; when only the port does, it is called (in a transaction that is rolled back) and not named. A sequence that
+  only the port moves (`nextval`, `setval`, with `--compare-effects`) is in the report's list of sequences that moved,
+  and the run is still clean. Reproduced with 0.4.1 between PostgreSQL 17 databases. Until the next release, search the
+  ported routines for these words, and look at the list of sequences that moved.
+- **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
+  report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
+  does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
+  an error on the target only: `NO DIFFERENCE`, "Clean for sign-off", exit code 0. The same trigger declared
+  `INITIALLY IMMEDIATE` was reported as different. Reproduced with 0.4.1 between PostgreSQL 17 databases. Look for such
+  triggers with `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tginitdeferred AND NOT tgisinternal`, and check
+  them by hand.
+
 - **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
   names a schema without objects, or the account sees none, or when there were only empty tables or only objects that
   `CANNOT TELL`. **Repaired in 0.4.1:** not clean, exit code 2.
