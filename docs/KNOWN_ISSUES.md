@@ -278,6 +278,14 @@ run it against a server with `standard_conforming_strings` off.
   acceptance file holds a rule in `[rules]` (`trailing_blanks` in the test), and another result of the call agrees only
   under that rule, the report says `NO DIFFERENCE`, "Clean for sign-off", exit code 0, and has no word about the rows that
   were not compared. Reproduced with 0.4.1 from PostgreSQL 16 to 18, with a cursor of 100,001 rows.
+- **Added 2026-12-30: from Oracle, with `--compare-effects`, a trigger is not tried with an empty text, nor with two
+  empty columns at once, and the report does not say so.** Functions are called with an empty text; the statements for a
+  trigger do not write one, unless the trigger's text compares with `''`. Three ordinary mistakes therefore end with `NO
+  DIFFERENCE IN n STATEMENTS`, "Clean for sign-off", exit code 0: `NVL(:NEW.s, 'none')` ported as
+  `COALESCE(NEW.s, 'none')`, `LENGTH(:NEW.s)` ported as `length(NEW.s)`, and `DECODE(:NEW.s, :NEW.t, 1, 0)` ported as
+  `NEW.s = NEW.t`. Reproduced with 0.4.1 from Oracle to PostgreSQL 17. Until the next release, look in ported triggers
+  for `coalesce`, `length`, `||` and comparisons of two columns, and write a row with `''` and one with both columns
+  `NULL` by hand.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
