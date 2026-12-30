@@ -278,6 +278,13 @@ run it against a server with `standard_conforming_strings` off.
   acceptance file holds a rule in `[rules]` (`trailing_blanks` in the test), and another result of the call agrees only
   under that rule, the report says `NO DIFFERENCE`, "Clean for sign-off", exit code 0, and has no word about the rows that
   were not compared. Reproduced with 0.4.1 from PostgreSQL 16 to 18, with a cursor of 100,001 rows.
+- **Added 2026-12-30: Oracle, with `--compare-effects`, an `UPDATE` or `DELETE` of a view whose `INSTEAD OF` trigger is
+  for `INSERT` only.** The tool takes the trigger for all three events. Oracle carries an `UPDATE` of such a view out on
+  the table under it, and that table's triggers run without having been read. In the test, a trigger on the table sent
+  messages into a pipe: two left the source, the report says `NO DIFFERENCE IN n CALLS`, exit code 0. Without
+  `--compare-effects` the function is left out. Reproduced with 0.4.1. Until the next release, look for views with
+  `SELECT owner, trigger_name, table_name, triggering_event FROM all_triggers WHERE trigger_type = 'INSTEAD OF'` where
+  the event is not all three, and read the triggers of the tables under them.
 - **Added 2026-12-30: from Oracle, with `--compare-effects`, a trigger is not tried with an empty text, nor with two
   empty columns at once, and the report does not say so.** Functions are called with an empty text; the statements for a
   trigger do not write one, unless the trigger's text compares with `''`. Three ordinary mistakes therefore end with `NO
