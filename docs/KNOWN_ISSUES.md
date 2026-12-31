@@ -478,6 +478,12 @@ run it against a server with `standard_conforming_strings` off.
   rows that other rows refer to, a partitioned table whose key ends with the partition column (`PRIMARY KEY (id, day)`:
   the new keys fall into no partition). Search `report.json` for `0 with no difference found in their effects` and compare
   such a trigger by hand.
+- **Added 2026-12-31: a difference that you accepted stays accepted when the code changes.** An entry of the acceptance file
+  names the object, not the code it was accepted for. A function was accepted as different; then its body on the target
+  was replaced by a wrong one, and in another run it was made `STRICT SECURITY DEFINER`: both runs were "Clean for sign-off",
+  exit code 0 (reproduced with 0.4.1 on PostgreSQL 17). `--previous` told the first change (other
+  results on the same calls), not the second (`STRICT SECURITY DEFINER`, the same results). Give accepted entries a short
+  life (`until`), and compare the definitions of the accepted objects yourself before you rely on an earlier acceptance.
 - **Added 2026-12-31: three more ways to a "Clean for sign-off" over code that was never tried** (each reproduced with
   0.4.1 on PostgreSQL 17, exit code 0, with a port that was wrong there). (1) A function that does not compare the parameter
   itself: with `v := upper(p)`, or in `substr(p, 1, 3) = 'C17'`, at most 12 constants are tried too, and with
