@@ -425,6 +425,15 @@ run it against a server with `standard_conforming_strings` off.
   The run was "Clean for sign-off", exit code 0. The same call written directly is left out (reproduced with 0.4.1 on
   PostgreSQL 18, connected as a superuser). An ordinary account without rights on such functions cannot run them. Before
   a run search the texts of your routines for `treat` followed by a bracket, and leave those out that name a function.
+- **Added 2026-12-31, safety: PostgreSQL, a function of the application's own named `substring` or `overlay` is not
+  followed.** PostgreSQL calls it like any other function when it is written as `substring(x)`; the tool takes the word for
+  SQL's own syntax and does not look at what the function does. The same happens through an operator of the application's own
+  made over `pg_input_is_valid`: when the type named in its text is a domain, the domain's `CHECK` runs, and what it calls is
+  not seen. Reproduced with 0.4.1 on PostgreSQL 17, on databases stated to be copies: a function that writes a file on the
+  server ran in each case, and the run ended "Clean for sign-off", exit code 0. Under any other name the same function is left
+  out. Look for them: `SELECT oid::regprocedure FROM pg_proc WHERE proname IN ('substring', 'overlay') AND pronamespace <>
+  'pg_catalog'::regnamespace` and `SELECT oid::regoperator FROM pg_operator WHERE oprcode = 'pg_input_is_valid'::regproc`
+  (PostgreSQL 16 and later), and leave the routines that use them out with `--exclude`.
 - **Added 2026-12-30, safety: a schema with capital letters in a routine's `search_path` is taken for the one in small
   letters.** With `SET search_path = "APP", public` the server looks in `"APP"` and then in `public`, and passes over a
   schema that does not exist; the tool looks in `app`. If `app` and `public` hold a table of the same name, the tool
