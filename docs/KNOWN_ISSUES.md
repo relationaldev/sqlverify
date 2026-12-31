@@ -405,6 +405,13 @@ run it against a server with `standard_conforming_strings` off.
   reported with no difference, also when a table of the application holds these values in a column of the same type
   (both reproduced with 0.4.1 on PostgreSQL 18). Where such values can reach a function, call it with them by hand on
   both sides.
+- **Added 2026-12-31: PostgreSQL, a routine that lowers `extra_float_digits` hides a difference between two floating point
+  numbers.** The setting decides with how many digits the server prints a `real` or `double precision` value. When the
+  routine changes it in its own text (`set_config('extra_float_digits', '-15', true)` or `SET LOCAL`), the tool reads the
+  returned value, and with `--compare-effects` the changed rows, with these few digits on both sides: 0.34 and 0.3 are then
+  both read as 0.3, and the verdict is `NO DIFFERENCE`, without a word about it (reproduced with 0.4.1 on PostgreSQL 17; the
+  same routines without the setting are `DIFFERENT`). Before a run search the texts of your routines for
+  `extra_float_digits`, and compare those that lower it by hand.
 - **Added 2026-12-30: a parameter of some types is called with `NULL` alone, and the report does not say so.** The tool
   has no values of its own for `uuid`, `bytea`, `time`, `timetz`, `inet`, `cidr`, `bit`, `varbit`, `oid`, `tsvector`,
   `point`, ranges, domains and composite types. Unless a column with the parameter's name holds values, a function that
