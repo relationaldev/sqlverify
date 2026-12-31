@@ -403,6 +403,13 @@ run it against a server with `standard_conforming_strings` off.
   "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Without `--compare-effects` the
   routine was left out. Before a run look in `DBA_OPERATORS` for operators of your own schemas, and leave out the
   routines that write to tables whose triggers use them.
+- **Added 2026-12-31: a routine that compares a parameter with more than 12 constants is called with 12 of them only, and
+  the report does not say so.** The README names the bound (at most 12 values a parameter), the report only counts what
+  was taken (`constants read from the two sources: 12`). A function with a `CASE` of 15 arms, wrong in the 14th on one
+  side, was `NO DIFFERENCE IN n CALLS` and "Clean for sign-off", exit code 0; wrong in the 9th of 40 arms it was told
+  (reproduced with 0.4.1 on PostgreSQL). A constant that stands in the rows of a matched column is tried all the same.
+  For routines with long lists of values compare the lists by hand, or put a row for each value into the tables that
+  the parameter is matched to.
 - **Added 2026-12-31: Oracle, with `--compare-effects` a change made through a LOB locator is not seen.** A routine that reads
   a table's CLOB with `SELECT .. INTO .. FOR UPDATE` and changes it with `DBMS_LOB.WRITEAPPEND` has no `UPDATE` in its
   text, and the tool does not compare that table. A port that forgot the change of the CLOB was `NO DIFFERENCE IN n
