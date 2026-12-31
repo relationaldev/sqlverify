@@ -173,14 +173,28 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
                 % tuple(r.rows[0]))))
         r = tgt.run("WITH RECURSIVE t(oid) AS (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = "
                     "c.relnamespace WHERE (n.nspname, c.relname) IN (%s) UNION SELECT i.inhrelid FROM pg_inherits i "
-                    "JOIN t ON t.oid = i.inhparent) SELECT g.tgname, g.tgrelid::regclass::text FROM pg_trigger g "
-                    "JOIN t ON t.oid = g.tgrelid WHERE g.tgenabled = 'A' ORDER BY 2, 1" % ", ".join(
+                    "JOIN t ON t.oid = i.inhparent) SELECT 'trigger ' || g.tgname, g.tgrelid::regclass::text FROM pg_trigger g "
+                    "JOIN t ON t.oid = g.tgrelid WHERE g.tgenabled IN ('A', 'R') UNION ALL SELECT 'rule ' || w.rulename, "
+                    "w.ev_class::regclass::text FROM pg_rewrite w JOIN t ON t.oid = w.ev_class WHERE w.ev_enabled IN ('A', 'R') "
+                    "ORDER BY 2, 1" % ", ".join(
                         "(%s, %s)" % (tgt.string_literal(tt.schema), tgt.string_literal(tt.name))
                         for _, _, tt, _, _ in plan))
         if r.error or r.rows:
             raise ValueError("--copy-rows: %s; nothing was changed" % (r.error or (
-                "the trigger %s on the target's table %s is set to ENABLE ALWAYS and would fire for every row copied; "
+                "the %s on the target's table %s is set to ENABLE ALWAYS or ENABLE REPLICA and would fire for the rows copied; "
                 "disable it during the copy, or copy the rows yourself" % tuple(r.rows[0]))))
+    r = tgt.run("SELECT schemaname, matviewname FROM pg_matviews WHERE schemaname IN (%s)" % ", ".join(
+        tgt.string_literal(s) for s in tcat.schemas))
+    if r.error:
+        raise ValueError("--copy-rows: %s; nothing was changed" % r.error)
+    from .pg_builtins import stored_that_run
+    stored, runs, kept = r.rows, stored_that_run(tcat), set()
+    for sch, mv in stored:
+        why = runs.get((sch.lower(), mv.lower())) or writes_run(tcat, (sch.lower(), mv.lower()))
+        if why:
+            kept.add((sch, mv))
+            log.warning("--copy-rows: the materialized view %s.%s will not be refreshed, since it runs code that must not run: "
+                        "%s", sch, mv, why[:300])
     conn.execute("SET session_replication_role = replica")
     try:
         if plan:
@@ -221,13 +235,8 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
             log.info("copied table=%s rows=%s seconds=%.1f", m, n, ts.seconds)
     finally:
         conn.execute("SET session_replication_role = origin")
-    r = tgt.run("SELECT schemaname, matviewname FROM pg_matviews WHERE schemaname IN (%s)" % ", ".join(
-        tgt.string_literal(s) for s in tcat.schemas))
-    from .pg_builtins import stored_that_run
-    not_refreshed = stored_that_run(tcat)
-    for sch, mv in r.rows:
-        if (sch.lower(), mv.lower()) in not_refreshed:
-            log.warning("refresh %s.%s: not refreshed, since it runs code that must not run: %s", sch, mv, not_refreshed[sch.lower(), mv.lower()][:300])
+    for sch, mv in stored:
+        if (sch, mv) in kept:
             continue
         rr = tgt.run("REFRESH MATERIALIZED VIEW %s" % tgt.qname(sch, mv))
         if rr.error:
