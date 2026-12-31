@@ -328,6 +328,18 @@ run it against a server with `standard_conforming_strings` off.
   reported with no difference, also when a table of the application holds these values in a column of the same type
   (both reproduced with 0.4.1 on PostgreSQL 18). Where such values can reach a function, call it with them by hand on
   both sides.
+- **Added 2026-12-30: a parameter of some types is called with `NULL` alone, and the report does not say so.** The tool
+  has no values of its own for `uuid`, `bytea`, `time`, `timetz`, `inet`, `cidr`, `bit`, `varbit`, `oid`, `tsvector`,
+  `point`, ranges, domains and composite types. Unless a column with the parameter's name holds values, a function that
+  differs for every value but `NULL` is reported as `NO DIFFERENCE IN 1 CALLS` (reproduced with 0.4.1 on PostgreSQL 18;
+  for `bit` and `point` even with such a column). In `report.json` look for routines whose `outcomes` hold one call
+  besides `not_fit`, and call them by hand with values.
+- **Added 2026-12-30: a fraction of a second is never tried unless the data holds one, and the report does not say so.**
+  Every value that the tool makes for a `timestamp` or `timestamptz` parameter is a whole second. A function that keeps
+  the fraction on one side and cuts or rounds it on the other is reported with no difference (reproduced with 0.4.1 on
+  PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
+  added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
+  fraction on both sides.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
