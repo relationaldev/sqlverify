@@ -370,6 +370,14 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-31, safety: an own cast from or to an array type is not followed.** With `CREATE CAST (mood[] AS text) WITH
+  FUNCTION ...` a routine that turns an array into a text runs that function without naming it, for example
+  `upper(array_agg(m))` over a column of the type `mood`. The tool looks for casts of the types it meets in the code, not
+  for casts of their arrays: it called such routines on both copies. A write into the database was refused by the
+  read-only transaction, but a function that wrote a file on the server did so on both, and the run was "Clean for
+  sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 18, connected as a superuser). Casts whose own function
+  only computes are harmless. Before a run look in `pg_cast` for casts whose function is your own and whose source or
+  target type is an array, and read what the function does.
 - **Added 2026-12-31, safety: an own cast from the row type of a partition is not followed when the routine names only the
   parent table.** In the test a partition had a row trigger with `NEW::text`, and the application had its own
   `CREATE CAST (partition AS text) WITH FUNCTION ...`. A routine that inserts into the parent runs that function. The
