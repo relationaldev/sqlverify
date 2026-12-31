@@ -711,8 +711,11 @@ def _trigger_lines(o: dict) -> list[str]:
             if o.get("statements_varied") else "", (
             "; %d more not run: %s (outcome %s)" % (o[STOPPED]["calls"], o[STOPPED]["why"], NOT_MADE))
             if o.get(STOPPED) else ""))
-    if o.get("every_statement_failed"):
-        L.append("Not compared: %s." % o["reason"])
+    if o.get("every_statement_failed") or o.get("compared_on"):
+        L.append("Not compared%s: %s." % (" here" if o.get("compared_on") else "", o["reason"]))
+    if o.get("same_on_partitions"):
+        L.append("The same triggers stand on %d of its partitions, where every statement failed: %s." % (
+            len(o["same_on_partitions"]), ", ".join(o["same_on_partitions"][:20])))
     return L
 
 

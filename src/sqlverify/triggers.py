@@ -1417,6 +1417,24 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
     effects.loose_reading(rec, calls, strict, rules, reading, "statement")
 
 
+def told_by_parents(objects: list, entries: list) -> None:
+    """PostgreSQL copies a partitioned table's row trigger for each partition. Where every statement on a partition failed
+    (its new keys fall into another one), and all triggers that fire there are such copies on both sides, of a table whose
+    own entry has statements that both sides took without a difference, they were compared there: said in both entries."""
+    done, at = {o["name"]: o for o in objects}, {(e.skey, e.tkey, e.event): e for e in entries}
+    for e in entries:
+        o, up = done.get(e.name, {}), e
+        while up is not None and o.get("every_statement_failed"):
+            of = [{t.parent for t in trigs if fires_on(t, e.event)} for trigs in (up.s_trigs, up.t_trigs)]
+            up = at.get((*[x.pop() if len(x) == 1 else () for x in of], e.event))
+            p = done.get(up.name, {}) if up is not None else {}
+            if p.get("verdict") == NO_DIFFERENCE_STATEMENTS and p["outcomes"].get("same"):
+                del o["every_statement_failed"]
+                o["compared_on"] = p["name"]
+                o["reason"] += "; its triggers are the server's copies of those that %s compares" % p["name"]
+                p.setdefault("same_on_partitions", []).append(o["name"])
+
+
 def _shown(c: dict) -> dict:
     return effects._shown(c)
 

@@ -947,20 +947,24 @@ class PostgresEngine(Engine):
                       ON a.attrelid = t.tgrelid AND a.attnum = u.n ORDER BY a.attname),
                 CASE WHEN t.tgqual IS NOT NULL THEN substring(pg_catalog.pg_get_triggerdef(t.oid) FROM ' WHEN \\((.*)\\) EXECUTE ')
                      ELSE '' END,
-                pg_catalog.concat_ws(', ', 'OLD TABLE AS ' || t.tgoldtable, 'NEW TABLE AS ' || t.tgnewtable), p.proconfig
+                pg_catalog.concat_ws(', ', 'OLD TABLE AS ' || t.tgoldtable, 'NEW TABLE AS ' || t.tgnewtable), p.proconfig,
+                ARRAY(SELECT x.v FROM pg_depend up JOIN pg_trigger pt ON pt.oid = up.refobjid JOIN pg_class pc ON pc.oid =
+                      pt.tgrelid JOIN pg_namespace pp ON pp.oid = pc.relnamespace CROSS JOIN LATERAL (VALUES (1,
+                      pp.nspname::text), (2, pc.relname::text)) x(i, v) WHERE up.classid = 'pg_trigger'::regclass AND
+                      up.objid = t.oid AND up.refclassid = 'pg_trigger'::regclass ORDER BY x.i)
             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
             JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
             JOIN pg_namespace tn ON tn.oid = c.relnamespace
             WHERE %s AND cn.nspname IN %s ORDER BY 3, 4, 2""" % (_made("t"), sin))
         _need(r)
-        for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans, conf in r.rows:
+        for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans, conf, parent in r.rows:
             tt = int(tgtype)
             timing = "INSTEAD OF" if tt & 64 else "BEFORE" if tt & 2 else "AFTER"
             events = [e for bit, e in ((4, "INSERT"), (16, "UPDATE"), (8, "DELETE"), (32, "TRUNCATE")) if tt & bit]
             cat.triggers.append(Trigger(sch, name, (tsch.lower(), tname.lower()), timing, " OR ".join(events),
                                         "ROW" if tt & 1 else "STATEMENT", bool(enabled), psrc or "",
                                         pname.lower(), columns=list(cols or []), when=when or "",
-                                        transition=trans or ""))
+                                        transition=trans or "", parent=tuple(x.lower() for x in parent or ())))
             cat.triggers[-1].path = _search_path(Function("", pname, [], "", "", config=conf or []))  # type: ignore
         # the names of tables and views that more than one schema holds: a search_path decides (`effects.Reacher`)
         r = self.run("""SELECT c.relname, pg_catalog.array_agg(n.nspname::text) FROM pg_class c JOIN pg_namespace n ON n.oid =

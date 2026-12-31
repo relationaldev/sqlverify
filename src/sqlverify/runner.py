@@ -1085,6 +1085,7 @@ def _triggers_phase(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tcat
         compared += 1
         log.info("trigger=%s verdict=%s outcomes=%s seconds=%.1f%s", e.name, rec["verdict_text"], rec["outcomes"],
                  rec["seconds"], timeouts.log_text(rec))
+    triggers.told_by_parents(res["objects"], plan.entries)
     info["compared"] = compared
     eff = res.setdefault("effects", {"door": True, "max_rows": s.effects_max_rows, "compared": 0, "runs": 0})
     if started:

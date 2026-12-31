@@ -685,3 +685,17 @@ def test_oracle_inquiry_directives_are_no_dollar_quotes_and_postgresql_ones_stil
     # PostgreSQL: a dollar-quoted literal is emptied, a routine's body read as code, as the last round made it
     pg = "BEGIN v := $q$it's$q$; DELETE FROM app.log WHERE msg = $$commit$$; END"
     assert direct_reasons(pg, "postgres") == ["DELETE"] and "'s" not in clean(pg, "postgres")
+
+
+@pytest.mark.parametrize("parents,verdict,same,told", [
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 3, True), ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 0, False),
+    ((("app", "p"), ("app", "p")), "DIFFERENT EFFECTS", 3, False), ((("app", "p"), ()), "NO DIFFERENCE IN n STATEMENTS", 3, False)])
+def test_a_partition_whose_triggers_its_table_compares_is_told_there(parents: tuple, verdict: str, same: int, told: bool) -> None:
+    def trig(table: str, parent: tuple = ()) -> Trigger:
+        return Trigger("app", "tr", ("app", table), "AFTER", "INSERT", "ROW", parent=parent)
+    top = triggers.Entry("p:insert", "p", "INSERT", ("app", "p"), ("app", "p"), [trig("p")], [trig("p")])
+    part = triggers.Entry("p0:insert", "p0", "INSERT", ("app", "p0"), ("app", "p0"), [trig("p0", parents[0])], [trig("p0", parents[1])])
+    objects = [{"name": "p:insert", "verdict": verdict, "outcomes": {"same": same, "error_both": 1}, "reason": "x"},
+               {"name": "p0:insert", "verdict": "CANNOT TELL", "outcomes": {"error_both": 4}, "reason": "y", "every_statement_failed": 4}]
+    triggers.told_by_parents(objects, [top, part])
+    assert ("every_statement_failed" not in objects[1]) is told and (objects[0].get("same_on_partitions") == ["p0:insert"]) is told

@@ -153,6 +153,7 @@ class Trigger:
     columns: list = field(default_factory=list)  # the columns of UPDATE OF (empty: any update)
     when: str = ""  # its WHEN condition, as the catalog gives it ('' without one)
     transition: str = ""  # PostgreSQL: its transition tables (REFERENCING OLD TABLE / NEW TABLE), '' without
+    parent: tuple = ()  # PostgreSQL: the partitioned table whose trigger the server copied for this partition
 
 
 @dataclass
