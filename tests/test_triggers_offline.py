@@ -692,6 +692,7 @@ def test_oracle_inquiry_directives_are_no_dollar_quotes_and_postgresql_ones_stil
 
 @pytest.mark.parametrize("parents,verdict,same,alike,told", [
     ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 3, True, True),
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", -3, True, False),  # none of the three changed a row of p0 on both sides
     ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 3, False, False),  # failed with another error on one side
     ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 0, True, False),
     ((("app", "p"), ("app", "p")), "DIFFERENT EFFECTS", 3, True, False), ((("app", "p"), ()), "NO DIFFERENCE IN n STATEMENTS", 3, True, False)])
