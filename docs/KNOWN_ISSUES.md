@@ -412,6 +412,10 @@ run it against a server with `standard_conforming_strings` off.
   both read as 0.3, and the verdict is `NO DIFFERENCE`, without a word about it (reproduced with 0.4.1 on PostgreSQL 17; the
   same routines without the setting are `DIFFERENT`). Before a run search the texts of your routines for
   `extra_float_digits`, and compare those that lower it by hand.
+  The same, much rarer, with `DateStyle` and `timestamptz` (reproduced with 0.4.1 on PostgreSQL 18; also for ranges and
+  arrays of it): a routine that sets a style other than ISO gets the zone printed as letters. Where a clock change repeats
+  an hour and both hours carry the same letters (`Europe/Moscow` on 2014-10-26), two times one hour apart are printed
+  alike, and the verdict is `NO DIFFERENCE`.
 - **Added 2026-12-30: a parameter of some types is called with `NULL` alone, and the report does not say so.** The tool
   has no values of its own for `uuid`, `bytea`, `time`, `timetz`, `inet`, `cidr`, `bit`, `varbit`, `oid`, `tsvector`,
   `point`, ranges, domains and composite types. Unless a column with the parameter's name holds values, a function that
