@@ -258,9 +258,10 @@ code that acts beyond the call:
   views and in the defaults of columns and parameters (`pg_get_viewdef`, `pg_get_expr`), and leave out the routines that
   use them.
   The same happens with a function of YOUR OWN in a schema that the URL does not name (`ow.h(text)` beside `app.h(int)`)
-  when only a view or a parameter's default sets the path: it ran 256 times in a run that ended clean. When a routine's own
-  text sets the path, the tool leaves the calling routines out. Compare such a schema in a run of its own first, and leave
-  out the routines that read such a view or use such a default.
+  when only a view or a default sets the path: it ran 256 times in a run that ended clean. A check, a policy, a rule or a
+  trigger's condition that sets it can do the same. When a routine's own text sets the path, the tool leaves the calling
+  routines out. Compare such a schema in a run of its own first, and leave out the routines that read such a view, use such
+  a default or write to such a table.
 - PostgreSQL, with `--compare-effects`, what a function in a hidden place writes (added 2026-12-31; reproduced with 0.4.1 on
   PostgreSQL 17, exit code 0): a rule, a `CHECK`, the `WHEN` of a trigger or a column's `DEFAULT` calls a function of the
   application that writes a second table; the triggers of that table run without having been read. The same holds
