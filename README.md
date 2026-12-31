@@ -1723,6 +1723,12 @@ sqlverify --source "oracle://APP@127.0.0.1:1521/FREEPDB1" --target "postgresql:/
           --out run1/ --write-acceptance accept.toml --source-is-a-copy --target-is-a-copy
 ```
 
+Each entry also holds a `fingerprint` of the code accepted (below). A table and event of which every statement was refused
+on both sides, by a check of the application's own for example, gets an entry too: such a run is not clean, because
+what the triggers do was not compared. Most often the check asks for the account that the tool logs in with: give it its
+row in the application's own user table on both copies, or make a row that the check lets through, and run again. Where
+that is not possible, accept the entry.
+
 **2. Reasons.** Open `accept.toml`. Delete each entry you do not accept (its object keeps counting), and write a
 `reason` and a `by` in each entry you keep; give it an `until` date, and turn on the tolerance rules you want in
 `[rules]`. Whether an entry names columns is your choice: the pre-filled `columns` accept a view only while it differs
@@ -1730,7 +1736,7 @@ in those columns alone (a new column that differs is then not accepted and count
 difference of the view, or shorten the list to accept fewer columns. A file in which any entry still has an empty reason or `by` stops the run with
 exit code 2 and names every such entry. An entry whose object agrees once you turn a rule on is reported as `no
 longer differs` (Entries that no longer fit, below): delete it. Given with `--accept`, `--write-acceptance` instead starts from that file: its
-rules and every entry as they are (each with a comment saying whether it applied and, if not, why), then an entry for
+rules and every entry as they are, with a fingerprint where one that applied had none (each with a comment saying whether it applied and, if not, why), then an entry for
 each difference no entry accepts; an object whose entry no longer fits gets no second entry. Above a function's
 entry, comments give where the arguments of its calls that found the difference come from, whether, in the calls
 made, only calls that pass an empty string differ (the rule `empty_string_as_null` does not cover what a function
@@ -1806,6 +1812,8 @@ by = "the database administrator"
 | `object` | required: the object's name exactly as the report prints it in the heading of the object (`### c_invoice_v (view): DIFFERENT`), which is lower case and without its schema: a view or function as `c_invoice_v`; when both sides are read in more than one schema, the report prints `schema.name` (`app.c_invoice_v`) and the entry must too; a function of an Oracle package as `package.function` (`pkg_price.net`); one of several overloads with its parameter types as the report prints it (`pkg_price.label(number)`). Case and blanks are ignored when an entry is matched (`PKG_Price.Label( NUMBER )` names the same object) |
 | `kind` | `view`, `function`, `procedure` or `trigger` (a table and an event, `orders:update`); needed only when two objects of other kinds share the name (otherwise the entry names more than one object and accepts nothing) |
 | `columns` | views only: a list of column names, compared ignoring case (`["discount"]` and `["DISCOUNT"]` are the same). The entry then accepts the view only when it is `DIFFERENT` and every column that differs is in the list; a difference in any other column, a `SHAPE` or an `ERROR ON ONE SIDE` is not accepted and counts. Without `columns` the entry accepts any difference of the object |
+| `cannot_tell` | `trigger` only: the entry accepts a table and event of which every statement was refused on both sides (`CANNOT TELL`: the triggers were not compared). It holds the start of that reason, as `--write-acceptance` writes it, and needs a `fingerprint`. No other `CANNOT TELL` can be accepted |
+| `fingerprint` | 16 characters that `--write-acceptance` writes: they stand for the code that was accepted, on both sides, with its attributes (the object's own definition, for a table and event the triggers of the table and their functions, and the code of the schemas read that these name). When that code changes, the entry does not fit any more and the object counts again. An entry without one (a file written before 0.4.2) goes on accepting its object whatever its code becomes; one line of the report and on the screen says how many entries do |
 | `reason` | required, not empty: why the difference is accepted |
 | `by` | required, not empty: who accepted it |
 | `until` | a date (`2027-03-31`, or the text `"2027-03-31"`): the last day the entry holds. From the next day, by the date (UTC) on which the run started, it has lapsed and accepts nothing |
@@ -1867,6 +1875,9 @@ the report's section Acceptance entries that no longer fit, in `report.json` (`n
 |---|---|
 | `no longer differs` | the object is compared and does not differ now (under the rules in force): the entry is no longer needed |
 | `object does not exist` | no view or function of that name (and kind) was compared, and none is left out by name except as present on one side only |
+| `not for these texts` | the code of the object is another now than the `fingerprint` of the entry stands for, or the entry has `cannot_tell` and no fingerprint: read the object again; the message gives the fingerprint to write |
+| `routine now has a verdict` | the entry has `cannot_tell`, and the statements were compared in this run |
+| `CANNOT TELL for another reason` | the entry has `cannot_tell`, and its reason is not the start of the reason of this run |
 | `lapsed` | the run started after the entry's `until` date; the object counts again |
 | `differs outside the accepted scope` | the entry names columns, and the view also differs in another column, differs by rows on one side only (no column differs), or is `SHAPE` or `ERROR ON ONE SIDE`: the object counts, the difference outside the columns is reported |
 | `names more than one object` | a view and a function share the name and the entry gives no `kind` |
@@ -1982,7 +1993,8 @@ The first section of `report.md`, and `signoff` in `report.json`:
 - whether the run is clean for sign-off, and if not, why: it is clean when something was compared, no object differs
   that is not accepted,
   every object paired on both sides was run (no `--recheck`, `--only` or `--exclude`, and `--objects` naming both
-  views and functions), and no table changed during the function calls;
+  views and functions), no table changed during the function calls, every constant was tried, and on no table and event
+  every statement was refused on both sides, unless an entry accepts that;
 - the counts: differences not accepted (in `report.md` the first 30 by name, then "and N more, not named here:
   report.json lists them all (signoff.not_accepted)"; `report.json` lists every one), accepted, and of the accepted
   objects those NEW, CHANGED or APPEARED since the last run (`accepted_changed_since_last_run`, each with its category

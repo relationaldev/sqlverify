@@ -622,6 +622,11 @@ class PostgresEngine(Engine):
         if not rb.ok and "prosqlbody" not in rb.error and "pg_get_function_sqlbody" not in rb.error:
             _need(rb)  # an older server has neither, and no such routine
         bodies = dict(rb.rows) if rb.ok else {}
+        rh = self.run("""SELECT p.oid::int, pg_catalog.concat_ws(' ', p.provolatile, p.proisstrict, p.prosecdef, p.proparallel,
+            p.proleakproof, pg_catalog.pg_get_expr(p.proargdefaults, 0)) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname IN %s""" % sin)
+        _need(rh)
+        heads = dict(rh.rows)
         for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes, conf, made in \
                 r.rows:
             src = "" if kind == "a" else src or bodies.get(oid) or ""  # an aggregate has no text (`support`)
@@ -641,6 +646,7 @@ class PostgresEngine(Engine):
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
             fn.config = [str(x) for x in (conf or [])]
+            fn.header = heads.get(oid, "")
             own = [x.partition("=")[2].strip().lower() for x in fn.config if x.lower().startswith("standard_conforming")]
             fn.backslash = (own[0] if own else strings) == "off"  # type: ignore[attr-defined]  # '\\'' in its strings
             if made:  # a routine the server made for a type (the constructors of CREATE TYPE ... AS RANGE)

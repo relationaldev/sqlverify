@@ -160,8 +160,11 @@ def run(src_ep: Endpoint, tgt_ep: Endpoint, s: Settings) -> dict[str, Any]:
         tgt.close()
     res["finished"] = _now()
     res["seconds"] = round(time.time() - t_start, 1)
+    catalogs = res.pop("_catalogs", None)
     if not res.get("plan_only"):
-        from . import signoff
+        from . import fingerprint, signoff
+        if catalogs is not None:
+            fingerprint.sign(res["objects"], *catalogs)
         signoff.finish(res, s)
     return res
 
@@ -506,6 +509,7 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             if ro_target:
                 tgt.make_read_only("target")  # type: ignore[call-arg]
         tcat, tcat_all = _read_target(tgt, main, pkg_schemas)  # unchanged structure; read again for a clean state
+    res["_catalogs"] = ((scat,), (tcat, tcat_all))  # taken out again when the run ends
     states = rows.verify_tables(src, tgt, scat, tcat, tp)
     for m, cs in copy_states.items():
         if m in states:

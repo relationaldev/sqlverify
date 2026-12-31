@@ -12,6 +12,10 @@
                                      package.function, an overload with its parameter types: pkg.label(number))
     kind = "view"                    optional: view or function (needed when a view and a function share the name)
     columns = ["discount"]           optional, views only: only these columns are accepted
+    cannot_tell = "every statement"  optional, kind trigger only: accepts a table on which every statement was refused on both
+                                     sides (CANNOT TELL), the start of its reason; needs a fingerprint
+    fingerprint = "..."              the 16 characters that --write-acceptance writes for the object's code on both sides: when that
+                                     code changes the entry does not fit any more. An entry without one goes on accepting
     reason = "..."                   required, not empty
     by = "..."                       required, not empty: who accepted it
     until = 2027-03-31               optional: the last day the entry holds (a TOML date or "YYYY-MM-DD")
@@ -32,11 +36,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .tolerance import MAX_DIGITS, Rules
-from .verdicts import DIFFERENT, DIFFERS
+from .verdicts import CANNOT, DIFFERENT, DIFFERS
 
 RULE_KEYS = ("significant_digits", "trailing_blanks", "empty_string_as_null", "timestamps_to_the_second",
              "number_edges_set_aside")
-ENTRY_KEYS = ("object", "kind", "columns", "reason", "by", "until")
+ENTRY_KEYS = ("object", "kind", "columns", "cannot_tell", "fingerprint", "reason", "by", "until")
 KINDS = ("view", "function", "procedure", "trigger")
 
 # the kinds of an entry that no longer fits (each listed in the report's section and in report.json)
@@ -46,7 +50,13 @@ LAPSED = "lapsed"
 OUTSIDE_SCOPE = "differs outside the accepted scope"
 AMBIGUOUS = "names more than one object"
 LEFT_OUT = "object left out in this run"
-NO_FIT_KINDS = (NO_LONGER_DIFFERS, DOES_NOT_EXIST, LAPSED, OUTSIDE_SCOPE, AMBIGUOUS, LEFT_OUT)
+NOW_DECIDED = "routine now has a verdict"
+OTHER_CANNOT = "CANNOT TELL for another reason"
+OTHER_TEXTS = "not for these texts"
+NO_MARK = "the entry does not say for which texts it was signed, and would go on accepting the object after its code has changed"
+CHANGED = "a text that the entry was signed for is another now"
+AGAIN = ': read the object again, then write fingerprint = "%s" into the entry'
+NO_FIT_KINDS = (OTHER_TEXTS, NOW_DECIDED, OTHER_CANNOT, NO_LONGER_DIFFERS, DOES_NOT_EXIST, LAPSED, OUTSIDE_SCOPE, AMBIGUOUS, LEFT_OUT)
 APPLIED = "applied"
 NOT_RUN = "object not run in this run (--recheck, --only, --exclude or --objects)"
 
@@ -64,6 +74,8 @@ class Entry:
     kind: str = ""
     columns: list[str] = field(default_factory=list)
     until: dt.date | None = None
+    cannot_tell: str | None = None  # kind trigger: the start of the reason of a table on which every statement was refused
+    fingerprint: str = ""  # `fingerprint.sign`: the mark of the code that was accepted
 
     @property
     def label(self) -> str:
@@ -75,6 +87,10 @@ class Entry:
             d["kind"] = self.kind
         if self.columns:
             d["columns"] = list(self.columns)
+        if self.cannot_tell is not None:
+            d["cannot_tell"] = self.cannot_tell
+        if self.fingerprint:
+            d["fingerprint"] = self.fingerprint
         if self.until is not None:
             d["until"] = self.until.isoformat()
         return d
@@ -210,6 +226,12 @@ def _entry(i: int, e: dict, where: str) -> Entry:
             raise AcceptanceError("%s: %s: columns apply to a view only" % (where, label))
         if not isinstance(cols, list) or not cols or not all(isinstance(c, str) and c.strip() for c in cols):
             raise AcceptanceError("%s: %s: columns must be a list of one or more column names" % (where, label))
+    untold, mark = e.get("cannot_tell"), e.get("fingerprint")
+    if untold is not None and (kind != "trigger" or not isinstance(untold, str) or not untold.strip()):
+        raise AcceptanceError("%s: %s: cannot_tell is the start of a reason, not empty, and goes with kind = \"trigger\": a table "
+                              "and an event (TABLE:EVENT) of which every statement was refused on both sides" % (where, label))
+    if mark is not None and (not isinstance(mark, str) or not re.fullmatch(r"[0-9a-f]{16}", mark)):
+        raise AcceptanceError("%s: %s: fingerprint is the 16 characters (0-9, a-f) that --write-acceptance writes" % (where, label))
     until = e.get("until")
     if until is not None:
         if isinstance(until, dt.datetime):
@@ -223,7 +245,7 @@ def _entry(i: int, e: dict, where: str) -> Entry:
         elif not isinstance(until, dt.date):
             raise AcceptanceError("%s: %s: until must be a date written YYYY-MM-DD" % (where, label))
     return Entry(i, obj.strip(), e["reason"].strip(), e["by"].strip(), kind, [c.strip() for c in cols or []],
-                 until)
+                 until, " ".join(untold.split()) if untold is not None else None, mark or "")
 
 
 # ---------------------------------------------------------------- applying the entries to a run
@@ -273,7 +295,14 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
             rec["verdict"] = o["verdict_text"]
             if lapsed:
                 kinds.append((LAPSED, "until %s; the run started on %s" % (e.until.isoformat(), today.isoformat())))
-            if o["verdict"] not in DIFFERS:
+            if e.cannot_tell is not None:
+                if o["verdict"] != CANNOT:
+                    kinds.append((NOW_DECIDED, "now %s; an entry with cannot_tell accepts no verdict" % o["verdict_text"]))
+                elif not o.get("every_statement_failed") or not " ".join(str(o.get("reason")).lower().split()).startswith(e.cannot_tell.lower()):
+                    kinds.append((OTHER_CANNOT, "now: %s" % o.get("reason", "")))
+                elif not e.fingerprint:
+                    kinds.append((OTHER_TEXTS, NO_MARK + AGAIN % o.get("signed", "")))
+            elif o["verdict"] not in DIFFERS:
                 kinds.append((NO_LONGER_DIFFERS, "now %s" % o["verdict_text"] + (
                     " (it differs strictly and agrees under the rules in force)"
                     if o.get("strict", {}).get("verdict") in DIFFERS else "")))
@@ -281,7 +310,11 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
                 why = _outside(o, e.columns)
                 if why:
                     kinds.append((OUTSIDE_SCOPE, why))
+            if e.fingerprint and e.fingerprint != o.get("signed") and not kinds:
+                kinds.append((OTHER_TEXTS, CHANGED + AGAIN % o.get("signed", "")))
             if not kinds:
+                if o.get("signed") and not e.fingerprint:
+                    rec["holds_no_code"] = True
                 o["accepted"] = e.as_dict()
                 rec["status"] = APPLIED
                 out.append(rec)
@@ -294,7 +327,7 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
         no_fit.append({"entry": e.index, "object": e.object, "kind": kinds[0][0], "detail": kinds[0][1],
                        **({"also": rec["also"]} if len(kinds) > 1 else {})})
     res["acceptance"] = dict(acc.describe(), entries=out, applied=sum(r["status"] == APPLIED for r in out),
-                             no_longer_fit=len(no_fit))
+                             no_longer_fit=len(no_fit), hold_no_code=sum(bool(r.get("holds_no_code")) for r in out))
     res["no_longer_fit"] = no_fit
 
 

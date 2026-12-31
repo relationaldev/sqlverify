@@ -378,8 +378,11 @@ def test_a_run_that_did_not_try_a_table_or_a_constant_is_not_clean_and_keeps_its
                   table="t", event="insert", compared_by="statements", every_statement_failed=3, reason="every statement failed on both sides; the "
                   "commonest error on the source (3 of 3 statements): ORA-12899: too long")
     few = dict(_view_obj("f", NO_DIFFERENCE), constants_not_tried=[{"parameter": "p", "tried": 240, "of": 300, "not_tried": ["x"]}])
-    for more, said in (([], ""), ([failed], "every statement run on 1 table with triggers failed on both sides, so these triggers "
-                                  "were not compared: t:insert"),
+    failed["refused_with"] = "ORA-20001: no such user"
+    for more, said in (([], ""), ([failed], "1 table and event: every statement was refused on both sides, so what the triggers do was not "
+                                  "compared; most often: ORA-20001: no such user (1) (where the application's own check refuses it: give the "
+                                  "account that the tool logs in with its row in the application's own user table on both copies, or make a "
+                                  "row that the check lets through; or accept each, with --write-acceptance)"),
                        ([few], "not every constant that a parameter is compared with was tried: f (p: 240 of 300)")):
         res = _res([_view_obj("v_a", NO_DIFFERENCE)] + more)
         signoff.finish(res, runner.Settings())

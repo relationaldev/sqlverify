@@ -108,6 +108,7 @@ class Function:
     kind: str = "function"
     package: str = ""  # Oracle: the package that declares the routine ('' for a standalone function)
     config: list = field(default_factory=list)  # PostgreSQL: the routine's own settings (SET clause, proconfig)
+    header: str = ""  # PostgreSQL: volatility, STRICT, SECURITY DEFINER, PARALLEL, LEAKPROOF, the parameters' defaults
 
     @property
     def key(self) -> tuple[str, str]:

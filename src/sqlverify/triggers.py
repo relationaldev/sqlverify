@@ -1352,6 +1352,7 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
                        "side%s%s" % (tail, stop_tail))
         elif both and not same:  # no statement was taken, whatever refused it: the server or the trigger's own RAISE
             out["every_statement_failed"] = len(both)
+            out["refused_with"] = str((both[0].get("target") or both[0].get("source") or {}).get("error", "")).split("\n")[0][:200]
             out["failed_alike"] = all(str((c.get("source") or {}).get("error", "")).split("\n")[0] == str((c.get(
                 "target") or {}).get("error", "")).split("\n")[0] for c in both)
             out.update(verdict=CANNOT, reason=functions.both_failed_text([tuple(str((c.get(x) or {}).get(
