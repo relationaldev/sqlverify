@@ -347,6 +347,13 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-30: a sequence outside the compared schemas moves without being told.** With `--compare-effects` a
+  rollback does not move a sequence back, and the report lists the sequences that moved. That list holds only sequences
+  of the schemas that are compared. In the test a routine of the compared schema inserted a row into a table whose
+  default takes `nextval` from a sequence in another schema: the sequence moved on both copies, the report said
+  "Sequences that moved (0)" and "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). With the
+  sequence in the compared schema it is listed. If the copies are used again after a run, compare
+  `SELECT schemaname, sequencename, last_value FROM pg_sequences` from before and after it.
 - **Added 2026-12-30: a sequence that stands behind the rows of its table is not told.** When rows are loaded with their
   keys and `setval` is forgotten afterwards, the application's first `INSERT` on the target fails with a duplicate key.
   The run is "Clean for sign-off", exit code 0, with and without `--compare-effects` (reproduced with 0.4.1 on
