@@ -1067,9 +1067,9 @@ def test_a_statement_word_is_no_call_of_a_routine_of_that_name(door: bool) -> No
     ("BEGIN RETURN QUERY SELECT * FROM archive(p0) AS a(n); END", ["archive"]),
     ("BEGIN DELETE FROM app.log WHERE msg = p0; UPDATE app.log SET msg = 'x'; END", []),
     ("BEGIN CREATE TABLE app.t (a int); CREATE TRIGGER g AFTER INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION "
-     "app.send(); INSERT INTO app.log (msg) VALUES (p0); END", []),
-    ("BEGIN DROP FUNCTION IF EXISTS app.read(text); CREATE INDEX ON app.log (send); END", []),
-    ("SELECT p0::numeric(10, 2), count(*) FILTER (WHERE send IS NULL) FROM app.log", []),
+     "app.send(); INSERT INTO app.log (msg) VALUES (p0); END", ["send"]),  # a name before "(" counts, whatever it is
+    ("BEGIN DROP FUNCTION IF EXISTS app.read(text); CREATE INDEX ON app.log (send); END", ["read"]),
+    ("SELECT p0::numeric(10, 2), count(*) FILTER (WHERE send IS NULL) FROM app.log", ["filter"]),
 ])
 def test_what_a_postgresql_text_calls(text: str, calls: list) -> None:
     from sqlverify.sources import Units

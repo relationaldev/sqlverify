@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from ..sources import NOT_READ, PATH_BY_CASE, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, _search_path, clean, path_by_case
+from ..sources import NOT_READ, QUALIFIED, _PG_IDENT, _search_path, clean, path_unknown
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -67,17 +67,6 @@ _UNWRITTEN = ("=", "<>", "<", "<=", ">", ">=", "~~", "!~~", "~~*", "!~~*", "~", 
 def _expr(text: str | None, calls: str | None) -> str:
     """An expression of the catalog and the calls of its functions as one text to read."""
     return "select (%s); %s" % (text or "", calls or "")
-
-
-def _constant_call(text: str) -> bool:
-    """Whether an expression of the catalog holds a call without a column in its arguments."""
-    c = clean(text, "postgres")
-    for m in _PG_CALL.finditer(c):
-        args = re.sub(r"::\s*%s(?:\s*\([\d\s,]*\))?" % QUALIFIED, " ", c[m.end():_closing(c, m.end())])
-        if not set(re.findall(r"(?:%s)(?!\s*\()" % _PG_IDENT, args)) - {  # the words of a type's name too
-                "true", "false", "null", "array", "varying", "precision", "with", "without", "time", "zone"}:
-            return True
-    return False
 
 
 def _oids(oids: list) -> str:
@@ -217,7 +206,8 @@ class PostgresEngine(Engine):
         is found from PostgreSQL 14 on, and where it is written in SQL or PL/pgSQL."""
         num = self.conn.info.server_version
         read = lambda sql: self.conn.execute(sql).fetchall()  # noqa: E731
-        self.conn.execute("BEGIN TRANSACTION READ ONLY")
+        self.conn.execute("BEGIN")
+        self.conn.execute("SET TRANSACTION READ ONLY")
         try:
             found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID))]
             bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < %d AND p.prosqlbody "
@@ -635,14 +625,20 @@ class PostgresEngine(Engine):
         """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
         by name, those of PostgreSQL and of an extension whose every overload is declared to change nothing (IMMUTABLE
         or STABLE), and the foreign tables of the database."""
-        r = self.run("""SELECT p.proname, n.nspname, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v')
+        r = self.run("""SELECT p.proname, n.nspname, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v'),
+            pg_catalog.max(CASE WHEN p.pronargs = 0 OR p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int > 1 THEN ''
+              WHEN EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype IN ('c', 'd', 'p')) THEN 'row'
+              ELSE 'value' END), pg_catalog.bool_or(EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype
+              IN ('c', 'd', 'p')) AND p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int <= 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
             WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % sin)
         _need(r)
         outside: dict[str, list[tuple[str, str]]] = {}
-        for name, sch, ext, steady in r.rows:
+        for name, sch, ext, steady, how, row in r.rows:
+            key = (sch.lower(), name.lower())
+            cat.outside_fields[key] = "row" if row else cat.outside_fields.get(key) or how
             outside.setdefault(name.lower(), []).append((sch.lower(), ext or ""))
             if steady and (ext or sch == "pg_catalog"):
                 cat.steady_routines.add((sch.lower(), name.lower()))
@@ -722,6 +718,10 @@ class PostgresEngine(Engine):
                 %s AS calls FROM pg_range g) x WHERE calls IS NOT NULL ORDER BY 1""" % (
                     self._CALLS % "g.rngcanonical::oid, g.rngsubdiff::oid")):
             of_type.append((Hidden("the range type %s" % typ, calls), [oid]))
+        cat.schemas_by_case = {n for n, in rows("SELECT pg_catalog.lower(n.nspname) FROM pg_namespace n GROUP BY 1 HAVING "
+                                               "pg_catalog.count(*) > 1 AND pg_catalog.bool_or(n.nspname IN %s)" % sin)}
+        cat.role_schemas = {n for n, in rows("SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname")}
+        cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
         cat.by_case = {n for n, in rows("""SELECT pg_catalog.lower(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid =
             c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING pg_catalog.count(DISTINCT c.relname) > 1
             AND pg_catalog.bool_or(n.nspname IN %s)""" % sin)}
@@ -784,20 +784,20 @@ class PostgresEngine(Engine):
                     "SELECT n.nspname, c.relname, %s, %s, %s FROM %s JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE %s AND (%s) ORDER BY 1, 2, 3" % (name, text, calls, table, ours("n"), where)):
                 key = (sch.lower(), tab.lower())
-                # the planner computes a call of constants in an index or a check when the table is only read
-                when = "read" if kind == "read" or kind == "plan" and _constant_call(tx or "") else "write"
+                # "plan": the planner may compute a call in it (of constants, or within an SQL function) for any statement
+                when = "write" if kind == "write" else "read"
                 out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
                                   names={t for _, t in _above(key, up)} if when == "read" else set(),
                                   tables=_above(key, up), when=when, not_read="it writes a table, and what that fires is "
-                                  "not followed: " + NOT_READ if what[:8] == "the rule" and _RULE_WRITES.search(tx or "") else ""))
+                                  "not followed: " + NOT_READ if what[:8] == "the rule" and (
+                                      _RULE_WRITES.search(tx or "") or sch not in cat.schemas and _above(key, up) - {key}) else ""))
         for sch, tab, nm, tx, cl in rows("""SELECT n.nspname, c.relname, x.stxname, pg_catalog.array_to_string(
                 pg_catalog.pg_get_statisticsobjdef_expressions(x.oid), ', '), %s FROM pg_statistic_ext x JOIN pg_class c ON c.oid =
                 x.stxrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE x.stxexprs IS NOT NULL AND %s ORDER BY 1, 2, 3""" % (
                     used("pg_statistic_ext", "x.oid"), ours("n"))) if not 0 < self.major < 14 else []:
             of = _above((sch.lower(), tab.lower()), up)
-            if _constant_call(tx or ""):  # computed when a query over the table is planned
-                out.append(Hidden("the statistics %s of the table %s.%s" % (nm, sch, tab), _expr(tx, cl), when="read",
-                                  names={t for _, t in of}, tables=of))
+            out.append(Hidden("the statistics %s of the table %s.%s" % (nm, sch, tab), _expr(tx, cl), when="read",
+                              names={t for _, t in of}, tables=of))
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
         for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
@@ -817,9 +817,12 @@ class PostgresEngine(Engine):
             if lang != "plpgsql":
                 out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function "
                                   "%s is written in the language %s, which is not read: %s" % (fn, lang, NOT_READ)))
-            elif path_by_case(Function("", fn, [], "", src or "", config=conf or []), cat.schemas):
-                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write",
-                                  not_read="its function %s %s" % (fn, PATH_BY_CASE)))
+            elif path_unknown(Function("", fn, [], "", src or "", config=conf or []), cat.schemas, cat.role_schemas):
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function %s %s" % (
+                    fn, path_unknown(Function("", fn, [], "", src or "", config=conf or []), cat.schemas, cat.role_schemas))))
+            elif _above(key, up) - {key} and sch not in cat.schemas:
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="the table is a "
+                                  "partition or a child of another and its schema is not read: " + NOT_READ))
             elif _above(key, up) - {key}:
                 out.append(Hidden("the trigger " + where, src or "", tables=_above(key, up) - {key}, when="write", body=True))
         cat.hidden = out

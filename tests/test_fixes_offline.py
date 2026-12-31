@@ -1005,15 +1005,6 @@ def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs
     assert pg_builtins.table_runs(cat, ("app", "t")) == "" and "util.log_it" in pg_builtins.table_runs(cat, ("app", "r"))
 
 
-@pytest.mark.parametrize("text,constant", [
-    ("(util.f(1) > 0)", True), ("(util.f('x'::character varying(10)) AND a > 0)", True), ("(util.f() = 1)", True),
-    ("util.f(ARRAY[1, 2])", True), ("(util.f(a) > 0)", False), ("util.f((a)::text, 1)", False), ("(a > 0)", False),
-    ("util.f(upper('x'::text))", True), ("util.f(\"A b\", 'x')", False), ("(now() > d)", True)])
-def test_a_call_of_constants_in_an_index_or_a_check_runs_when_the_table_is_read(text: str, constant: bool) -> None:
-    from sqlverify.engines.postgres import _constant_call
-    assert _constant_call(text) is constant
-
-
 @pytest.mark.parametrize("text,name", [
     ("select (1).w1", "w1"), ("select ($1) . \"w1\"", "w1"), ("select $1.w1", "w1"), ("select (array[1])[1].w1", "w1"),
     ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", "")])
@@ -1517,9 +1508,15 @@ def test_a_backslash_ends_no_literal_where_the_strings_do_not_conform(setting: s
 
 @pytest.mark.parametrize("text,calls", [
     ("select id from t order by hash(id)", ["hash"]), ("select sum(a) over (partition by list(b)) from t", ["list"]),
-    ("create table x (a int) partition by hash (a)", []), ("select max(index) from t join u on ring(u.id)", ["ring"]),
-    ("create unique index i on ring (a)", []), ("select app.t.pay from app.t", ["pay"]), ("select app.pay from app.t app", ["pay"]),
+    ("create table x (a int) partition by hash (a)", ["hash"]), ("select max(index) from t join u on ring(u.id)", ["ring"]),
+    ("create unique index i on ring (a)", ["ring"]), ("select app.t.pay from app.t", ["pay"]), ("select app.pay from app.t app", ["pay"]),
     ("select g.ring from generate_series(1, 2) g", ["ring"]), ("select g.ring from t g", []), ("select t.pay, t.ring from t", ["pay"]),
+    ("select into type ring(1)", ["ring"]), ("select 1 from t a join t b on ring(a.id)", ["ring"]), ("select d.ring from current_date d", ["ring"]),
+    ("select sum(generate_series.ring) from generate_series(1, 2)", ["ring"]), ("select (o).i.pay from q", ["pay"]),
+    ("select o.i.pay from q o", ["pay"]), ("select x.ring from (select 1 as ring) x", []),
+    ("select x.ring from (values (1, 2)) as x(id, ring)", []), ("select x.ring from rows from (g(1)) x", ["ring"]),
+    ("select x.ring from (t a join u b on true) x, lateral g(1) y", []), ("select y.ring from t x, lateral g(1) as y", ["ring"]),
+    ("select x.pay from (select 1 as pay) x", ["pay"]), ("select ring, t.ring from t", []), ("select ring.id from t ring", []),
     ("declare x text := $\U0001F600$it's$\U0001F600$; begin perform ring(1); x := 'a'; end", ["ring"])])
 def test_a_function_is_seen_where_a_word_of_the_grammar_or_a_column_may_stand(text: str, calls: list) -> None:
     cat = Catalog(schemas=["app"])
@@ -1575,3 +1572,56 @@ def test_a_name_with_a_dollar_that_begins_like_a_word_is_a_name() -> None:
     assert writes.unplaced_writes("UPDATE or$t PARTITION (p) SET a = 1;", "oracle")
     for text, told in (("select$x", True), ("with$x", True), ("SELECT 1 FROM dual", False), ("(WITH q AS (SELECT 1 FROM dual) SELECT 1 FROM q)", False)):
         assert ("dynamic SQL" in sources.direct_reasons("BEGIN OPEN c FOR %s; END;" % text, "oracle")) is told, text
+
+
+@pytest.mark.parametrize("text,config,told", [
+    ("select 1", ['search_path="$user", app'], "$user"), ("set local search_path = \"$user\"; select 1", [], "$user"),
+    ("select 1", ["search_path=app"], ""), ("select '$user'", [], "")])
+def test_the_user_in_a_search_path_is_not_followed_where_a_schema_has_a_roles_name(text: str, config: list, told: str) -> None:
+    fn = Function("app", "f", [], "integer", text, config=config)
+    assert told in sources.path_unknown(fn, ["app"], {"postgres"}) and bool(sources.path_unknown(fn, ["app"], {"postgres"})) is bool(told)
+    assert sources.path_unknown(fn, ["app"]) == ""  # no such schema: the server passes the name over
+
+
+def test_set_schema_sets_the_path_and_a_setting_must_be_one_plain_text() -> None:
+    assert all(sources.sets_path(t) for t in ("set local schema 'act'", "SET SCHEMA 'x'", "set session schema 'x'", "set search_path = x"))
+    assert not any(sources.sets_path(t) for t in ("update t set schema_name = 1", "alter table t rename to s", "set local work_mem = 1"))
+    cat = Catalog(schemas=["app"])
+    cat.outside_routines, cat.steady_routines = {"set_config": [("pg_catalog", "")]}, set()
+    res = pg_builtins.Resolver(cat, target=True)
+    for arg in ("'search' || '_path'", "x", "e'search\\x5fpath'", "setting_name => 'x'"):
+        assert "one plain text" in " ".join(res.reasons("select set_config(%s, 'act', true)" % arg)), arg
+    for arg in ("'work_mem'", "'work_mem'::text"):
+        assert "one plain text" not in " ".join(res.reasons("select set_config(%s, '4MB', true)" % arg)), arg
+
+
+def test_a_schema_is_named_by_its_exact_letters_where_two_differ_by_case_only() -> None:
+    cat = Catalog(schemas=["app"])
+    cat.outside_routines, cat.schemas_by_case = {}, {"app"}
+    res = pg_builtins.Resolver(cat, target=True)
+    assert "the schema APP" in " ".join(res.reasons('select a from "APP".t'))
+    assert res.reasons('select a from app.t, APP.u, "app".v') == []
+    cat.schemas = ["app", "APP"]
+    assert "the schema app" in " ".join(pg_builtins.Resolver(cat, target=True).reasons("select a from app.t"))
+
+
+@pytest.mark.parametrize("body,when,told", [("insert into app.log values (1)", "write", True), ("return 1", "write", False),
+                                            ("delete from app.log", "read", True), ("return 1", "read", False)])
+def test_a_place_that_writes_leaves_out_what_reaches_it(body: str, when: str, told: bool) -> None:
+    from sqlverify.engines.base import Hidden
+    cat = Catalog(schemas=["app"])
+    cat.functions, cat.outside_routines = [Function("app", "put", [], "integer", "begin %s; end" % body, language="plpgsql")], {}
+    cat.hidden = [Hidden("the default of", "select (app.put()); ", tables={("app", "t")}, names={"t"} if when == "read" else set(), when=when)]
+    res = pg_builtins.Resolver(cat, target=True)
+    assert bool(res.on_write(("app", "t"))) is told and bool(res.reasons("select 1 from app.t")) is (told and when == "read")
+
+
+@pytest.mark.parametrize("name,types,told", [
+    ("ORD_TOTAL", {}, True), ("UTL_RAW", {}, True), ("XDB", {}, True), ("OPX", {"INDEX": "VALID"}, True), ("OPX", {"FUNCTION": "VALID"}, False)])
+def test_an_operator_is_not_known_by_its_name(name: str, types: dict, told: bool) -> None:
+    un = builtins.Unread(read={"APP"}, maintained={"SYS", "XDB"}, whole={"APP"})
+    un.texts = {("APP", "TG", "TRIGGER"): "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT %s(1) INTO v FROM dual; END;" % name}
+    un.objects = {("APP", name): types} if types else {}
+    assert bool(un._may_be_operators("APP", "TG")) is told
+    un.texts[("APP", "TG", "TRIGGER")] = "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT utl_raw.length(x) INTO v FROM dual; END;"
+    assert un._may_be_operators("APP", "TG") == []

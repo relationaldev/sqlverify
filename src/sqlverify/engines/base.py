@@ -215,7 +215,12 @@ class Catalog:
     # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,
     # extension)], None when they are not known; (schema, name) of those declared to change nothing
     outside_routines: dict | None = None
+    schemas_by_case: set = field(default_factory=set)  # PostgreSQL: names, lower case, that two schemas have, one of them read
+    role_schemas: set = field(default_factory=set)  # PostgreSQL: the schemas that have the name of a role
+    session_path: list = field(default_factory=list)  # PostgreSQL: the schemas of the session's search_path, as the server says
     by_case: set = field(default_factory=set)  # PostgreSQL: names of tables and views that two hold but for upper and lower case
+    # (schema, name) of such a routine -> how x.name can call it: "row" (x may be a row), "value", "" (not at all)
+    outside_fields: dict = field(default_factory=dict)
     steady_routines: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
     hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name

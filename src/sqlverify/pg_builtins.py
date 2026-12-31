@@ -39,8 +39,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import (ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing, _search_path,
-                      _unq, clean, shortened, split_args, strip_comments, words)
+from .sources import (ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing,
+                      _search_path, _unq, clean, named_calls, sets_path, shortened, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -222,7 +222,6 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
 # random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
 _RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
            "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
-_ATTRIBUTE = re.compile(r"(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])" % _PG_IDENT)
 _SYMBOLS = re.compile(r"[-+*/<>=~!@#%^&|`?]+")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
@@ -293,9 +292,8 @@ class Resolver:
             why = self._call(qual, name, c, m)
             if why:
                 out.append(why)
-        for m in _ATTRIBUTE.finditer(c):  # (x).f is f(x), whatever the type of x
-            name = _unq(m.group(1))
-            if name not in self.app and name not in PURE_NAMES and not self._harmless(name):
+        for name, _, paren in named_calls(c, self._unread, self._as_field):
+            if not paren:  # x.f for f(x)
                 out.append(self._off_the_lists(name, self.outside[name]) + ": " + NOT_READ)
         named: set[str] = set()
         for w in re.findall(QUALIFIED, c) if self.foreign else []:
@@ -306,7 +304,7 @@ class Resolver:
             if hit:
                 out.append("reads or writes the foreign table %s, which reaches another server" % hit)
         out += ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
-                for n in sorted(words(text, "postgres") & self.cat.by_case)]
+                for n in sorted(words(text, "postgres") & self.cat.by_case)] + self._other_case(text, c)
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
@@ -314,8 +312,8 @@ class Resolver:
         """The schemas an unqualified name may be found in, but those read: public, those of every routine's own
         search_path, and all of them when a routine's text sets the path."""
         if self._all_paths is None:
-            out = {"public"} | {x for f in self.cat.functions for x in _search_path(f) or []}
-            if any("search_path" in strip_comments(f.source or "").lower() for f in self.cat.functions):
+            out = {"public", *self.cat.session_path} | {x for f in self.cat.functions for x in _search_path(f) or []}
+            if any(sets_path(f.source) for f in self.cat.functions):
                 out |= {s for hits in self.outside.values() for s, ext in hits if not ext}
             self._all_paths = sorted(out - {"pg_catalog"})
         return self._all_paths
@@ -325,8 +323,29 @@ class Resolver:
         return all((s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
                    for s, e in self.outside.get(name, []))
 
+    def _unread(self, name: str) -> bool:
+        return name not in PURE_NAMES and not self._harmless(name)
+
+    def _as_field(self, name: str, row: bool) -> bool:
+        """Whether x.name can be the call of a routine not read; row: x is a row for sure."""
+        fields = [self.cat.outside_fields.get((s, name), "row") for s, _ in self.outside.get(name, [])]
+        return "row" in fields or "value" in fields and not row
+
+    def _other_case(self, text: str, c: str) -> list[str]:
+        """The names of schemas a text says (c: cleaned) that are, letter by letter, not those that are read."""
+        if not self.cat.schemas_by_case:
+            return []
+        said = {x.replace('""', '"') for x in re.findall(r'"((?:[^"]|"")+)"', strip_comments(text, "postgres"))} | \
+            set(re.findall(IDENT, re.sub(r'"(?:[^"]|"")*"', " ", c)))
+        low = [s.lower() for s in self.cat.schemas]
+        return ["names the schema %s, and two schemas differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+                for n in sorted(said) if n.lower() in self.cat.schemas_by_case and (
+                    n not in self.cat.schemas or low.count(n.lower()) > 1)]
+
     def _call(self, qual: str, name: str, c: str, m: re.Match) -> str:
         after = m.end()
+        if name == "set_config" and not re.match(r"\s*''\s*(?:::\s*(?:pg_catalog\s*\.\s*)?text\s*)?,", c[after:]):
+            return "calls set_config with a setting that is not written as one plain text: %s" % NOT_READ
         if name in _RUNS_TEXT and (name not in self.app or qual == "pg_catalog") and name in self.outside:
             return "calls %s, which runs the statement or reads the object that a text given to it names: %s" % (
                 name, NOT_READ)
@@ -441,6 +460,7 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units:
 
 
 # what a transaction that is rolled back does not undo, or what cannot be read
+_WRITES = "writes data"
 _STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 
@@ -516,7 +536,9 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             unread = hidden[n].not_read if n in hidden else units.not_read.get(n, "")
             if not unread and not t.strip() and (n.startswith(("view ", "stored ")) or n in hidden and hidden[n].view):
                 unread = "its text could not be read: " + NOT_READ
-            own[n] = sorted({x for x in by_text + res.called(t, units.paths.get(n)) + [unread]
+            writes = ["%s (%s), and what that fires is not followed: %s" % (_WRITES, x, NOT_READ) for x in by_text if x in (
+                "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "DDL")]
+            own[n] = sorted({x for x in by_text + writes + res.called(t, units.paths.get(n)) + [unread]
                              if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
         return own[n]
 
@@ -524,10 +546,13 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
         order = [start]
         for n in order:  # grows while it is read
             order += [m for m in called(n) if m not in order]
+        # of a trigger of a partition `effects.Reacher` follows what it writes
+        body = start in hidden and hidden[start].body
+        told = {n: [x for x in says(n) if not (body and x.startswith(_WRITES))] for n in order}
         # what must never run first: the text is cut, and `effects` tells it from a sequence
         return ["%s%s" % ("" if n == start else "calls %s: " % n if n not in shown else "through %s: " % shown[n],
-                          "; ".join(says(n))) for n in sorted(order, key=lambda n: says(n) == ["a sequence"])
-                if says(n) and (sequences or says(n) != ["a sequence"])]
+                          "; ".join(told[n])) for n in sorted(order, key=lambda n: told[n] == ["a sequence"])
+                if told[n] and (sequences or told[n] != ["a sequence"])]
     out: dict[str, str] = {}
     for v in sorted(views):
         rs = reasons("view " + v)

@@ -82,7 +82,7 @@ from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
 from .match import pair
 from .naming import _find, split_name
-from .sources import Units, _search_path, catalogs_named, direct_reasons, stem_names, strip_comments, words
+from .sources import Units, _search_path, catalogs_named, direct_reasons, sets_path, stem_names, strip_comments, words
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
 
@@ -402,7 +402,7 @@ class Reacher:
                 **{"trigger %s.%s on %s.%s" % (x.schema, x.name, *x.table): getattr(x, "path", None) for x in self.cat.triggers}}
         paths = self._kept["paths"]  # type: ignore[index]
         some = [p for p in (paths.get("unit " + self._own.upper() if lab == "its own text" else lab) for lab, _ in texts) if p]
-        by_text = any("search_path" in strip_comments(t or "", "postgres").lower() for _, t in texts)
+        by_text = any(sets_path(t) for _, t in texts)
         out = []
         for lab, t in texts if some or by_text else []:
             for nm in self._says(t)[4]:

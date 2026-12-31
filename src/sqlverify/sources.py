@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 # a name written without quotes, in a cleaned text: every engine takes the letters of any language, and PostgreSQL every
 # character that is not ASCII; a name with its quotes; a name with its schema
@@ -326,7 +326,7 @@ PG_LANGUAGES = ("", "sql", "plpgsql")
 PATH_BY_CASE = "sets a search_path with the name of a schema that differs from one that is read by upper and lower case, " \
     "or that holds a comma: %s" % NOT_READ
 _PATH_NAMES = re.compile(r'"((?:[^"]|"")*)"|([^,\s"]+)')
-_PATH_SET = re.compile(r"(?i)search_path([^;]*)")
+_PATH_SET = re.compile(r"(?i)(?:search_path|(?<![\w$])set\s+(?:(?:local|session)\s+)?schema(?![\w$]))([^;]*)")
 
 
 def path_by_case(fn: object, read: Iterable[str]) -> bool:
@@ -344,7 +344,24 @@ def path_by_case(fn: object, read: Iterable[str]) -> bool:
     return any("," in n or held.get(n.lower(), [n]) != [n] for n in names)
 
 
-def not_read_unit(fn: object, read: Iterable[str] = ()) -> str:
+def sets_path(text: str) -> bool:
+    """Whether a PostgreSQL text sets the search_path (SET SCHEMA 'x' is SET search_path TO x)."""
+    return bool(_PATH_SET.search(strip_comments(text or "", "postgres")))
+
+
+def path_unknown(fn: object, read: Iterable[str], users: Iterable[str] = ()) -> str:
+    """Why the search_path that a PostgreSQL routine has or sets is not followed, or ''. users: the schemas that have the
+    name of a role: "$user" is that of the role the call runs as, which SECURITY DEFINER changes."""
+    if path_by_case(fn, read):
+        return PATH_BY_CASE
+    said = [str(c) for c in getattr(fn, "config", None) or [] if str(c).lower().startswith("search_path")]
+    said += _PATH_SET.findall(strip_comments(getattr(fn, "source", "") or "", "postgres"))
+    if users and "$user" in " ".join(said).lower():
+        return 'sets a search_path with "$user", and a schema has the name of a role (%s): %s' % (", ".join(sorted(users)), NOT_READ)
+    return ""
+
+
+def not_read_unit(fn: object, read: Iterable[str] = (), users: Iterable[str] = ()) -> str:
     """Why the text of a PostgreSQL routine says nothing of what it runs ('' when it is read): another language, or an
     aggregate whose functions are not known (`support`, `PostgresEngine.catalog`)."""
     lang = (getattr(fn, "language", "") or "").lower()
@@ -352,8 +369,8 @@ def not_read_unit(fn: object, read: Iterable[str] = ()) -> str:
         return ""
     if getattr(fn, "kind", "") == "aggregate":
         return "" if getattr(fn, "support", None) is not None else "its functions are not read: %s" % NOT_READ
-    if path_by_case(fn, read):
-        return PATH_BY_CASE
+    if path_unknown(fn, read, users):
+        return path_unknown(fn, read, users)
     if getattr(fn, "backslash", False) and "\\" in (getattr(fn, "source", "") or ""):
         return "holds a backslash and runs with standard_conforming_strings = off, under which its strings are not read: " \
                "%s" % NOT_READ
@@ -430,8 +447,12 @@ _PG_CLAUSE = {"filter": r"\)\s*$", "over": r"\)\s*$", "include": r"\)\s*$", "gro
 _PG_IDENT = r'"(?:[^"]|"")+"|' + IDENT
 _PG_START = r'(?:(?<![\w$."])|(?<=\.\.))'  # where a name may begin (behind the two dots of 1..f(3) too)
 _PG_CALL = re.compile(_PG_START + r'(?:(%s)\s*\.\s*)?(?:(%s)\s*\.\s*)?(%s)\s*\(' % (_PG_IDENT, _PG_IDENT, _PG_IDENT))
-_PG_ATTRIBUTE = re.compile(_PG_START + r'(?:%s)(?:\s*\.\s*(?:%s))+(?![\w$"])' % (_PG_IDENT, _PG_IDENT))
-_PG_EXPRESSION = re.compile(r'(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])' % _PG_IDENT)
+_PG_WORD = re.compile(r'(?<![\w$"])(?:%s)' % _PG_IDENT)
+# what stands before a name: an expression's end and a dot, then names with a dot each
+_PG_QUALS = re.compile(r'((?:[)\]]|\$\d+)\s*\.\s*)?((?:(?<![\w$"])(?:%s)\s*\.\s*)*)$' % _PG_IDENT)
+_PG_VALUES = ("current_date", "current_time", "current_timestamp", "localtime", "localtimestamp", "current_user", "current_role",
+              "session_user", "system_user", "user", "current_catalog", "current_schema")
+_PG_ROUTINE_WORD = re.compile(r"(?<![\w$])(?:function|procedure|routine|aggregate)\s+$")
 _WORD_AT = re.compile(r'"([^"]+)"|\[([^\[\]]+)\]|(%s)' % IDENT)
 
 
@@ -439,6 +460,54 @@ def _unq(name: str) -> str:
     """A name as the catalog holds it, in lower case: without its quotes; PostgreSQL keeps the first 63 bytes."""
     n = name[1:-1].replace('""', '"') if name.startswith('"') else name
     return n if len(n) < 21 else n.encode("utf-8")[:63].decode("utf-8", "ignore")
+
+
+def _behind_function(c: str, alias: str) -> bool:
+    """Whether a name may be the alias of a function in FROM, or that function's own name, and so stand for a value that is
+    no row; behind a table, (SELECT ..), (VALUES ..) or a join in parentheses it stands for a row."""
+    name = r'"?%s"?(?![\w$])' % re.escape(alias)
+    if re.search(r"(?<![\w$])(?:%s)\s*(?:as\s+)?%s" % ("|".join(_PG_VALUES), name), c):
+        return True
+    for m in re.finditer(r"(?<![\w$\"])%s\s*\(" % name, c):
+        if not re.search(r"(?:\)|(?<![\w$])as)\s*$", c[:m.start()]):  # else the list of columns of an alias
+            return True
+    for m in re.finditer(r"\)\s*(?:as\s+)?%s" % name, c):
+        depth, i = 1, m.start() - 1
+        while i >= 0 and depth:
+            depth += (c[i] == ")") - (c[i] == "(")
+            i -= 1
+        before = c[:i + 1]
+        if not re.search(r"(?:(?<![\w$])(?:from|join|lateral)|[,(])\s*$", before) or re.search(r"(?<![\w$])rows\s+from\s*$", before):
+            return True
+    return False
+
+
+def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool], bool]) -> list[tuple[str, str, bool]]:
+    """Where a PostgreSQL text (cleaned) may call a routine whose name `held` takes: [(name, the name before its dot,
+    whether a "(" follows)]. Every such name before a "(" counts, whatever stands around it, but for a word that can
+    name no function unquoted (PG_GRAMMAR). Without a "(" PostgreSQL calls a function only as a field, x.name for name(x):
+    that counts where field(name, whether x is a row for sure) says so, and a name behind FUNCTION, PROCEDURE, ROUTINE or
+    AGGREGATE. A name before a dot is that of a schema, a table or a value."""
+    out = []
+    for m in _PG_WORD.finditer(c):
+        name = _unq(m.group(0))
+        if not held(name) or re.match(r"\s*\.(?!\.)", c[m.end():m.end() + 200]):
+            continue
+        q = _PG_QUALS.search(c[max(0, m.start() - 400):m.start()])
+        quals = [_unq(x) for x in re.findall(_PG_IDENT, q.group(2))]
+        dot = bool(q.group(1) or quals)
+        if re.match(r"\s*\(", c[m.end():]):
+            if dot or m.group(0).startswith('"') or name not in PG_GRAMMAR:
+                out.append((name, quals[-1] if quals else "", True))
+        elif dot:
+            x = quals[0] if len(quals) == 1 and not q.group(1) else ""
+            # the alias of a function or of a word such as CURRENT_DATE may stand for a value that is no row
+            row = bool(x) and x not in _PG_VALUES and not _behind_function(c, x)
+            if field(name, row):
+                out.append((name, x, False))
+        elif _PG_ROUTINE_WORD.search(c[max(0, m.start() - 60):m.start()]):
+            out.append((name, "", False))
+    return out
 
 
 def _search_path(fn: object) -> list[str] | None:
@@ -504,6 +573,7 @@ class Units:
             fns = list(getattr(src, "functions", None) or []) if engine == "postgres" else []
             self.schemas = [s.lower() for s in (getattr(src, "schemas", None) or [])]
         as_held = getattr(src, "schemas", None) or [] if not isinstance(src, dict) else []
+        users = getattr(src, "role_schemas", None) or ()
         unread = getattr(src, "unread", None) if engine == "oracle" else None
         self.uses: dict[str, set] = unread.uses() if unread is not None else {}  # unit name -> what the catalog says it uses
         self.known = bool(fns)  # the routines (and their parameters) are known, not only their texts
@@ -517,8 +587,8 @@ class Units:
                 self.aggregates.setdefault(f.name.lower(), []).append(k)
                 self.schema_of[k], self.texts[k], self.paths[k] = f.schema.lower(), "", None
             self.texts[k] += "select %s;" % f.support if getattr(f, "support", None) else ""
-            if not_read_unit(f, as_held):
-                self.not_read[k] = not_read_unit(f, as_held)
+            if not_read_unit(f, as_held, users):
+                self.not_read[k] = not_read_unit(f, as_held, users)
         fns = [x for x in fns if getattr(x, "kind", "") != "aggregate"]
         held: dict[str, set] = {}
         for f in fns:
@@ -534,8 +604,9 @@ class Units:
                 self.paths[k] = None
             if k != n or n not in units:
                 self.texts[k] += "\n;\n" + (f.source or "")
-            if not_read_unit(f, as_held) or getattr(f, "made_for_type", None):
-                self.not_read.update({k: not_read_unit(f, as_held)} if not_read_unit(f, as_held) else {})
+            why = not_read_unit(f, as_held, users)
+            if why or getattr(f, "made_for_type", None):
+                self.not_read.update({k: why} if why else {})
                 self.texts[k] = self.texts[k].replace(f.source or "\0", "")
             p = _search_path(f)
             if p is not None:
@@ -573,33 +644,10 @@ class Units:
         found: list[str] = []
         if self.engine == "postgres":
             path = self.paths.get(own) or (self.schemas + ["public"])
-            for m in _PG_CALL.finditer(c):
-                quals = [_unq(x) for x in (m.group(1), m.group(2)) if x]
-                raw = m.group(3)
-                name = _unq(raw)
-                if name not in self.by_name and name not in self.aggregates:
-                    continue
-                # behind the name of a schema no word is one of the grammar: app.normalize(x) is a call
-                if not raw.startswith('"') and (not quals and name in PG_GRAMMAR or
-                                                not self._pg_call_here(c, m.start(), "" if quals else name)):
-                    continue
-                found += [k for k in self.aggregates.get(name, []) if not quals or self.schema_of[k] == quals[-1]]
+            for name, qual, paren in named_calls(c, lambda n: n in self.by_name or n in self.aggregates, self._as_field):
+                found += [k for k in self.aggregates.get(name, []) if not (paren and qual) or self.schema_of[k] == qual]
                 if name in self.by_name:
-                    found += self._resolve(name, quals[-1] if quals else "", path)
-            for m in _PG_EXPRESSION.finditer(c):  # (x).f: a routine of one parameter of any type
-                name = _unq(m.group(1))
-                if name in self.one or not self.known and name in self.by_name:
-                    found += self._resolve(name, "", path)
-            for m in _PG_ATTRIBUTE.finditer(c):
-                parts = [_unq(x) for x in re.findall(_PG_IDENT, m.group(0))]
-                if re.match(r"\s*\(", c[m.end():]):  # the last is called with parentheses: above
-                    parts.pop()
-                for q, name in zip(parts, parts[1:]):
-                    # without the routines' parameters (a dict of texts) every unit may be called so; the alias of a function
-                    # or of a query may stand for a value that is no row
-                    if name in self.by_name and (name in self.attribute or not self.known or name in self.one and re.search(
-                            r"\)\s*(?:as\s+)?\"?%s(?![\w$])" % re.escape(q), c)):
-                        found += self._resolve(name, "", path)
+                    found += self._resolve(name, qual if paren else "", path)
         else:
             grammar, special = (x.get(self.engine, x["db2"]) for x in (GRAMMAR, SQL_WORDS))
             for m in _WORD_AT.finditer(c):
@@ -619,6 +667,10 @@ class Units:
             if k != own and k not in out:
                 out.append(k)
         return out
+
+    def _as_field(self, name: str, row: bool) -> bool:
+        """Whether x.name can be the call name(x); row: x is a row for sure."""
+        return not self.known or name in self.aggregates or name in self.attribute or name in self.one and not row
 
     def _resolve(self, name: str, qual: str, path: list[str]) -> list[str]:
         keys = self.by_name[name]
