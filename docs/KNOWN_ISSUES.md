@@ -45,8 +45,20 @@ not checked; assume they are affected.
 
 ## It can change a database it was told only to read
 
-With default options in 0.4.0; in 0.4.1 only once both databases are stated to be copies:
+With default options in 0.4.0; in 0.4.1 only once both databases are stated to be copies, except for the first entry:
 
+- **PostgreSQL, also when no database is stated to be a copy: the tool's own questions to the catalogs can run an operator of
+  the application** (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 14 and 17). The tool puts the schemas of the URL
+  into the session's `search_path` before it reads the catalogs. If one of them holds an operator of the application's own
+  whose argument types fit a catalog query better than PostgreSQL's operator does (in the test `app.= (oid, regclass)`),
+  PostgreSQL takes that one, and its function runs on source and target, although the report says "Only the catalogs were
+  read ... no function was called". The transaction is read only, so tables and sequences stay, but code that writes a
+  file or opens another connection acted. No application with such an operator is known to us. Before you run any
+  version up to 0.4.1, also without the two options, look for them; if the first query returns an operator on a
+  catalog type (`oid`, `name`, `regclass`, `"char"`, `text`, `integer`, an array of these), do not run the tool there:
+  `SELECT oid::regoperator FROM pg_operator WHERE oid >= 16384`; and own functions with a built-in's name:
+  `SELECT oid::regprocedure FROM pg_proc p WHERE oid >= 16384 AND EXISTS (SELECT 1 FROM pg_proc b WHERE b.proname =
+  p.proname AND b.oid < 16384)`.
 - **Views of an Oracle source are read without checking what they call.** If a view calls a function that
   commits on its own (`PRAGMA AUTONOMOUS_TRANSACTION`), takes the next value of a sequence, or reaches outside
   the database, that happens on the source each time the view is read. The report does not say so. **Repaired
