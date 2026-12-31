@@ -80,8 +80,10 @@ from .capture import Captured, Capturer, TableSpec
 from .compare import compare_results, enum_labels_differ, normalize, not_comparable_text, row_key
 from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
+from .lobs import Lobs
 from .match import pair
 from .naming import _find, split_name
+from .packages import model
 from .sources import Units, _search_path, catalogs_named, direct_reasons, sets_path, stem_names, strip_comments, words
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
@@ -164,6 +166,8 @@ class Reacher:
             from .pg_builtins import Resolver as PgResolver
             self.resolver = PgResolver(cat, target=not getattr(eng, "read_only", False) or
                                        getattr(eng, "read_only_target", False))
+        self.lobs = Lobs(cat, getattr(reach, "models", None) or {k: model(p) for k, p in cat.packages.items()}) if \
+            eng.engine == "oracle" else None
         # the units of this side and which a text calls (`sources.Units`: a name in call position)
         self.units = Units(cat, eng.engine)
         self._own = ""  # the key of the routine whose texts are read (`texts`)
@@ -377,6 +381,8 @@ class Reacher:
                 if (deletes or updates) and facts and facts.unseen_parts:
                     forbidden.append("%s (%s)" % (facts.unseen_parts, label))
         unknown += self._led_elsewhere(texts, own_schema)
+        if self.lobs is not None:
+            forbidden += self.lobs.told(texts)
         if tables:
             changes = True
         if fires is not None:

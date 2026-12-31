@@ -233,10 +233,8 @@ class Reach:
         sites = call_sites(self.node_text(node))
         found = [x.parts for x in sites]
         done = set()
+        out += [x for x in [self.outside.lob(self.node_text(node))] if x]
         for site in sites:
-            why = self.outside.lob(site, self.node_text(node))
-            if why and why not in out:
-                out.append(why)
             key = (site.parts, site.next if len(site.parts) == 1 else "", site.link)
             if key in done:
                 continue

@@ -471,6 +471,26 @@ class OracleEngine(Engine):
             for pkg, proc in r.rows:
                 sup.routines.setdefault(pkg.lower(), set()).add(proc.lower())
         sup.known = True
+        self._lob_writers(sup)
+
+    def _lob_writers(self, sup: Any) -> None:
+        """Of Oracle's own code that the tool lets run: what takes a LOB, or what may hold one, as OUT or IN OUT (`lobs`)."""
+        from ..builtins import PURE_PACKAGES, PURE_ROUTINES, PURE_TYPES
+        from ..lobs import PLAIN
+        run = sorted({*PURE_PACKAGES, *PURE_ROUTINES} - {"dbms_db_version"})  # that one holds constants
+        plain = "data_type NOT IN (%s) AND data_type NOT LIKE 'TIME%%' AND data_type NOT LIKE 'INTERVAL%%'" % ", ".join(
+            self.string_literal(x) for x in PLAIN)
+        r = self.run("SELECT package_name, MAX(CASE WHEN in_out <> 'IN' AND position > 0 AND %s THEN object_name END) FROM sys.all_arguments "
+                     "WHERE owner = 'SYS' AND package_name IN (%s) GROUP BY package_name, object_name" % (plain, ", ".join(
+                         self.string_literal(x.upper()) for x in run)))
+        _need(r)
+        sup.lob_out = {x[1].lower() for x in r.rows if x[1]}
+        sup.lob_unseen = set(run) - {x[0].lower() for x in r.rows}
+        r = self.run("SELECT DISTINCT method_name FROM sys.all_method_params WHERE type_name IN (%s) AND param_mode <> 'IN' AND param_name "
+                     "<> 'SELF' AND %s" % (", ".join(self.string_literal(x.upper()) for x in sorted(PURE_TYPES)), plain.replace(
+                         "data_type", "param_type_name")))
+        _need(r)
+        sup.lob_out |= {x[0].lower() for x in r.rows}
 
     def _unread(self, cat: Catalog, sin: str, src: dict) -> None:
         """What the code of the schemas read depends on and this account cannot read (`builtins.Unread`): an Oracle

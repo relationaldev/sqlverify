@@ -1540,26 +1540,80 @@ def test_truncate_without_a_blank_is_ddl() -> None:
 # ---------------------------------------------------------------- 0.4.2, Oracle: a table's LOB, names with a dollar
 
 _TEMP = "dbms_lob.createtemporary(c, TRUE); dbms_lob.writeappend(c, 1, 'x'); "
+_GET = "SELECT body INTO c FROM docs WHERE id = 1 FOR UPDATE; "
 
 
-@pytest.mark.parametrize("decl,stmt,own", [
-    ("c CLOB;", _TEMP + "INSERT INTO t VALUES (c); IF LENGTH(c) > 1 AND c IS NOT NULL THEN NULL; END IF;", True),
-    ("c CLOB := 'a';", "c := c || p; c := TO_CLOB('b'); dbms_lob.append(dest_lob => c, src_lob => 'x');", True),
-    ("c CLOB;", "dbms_lob.createtemporary(c, TRUE); j.to_clob(c);", False), ("", "j.to_clob(p);", False),
-    ("c CLOB;", "SELECT x INTO c FROM t WHERE id = 1 FOR UPDATE; dbms_lob.writeappend(c, 1, 'x');", False),
-    ("c CLOB; d CLOB;", _TEMP + "SELECT x, y INTO d, c FROM t;", False), ("c CLOB;", _TEMP + "FETCH q INTO c;", False),
-    ("c CLOB;", _TEMP + "UPDATE t SET a = 1 RETURNING x INTO c;", False), ("c CLOB := p;", _TEMP, False), ("", _TEMP, False),
-    ("c CLOB;", _TEMP + "c := p;", False), ("c CLOB;", _TEMP + "c := CASE WHEN 1 = 1 THEN p ELSE 'a' || 'b' END;", False),
-    ("c CLOB;", _TEMP + "c := f('a' || 'b');", False), ("c CLOB;", _TEMP + "fill(c);", False), ("c CLOB;", _TEMP + "fill(z => c);", False),
-    ("c CLOB;", _TEMP + "g.c := p;", False), ("c CLOB;", "sys.dbms_lob.trim(r.c, 0);", False),
-    ("c CLOB; PROCEDURE q(c IN OUT CLOB) IS BEGIN NULL; END;", _TEMP, False), ("c CLOB;", "j.get_clob('a', c);", False),
-    ("c CLOB;", "c := j.get_clob(k); c := j.to_clob();", True), ("c CLOB;", 'lb.append(c, p); c := p;', False)])
-def test_a_lob_that_can_be_a_tables_is_not_written(decl: str, stmt: str, own: bool) -> None:
-    from sqlverify import writes
-    rv = builtins.Resolver(None, {"app"}, {"lb": ("SYS", "DBMS_LOB")}, set(), allow=writes.EFFECTS_ALLOWED)
-    text = "FUNCTION g(p CLOB, k VARCHAR2) RETURN NUMBER IS %s BEGIN %s RETURN 1; END;" % (decl, stmt)
-    got = [w for w in rv.reasons(text) if "a LOB that can be a table's" in w]
-    assert bool(got) is not own, got
+def _lob_cat(**more: object) -> Catalog:
+    from sqlverify.engines.base import Column, Table, View
+    cat = Catalog(schemas=["app"])
+    for n, cols in (("docs", (("id", "NUMBER(9)"), ("status", "VARCHAR2(9)"), ("body", "CLOB"))), ("logs", (("n", "NUMBER"),)),
+                    ("lists", (("id", "NUMBER"), ("items", "APP.NUMS"))), ("refs", (("id", "NUMBER"), ("r", "REF APP.DOC_T")))):
+        cat.tables[("app", n)] = Table("app", n, [Column(*c) for c in cols])
+    cat.views = {("app", n): View("app", n, t) for n, t in (("v_all", "SELECT * FROM docs"), ("v_plain", "SELECT id, status FROM docs"),
+                                                          ("v_far", "SELECT x.id FROM v_all x"))}
+    cat.synonyms = {"d2": ("app", "DOCS")}
+    cat.unread = builtins.Unread(read={"APP"}, maintained={"SYS"}, refs={("APP", "F", "FUNCTION"): [
+        ("APP", "DOC_OBJ", "TABLE", ""), ("OTHER", "FAR_DOCS", "TABLE", ""), ("SYS", "DUAL", "TABLE", ""), ("APP", "LOGS", "TABLE", "")]})
+    for k, v in more.items():
+        setattr(cat, k, v)
+    return cat
+
+
+@pytest.mark.parametrize("decl,stmt,told", [
+    ("c CLOB;", _GET + "dbms_lob.writeappend(c, 1, 'x');", True), ("c CLOB;", _GET + "j.to_clob(c);", True),
+    ("c CLOB;", _GET + "j.get_clob('a', c);", True), ("c CLOB;", _GET + 'lb."APPEND"(c, p);', True), ("c CLOB;", _GET + "dbms_lob.close(c);", True),
+    ("c CLOB;", "SELECT body INTO c FROM docs; DELETE FROM logs; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "UPDATE docs SET status = 'x' WHERE id = 1 RETURNING body INTO c; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "UPDATE docs SET status = f(1, body) WHERE id = 1; dbms_lob.trim(c, 0);", True),
+    ("r docs%ROWTYPE;", "SELECT * INTO r FROM docs FOR UPDATE; dbms_lob.trim(r.body, 0);", True),
+    ("r docs%ROWTYPE;", "SELECT d.* INTO r FROM d2 d FOR UPDATE; dbms_lob.trim(r.body, 0);", True),
+    ("c CLOB;", "SELECT body INTO c FROM v_far FOR UPDATE; dbms_lob.trim(c, 0);", True),  # it names one that holds a LOB
+    ("c CLOB;", "SELECT z INTO c FROM v_all FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "SELECT z INTO c FROM doc_obj FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "SELECT z INTO c FROM far_docs FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("m doc_t;", "SELECT deref(r) INTO m FROM refs FOR UPDATE; dbms_lob.trim(m.body, 0);", True),
+    ("m nums;", "SELECT items INTO m FROM lists FOR UPDATE; m.extend;", True),
+    ("c CLOB;", _TEMP + "INSERT INTO docs (id, body) VALUES (1, c);", False), ("c CLOB;", _TEMP + "UPDATE docs SET status = 'x', body = c;", False),
+    ("c CLOB;", _TEMP + "MERGE INTO docs d USING dual ON (d.id = 1) WHEN MATCHED THEN UPDATE SET d.body = c;", False),
+    ("c CLOB;", _TEMP + "UPDATE docs SET (status, body) = (SELECT 'a', c FROM dual) WHERE id = 1;", False),
+    ("c CLOB;", _TEMP + "SELECT COUNT(*) INTO n FROM docs; INSERT INTO logs VALUES (n);", False),
+    ("c CLOB;", _TEMP + "SELECT id INTO n FROM v_plain; INSERT INTO logs VALUES (n); SELECT 1 INTO n FROM dual;", False),
+    ("c CLOB;", _GET + "INSERT INTO logs VALUES (dbms_lob.getlength(c)); c := j.to_clob(); c := j.get_clob('a');", False),
+    ("c CLOB;", "SELECT body INTO c FROM docs; dbms_lob.trim(c, 0);", False), ("c CLOB; body CLOB;", _TEMP + "fill(body); DELETE FROM logs;", False)])
+def test_a_routine_that_may_write_into_a_tables_lob_is_left_out(decl: str, stmt: str, told: bool) -> None:
+    from sqlverify.lobs import Lobs
+    text = "FUNCTION g(p CLOB) RETURN NUMBER IS %s BEGIN %s RETURN 1; END;" % (decl, stmt)
+    assert bool(Lobs(_lob_cat()).told([("its own text", text)])) is told
+    a, b = stmt[:stmt.index(";") + 1], stmt[stmt.index(";") + 1:]  # the same in two routines
+    assert bool(Lobs(_lob_cat()).told([("its own text", "BEGIN %s h; END;" % a), ("unit H", "PROCEDURE h IS BEGIN %s END;" % b)])) is told
+
+
+def test_a_lob_in_a_trigger_in_a_package_variable_and_through_a_virtual_column() -> None:
+    from types import SimpleNamespace
+    from sqlverify.engines.base import Package
+    from sqlverify.lobs import Lobs
+    lobs = Lobs(_lob_cat())
+    trig = "TRIGGER t BEFORE UPDATE ON docs FOR EACH ROW BEGIN %s END;"
+    assert lobs.told([("trigger APP.T on app.docs", trig % "dbms_lob.trim(:NEW.body, 0);")])
+    assert not lobs.told([("trigger APP.T on app.docs", trig % "dbms_lob.trim(c, 0); :NEW.status := 'x';")])
+    for typ, told in (("CLOB", True), ("docs.body%TYPE", True), ("docs%ROWTYPE", True), ("t_list", True), ("VARCHAR2(9)", False), ("docs.id%TYPE", False)):
+        pkg = Package("APP", "K", "PACKAGE k IS v %s; END;" % typ, "PACKAGE BODY k IS END;")
+        with_k = Lobs(_lob_cat(), {("app", "k"): SimpleNamespace(pkg=pkg, variables={"v"})})
+        assert bool(with_k.told([("its own text", "BEGIN DELETE FROM logs; dbms_lob.trim(k.v, 0); END;")])) is told, typ
+    cat = _lob_cat()
+    cat.unread.refs[("APP", "DOCS", "TABLE")] = [("APP", "PU", "FUNCTION", "")]
+    text = "BEGIN INSERT INTO logs SELECT %s FROM docs; END;"
+    assert Lobs(cat).told([("its own text", text % "body")]) and not Lobs(cat).told([("its own text", text % "id")])
+
+
+def test_the_writers_of_a_lob_are_those_the_catalog_names_and_those_known_by_name() -> None:
+    from sqlverify.lobs import Lobs
+    text = "BEGIN " + _GET + "dbms_new.fill(c); END;"
+    assert not Lobs(_lob_cat()).told([("its own text", text)])
+    for sup in (builtins.Supplied(lob_out={"fill"}), builtins.Supplied(lob_unseen={"dbms_new"})):
+        assert Lobs(_lob_cat(supplied=sup)).told([("its own text", text)])
+    calm = _GET + "dbms_lob.createtemporary(c, TRUE); dbms_lob.freetemporary(c);"
+    assert not Lobs(_lob_cat(supplied=builtins.Supplied(lob_out={"createtemporary"}))).told([("its own text", calm)])
 
 
 def test_a_json_text_put_into_a_tables_lob_is_a_change() -> None:
