@@ -353,6 +353,12 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-30: a difference that shows only in another session time zone is not found by one run.** The tool sets
+  the session's time zone to UTC on both sides unless `--time-zone` names another. A view and a function with
+  `(ts AT TIME ZONE 'UTC')::date` on the source and `ts::date` on the target agree there: "Clean for sign-off", exit
+  code 0. With `--time-zone America/New_York` both are reported as different (reproduced with 0.4.1 on PostgreSQL 18).
+  Many clients set the zone of the machine they run on. If the code holds times with a time zone, run the tool a second
+  time with the zone that your application's sessions use.
 - **Added 2026-12-30: Oracle, a parameter of a PL/SQL type with a limited range is judged the wrong way round.** For a
   parameter declared `NATURAL`, `POSITIVE`, `SIGNTYPE` or an own subtype with `RANGE`, PL/SQL refuses a value outside
   the range (ORA-06502), while a call from SQL lets it in. The tool calls from SQL. So a port that refuses such values,
