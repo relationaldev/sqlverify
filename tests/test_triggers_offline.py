@@ -396,7 +396,7 @@ def test_a_table_on_which_every_statement_failed_on_both_sides_is_not_in_agreeme
         "commonest error on the target (2 of 3 statements): StringDataRightTruncation: too long"), got
     assert rec(long, ("", ""))["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"
     raised = rec(long, ("ORA-20001: ORA-20001: closed ORA-06512: at", "RaiseException: closed CONTEXT: x"))
-    assert raised["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"  # the triggers ran, and raised the same error
+    assert raised["verdict"] == "CANNOT TELL" and raised["every_statement_failed"] == 2  # a RAISE of the trigger's own is a refusal too
 
 
 def test_a_trigger_on_one_side_only_is_a_difference_of_its_own_kind() -> None:
