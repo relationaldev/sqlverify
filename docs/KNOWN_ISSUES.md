@@ -167,6 +167,14 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   space or the euro sign. The function or view is then run although it calls code that writes. **Repaired in 0.4.1.**
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses. **Repaired in 0.4.1.**
+- **Added 2026-12-31, safety: PostgreSQL, a function `concat_ws` of your own can still be run by the tool itself.** The
+  repair in 0.4.1 covered the questions to the catalogs, but not the one that picks values for the arguments of a call: it
+  asks for `concat_ws('|', (column)::text)` without a schema. An own `public.concat_ws(text, text)` fits that better than
+  PostgreSQL's, so it runs for each row read (reproduced with 0.4.1 on PostgreSQL 17, with both databases stated to be
+  copies, with and without `--compare-effects`: a file was written, and the run was "Clean for sign-off", exit code 0). The
+  same can happen with more `text` parameters. An own `concat_ws(text, varchar)` alone was not run. Before a run look for
+  it: `SELECT oid::regprocedure FROM pg_proc WHERE proname = 'concat_ws' AND oid >= 16384`; if it returns a function that
+  acts outside the database, drop or rename it on the copies.
 
 **Known to be missed in 0.4.1** (added 2026-12-28; each reproduced, on Oracle AI Database 26ai Free or between
 PostgreSQL 17.12 and 18.7; 0.4.0 misses them too). The function, view or procedure is called or read although it reaches
