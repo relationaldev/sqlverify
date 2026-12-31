@@ -486,7 +486,7 @@ def _behind_function(c: str, alias: str) -> bool:
 def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool], bool]) -> list[tuple[str, str, bool]]:
     """Where a PostgreSQL text (cleaned) may call a routine whose name `held` takes: [(name, the name before its dot,
     whether a "(" follows)]. Every such name before a "(" counts, whatever stands around it, but for a word that can
-    name no function unquoted (PG_GRAMMAR). Without a "(" PostgreSQL calls a function only as a field, x.name for name(x):
+    name no function unquoted (PG_GRAMMAR), INSERT INTO name ( and ON CONFLICT (columns) DO. Without a "(" PostgreSQL calls a function only as a field, x.name for name(x):
     that counts where field(name, whether x is a row for sure) says so, and a name behind FUNCTION, PROCEDURE, ROUTINE or
     AGGREGATE. A name before a dot is that of a schema, a table or a value."""
     out = []
@@ -498,6 +498,10 @@ def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool]
         quals = [_unq(x) for x in re.findall(_PG_IDENT, q.group(2))]
         dot = bool(q.group(1) or quals)
         if re.match(r"\s*\(", c[m.end():]):
+            before = c[max(0, m.start() - 400):q.start(2) + max(0, m.start() - 400)]
+            if re.search(r"(?<![\w$\"])insert\s+into\s+$", before) or name == "conflict" and not dot and re.search(
+                    r"(?<![\w$])on\s+$", before) and re.match(r"\s*\([\w\s,]*\)\s*do(?![\w$])", c[m.end():]):
+                continue  # the table that is filled; ON CONFLICT (columns) DO, where DO is a reserved word: neither is a call
             if dot or m.group(0).startswith('"') or name not in PG_GRAMMAR:
                 out.append((name, quals[-1] if quals else "", True))
         elif dot:

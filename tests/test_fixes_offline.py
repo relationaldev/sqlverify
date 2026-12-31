@@ -1684,3 +1684,11 @@ def test_an_operator_is_not_known_by_its_name(name: str, types: dict, told: bool
     assert bool(un._may_be_operators("APP", "TG")) is told
     un.texts[("APP", "TG", "TRIGGER")] = "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT utl_raw.length(x) INTO v FROM dual; END;"
     assert un._may_be_operators("APP", "TG") == []
+
+
+def test_a_table_filled_and_the_columns_of_on_conflict_are_no_calls() -> None:
+    from sqlverify.sources import named_calls
+    for text, calls in (("insert into app.customer(id, a) values (k) on conflict (id) do update set a = 1", []),
+                        ('insert into "customer" (a) select app.customer(2)', ["customer"]), ("insert into x (conflict(1))", ["conflict"]),
+                        ("select 1 from t join u on conflict(a, b) where x", ["conflict"]), ("merge into customer (3)", ["customer"])):
+        assert [n for n, _, _ in named_calls(text, lambda n: n in ("conflict", "customer"), lambda n, row: True)] == calls, text
