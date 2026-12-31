@@ -340,6 +340,12 @@ run it against a server with `standard_conforming_strings` off.
   PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
   added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
   fraction on both sides.
+- **Added 2026-12-30: code that only a few rows of a large table reach is often not reached, and the report does not
+  say so.** A routine gets at most some dozens of calls. In the test three functions read one row of a table with 3,000
+  rows, and three of these rows led to an exception handler (a text that is no number, a division by zero) or to an
+  `IF` on a status. All three handled these rows wrongly on the target: `NO DIFFERENCE`, "Clean for sign-off", exit
+  code 0 (reproduced with 0.4.1 on PostgreSQL 18; seen from Oracle, too). For routines with handlers or rare states,
+  find such rows with a query and call the routine for them by hand on both sides.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
