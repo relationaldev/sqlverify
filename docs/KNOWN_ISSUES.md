@@ -293,6 +293,15 @@ run it against a server with `standard_conforming_strings` off.
   `--compare-effects` the function is left out. Reproduced with 0.4.1. Until the next release, look for views with
   `SELECT owner, trigger_name, table_name, triggering_event FROM all_triggers WHERE trigger_type = 'INSTEAD OF'` where
   the event is not all three, and read the triggers of the tables under them.
+- **Added 2026-12-30: PostgreSQL, with `--compare-effects`, the same: a view with an `INSTEAD OF INSERT` trigger only.**
+  PostgreSQL carries an `UPDATE` or `DELETE` of a simple view out on the table under it. The tool takes the view's
+  trigger for these too, with two consequences, both with exit code 0 and "Clean for sign-off". The table's own triggers
+  run without having been read: in the test, one that writes a row over a second connection left two rows on each side.
+  And what changes in that table is not compared: a function that inserts into the view and then updates row 1 on one
+  side and row 2 on the other ends with `NO DIFFERENCE IN n CALLS`. Reproduced with 0.4.1 on PostgreSQL 17. Until the
+  next release, list such views with `SELECT tgrelid::regclass, tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE
+  (tgtype & 64) <> 0`, and where the event is not all three, read the triggers of the tables under them and test the
+  functions that update or delete through them by hand.
 - **Added 2026-12-30: from Oracle, with `--compare-effects`, a trigger is not tried with an empty text, nor with two
   empty columns at once, and the report does not say so.** Functions are called with an empty text; the statements for a
   trigger do not write one, unless the trigger's text compares with `''`. Three ordinary mistakes therefore end with `NO
