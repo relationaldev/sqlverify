@@ -512,9 +512,11 @@ run it against a server with `standard_conforming_strings` off.
   extension it still belongs to the extension, whatever its new text does. The same trust reaches a function of your own made
   part of one with `ALTER EXTENSION ... ADD FUNCTION`, when a cast calls it. In both cases a routine that uses it was called,
   the function wrote a file on the server, and the run ended "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on
-  PostgreSQL 17; the same functions outside an extension are seen). Before a run look at the functions of extensions that are
-  written in a language you can read: `SELECT p.oid::regprocedure, l.lanname FROM pg_proc p JOIN pg_language l ON l.oid =
-  p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
+  PostgreSQL 17; the same functions outside an extension are seen). The text alone does not show everything: when a
+  parameter of such a function has a `DEFAULT` that calls a function of yours, that one runs too, though the text of the
+  extension's function only returns a number (reproduced in the same way). Before a run look at the functions of extensions that are
+  written in a language you can read: `SELECT p.oid::regprocedure, l.lanname, pg_get_expr(p.proargdefaults, 0) FROM pg_proc p JOIN
+  pg_language l ON l.oid = p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
   IN ('c', 'internal')`, and leave the routines that use those which do more than compute out with `--exclude`.
 - **Added 2026-12-31, safety: PostgreSQL, a function of a schema that is not read, named like a harmless built-in, is not seen
   when it is called with a dot.** With `public.upper(app.t)` beside PostgreSQL's own `upper(text)`, a routine that writes
