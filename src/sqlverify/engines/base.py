@@ -290,8 +290,16 @@ class Engine:
         """One statement in autocommit; the whole result fetched."""
         raise NotImplementedError
 
+    def op(self, symbol: str) -> str:
+        """An operator of the engine's own in a text that runs where the application's names are found too."""
+        return symbol
+
+    def fn(self, name: str) -> str:
+        """The same for a function."""
+        return name
+
     def read(self, sql: str) -> Result:
-        """One read of a view."""
+        """One read of a view, or of rows by a condition that holds literals of the application's types."""
         return self.run(sql)
 
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:

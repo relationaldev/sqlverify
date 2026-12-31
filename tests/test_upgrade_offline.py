@@ -490,8 +490,7 @@ def test_the_source_reads_at_connecting_are_marked_read_only() -> None:
     ep = parse("postgresql://u@h:5432/d", "NO_SUCH_ENV")
     assert ep.read_only_source is False
     src = open(os.path.join(ROOT, "src", "sqlverify", "engines", "postgres.py"), encoding="utf-8").read()
-    assert 'read = self._read_only if getattr(self, "read_only", False) or getattr(ep, "read_only_source", False)' \
-        in src
+    assert "read = self._read_only\n" in src
     run_src = open(os.path.join(ROOT, "src", "sqlverify", "runner.py"), encoding="utf-8").read()
     assert "src_ep.read_only_source = True" in run_src
 

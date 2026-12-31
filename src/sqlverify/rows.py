@@ -202,6 +202,8 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
             log.warning("--copy-rows: the materialized view %s.%s will not be refreshed, since it runs code that must not run: "
                         "%s", sch, mv, why[:300])
     conn.execute("SET session_replication_role = replica")
+    path = tgt.application_path()  # type: ignore[attr-defined]  # a CHECK, a default or a type of the tables runs under it
+    path.__enter__()
     try:
         if plan:
             names = [tgt.qname(tt.schema, tt.name) for _, _, tt, _, _ in plan]
@@ -240,6 +242,7 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
             ts.seconds = time.time() - t0
             log.info("copied table=%s rows=%s seconds=%.1f", m, n, ts.seconds)
     finally:
+        path.__exit__(None, None, None)
         conn.execute("SET session_replication_role = origin")
     for sch, mv in stored:
         if (sch, mv) in kept:

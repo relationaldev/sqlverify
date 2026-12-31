@@ -8,6 +8,7 @@ days). money is read as an exact decimal: under lc_monetary 'C' the server print
 """
 from __future__ import annotations
 
+import contextlib
 import decimal
 import re
 import time
@@ -25,6 +26,8 @@ TEXT_TYPES = ("date", "timestamp", "timestamptz", "time", "timetz", "interval", 
 SYSTEM_SCHEMAS = ("pg_catalog", "information_schema", "pg_toast")
 # the tool's own session settings (plan variants): run as they are, never inside a rolled-back transaction
 _SESSION_STATEMENT = re.compile(r"(?is)^\s*(?:SET|RESET)\s")
+_QUERY = re.compile(r"(?is)^\s*(?:SELECT|WITH)\s")  # the others of the tool (REFRESH, ANALYZE) run code of the application
+TOOL_PATH = "pg_catalog, pg_temp"  # the search_path of the tool's own statements
 READ_ONLY_REFUSED = "ReadOnlySqlTransaction"  # psycopg's name of SQLSTATE 25006 (read_only_sql_transaction)
 
 
@@ -161,6 +164,14 @@ class PostgresEngine(Engine):
                 time.sleep(2)
         else:
             raise ConnectionError("PostgreSQL %s: %s" % (ep.describe(), last))
+        # the path of the application, for its own code (`application_path`); every statement of the tool's own is read
+        # by the server under PostgreSQL's names alone, so that no operator or function of the application is taken in it
+        path = ", ".join(self.quote(s) for s in ep.schemas + ["public"]) if ep.schemas else \
+            str(self.conn.execute("SHOW search_path").fetchone()[0])
+        if not ep.schemas and re.search(r'(?i)(?<![\w"])"?pg_catalog"?(?![\w"])', path):
+            path = "pg_catalog, " + path
+        self._in_app, self.app_path = False, path
+        self.conn.execute("SET search_path = %s" % TOOL_PATH)
         self._type_names: dict = {}  # result column types not known to psycopg, by object identifier (`_type_of`)
         zone = getattr(ep, "time_zone", "UTC") or "UTC"
         # an offset is given as an interval: PostgreSQL reads a text '-05:00' as a POSIX zone, east and west exchanged
@@ -177,12 +188,6 @@ class PostgresEngine(Engine):
                 log.debug("loader %s: %s", tname, e)
         if getattr(self, "read_only", False):
             self.conn.execute("SET default_transaction_read_only = on")
-        # the catalogs are read by their short names: they come first on the path, whatever a role or a database sets,
-        # and the functions that read them are called with their schema, so that none of the application's own is
-        path = ", ".join(self.quote(s) for s in ep.schemas + ["public"]) if ep.schemas else \
-            str(self.conn.execute("SHOW search_path").fetchone()[0])
-        if ep.schemas or re.search(r'(?i)(?<![\w"])"?pg_catalog"?(?![\w"])', path):
-            self.conn.execute("SET search_path = %s" % (path if ep.schemas else "pg_catalog, " + path))
         if not hasattr(self, "changed"):
             self.changed = self._changed()
         if self.changed:
@@ -190,8 +195,7 @@ class PostgresEngine(Engine):
         # the two reads at connecting: on a source of upgrade mode (ep.read_only_source, set before connecting, or a
         # session made read only), and on its target without the door (ep.read_only_target), inside a transaction
         # declared READ ONLY and rolled back, as every other statement
-        read = self._read_only if getattr(self, "read_only", False) or getattr(ep, "read_only_source", False) or \
-            getattr(ep, "read_only_target", False) else self.run
+        read = self._read_only
         rz = read("SELECT pg_catalog.current_setting('TimeZone'), (SELECT reset_val FROM pg_settings WHERE "
                   "name = 'TimeZone')")
         if rz.ok and rz.rows:
@@ -267,14 +271,58 @@ class PostgresEngine(Engine):
             self.conn = None
 
     # ---- running
-    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None) -> Result:
+    @contextlib.contextmanager
+    def application_path(self) -> Iterator[None]:
+        """What runs inside is of the application: under its search_path, which is taken back behind it. A text of the
+        tool that runs here names its operators and functions with their schema (`op`, `fn`)."""
+        if self._in_app:
+            yield
+            return
+        self._set_path(True)
+        try:
+            yield
+        finally:
+            self._set_path(False)
+
+    _in_app, app_path = False, '"$user", public'
+
+    def _path_sql(self, app: bool) -> str:
+        from psycopg import pq
+        alone = self.conn.autocommit and self.conn.info.transaction_status == pq.TransactionStatus.IDLE
+        return "SET %ssearch_path = %s" % ("" if alone else "LOCAL ", self.app_path if app else TOOL_PATH)
+
+    def _set_path(self, app: bool) -> None:
+        from psycopg import pq
+        self._in_app = app
+        if self.conn is None or self.conn.closed or self.conn.info.transaction_status == pq.TransactionStatus.INERROR:
+            return  # the rollback that must follow gives the path of before it back
+        self.conn.execute(self._path_sql(app))
+
+    def op(self, symbol: str) -> str:
+        return "OPERATOR(pg_catalog.%s)" % symbol
+
+    def fn(self, name: str) -> str:
+        return "pg_catalog.%s" % name
+
+    def _own(self, sql: str) -> str:
+        """A query of the tool's own, in the transaction in force: the server reads its names under PostgreSQL's alone
+        (DECLARE) and runs it under the application's path (FETCH), which decides only how it writes the names of the
+        application in what it returns, and what a view of the application calls."""
+        return ("SET LOCAL search_path = %s; SET LOCAL cursor_tuple_fraction = 1; DECLARE sqlverify_own NO SCROLL CURSOR FOR %s\n; "
+                "SET LOCAL cursor_tuple_fraction = DEFAULT; SET LOCAL search_path = %s; FETCH ALL FROM sqlverify_own; "
+                "CLOSE sqlverify_own; SET LOCAL search_path = %s" % (
+                    TOOL_PATH, sql, self.app_path, self.app_path if self._in_app else TOOL_PATH))
+
+    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None, own: bool = False) -> Result:
         """One statement. With max_rows (`run_rows_rolled_back`, inside a transaction): read through a cursor of the
         server, in batches, at most max_rows held (`fetch_bounded`), the fetches held to deadline by the wall clock;
         each fetch is held to the statement time limit in force too."""
         try:
             if max_rows is not None:
                 return self._execute_bounded(sql, max_rows, deadline)
-            cur = self.conn.execute(sql)
+            cur = self.conn.execute(self._own(sql) if own else sql)
+            while own and cur.description is None and cur.nextset():
+                pass
             if cur.description is None:
                 return Result()
             cols = [(d.name, self._type_of(d)) for d in cur.description]
@@ -333,10 +381,16 @@ class PostgresEngine(Engine):
             FROM pg_type t JOIN pg_type b ON b.oid = CASE WHEN t.typcategory = 'A' AND t.typelem <> 0
                                                           THEN t.typelem ELSE t.oid END
             JOIN pg_namespace n ON n.oid = b.typnamespace WHERE t.oid = %d""" % oid
+        app = self._in_app
         try:
             with self.conn.transaction():  # a savepoint inside the call's transaction: a failure here leaves it open
+                if app:
+                    self._set_path(False)
                 row = self.conn.execute(sql).fetchone()
+                if app:
+                    self._set_path(True)
         except Exception as e:  # the read failed: named as a type not read, never by its identifier
+            self._in_app = app
             log.debug("type %d: %s", oid, e)
             return "a type whose name could not be read"
         if row is None:
@@ -347,17 +401,24 @@ class PostgresEngine(Engine):
         return name
 
     def run(self, sql: str) -> Result:
-        if getattr(self, "read_only", False) and not _SESSION_STATEMENT.match(sql) and not self._in_transaction():
-            r = self._read_only(sql)
-            if r.limit.startswith("connection lost"):
-                if self.conn.closed or self.conn.broken:
-                    self.open()
-                r = self._read_only(sql)
-            return r
-        r = self._execute(sql)
+        """A query of the tool's own (`_own`), a statement of the session (SET, RESET), or another (REFRESH, ANALYZE), which
+        runs under the application's path."""
+        own = bool(_QUERY.match(sql))
+        if self._in_transaction():
+            return self._execute(sql, own=own)
+
+        def once() -> Result:
+            if own or getattr(self, "read_only", False) and not _SESSION_STATEMENT.match(sql):
+                return self._read_only(sql, own=own)
+            if _SESSION_STATEMENT.match(sql):
+                return self._execute(sql)
+            with self.application_path():
+                return self._execute(sql)
+        r = once()
         if r.limit.startswith("connection lost"):
-            self.open()
-            r = self._execute(sql)
+            if self.conn is None or self.conn.closed or self.conn.broken:
+                self.open()
+            r = once()
         return r
 
     def _in_transaction(self) -> bool:
@@ -370,21 +431,27 @@ class PostgresEngine(Engine):
     def read(self, sql: str) -> Result:
         """One read of a view: as `run`, in a transaction that is rolled back on every side, so that what a function
         the view calls writes does not stay."""
-        if getattr(self, "read_only", False) or self._in_transaction():
-            return self.run(sql)
-        return self._read_only(sql, False)
+        if self._in_transaction():
+            with self.application_path():
+                return self._execute(sql)
+        r = self._read_only(sql, getattr(self, "read_only", False), own=False)
+        return self._read_only(sql, True, own=False) if getattr(self, "read_only", False) and r.limit.startswith("connection lost") else r
 
-    def _read_only(self, sql: str, declared: bool = True) -> Result:
+    def _read_only(self, sql: str, declared: bool = True, own: bool = True) -> Result:
         """One statement in a transaction declared READ ONLY (not with declared False), rolled back whatever
-        happened."""
+        happened: the tool's own (`_own`), or with own False one of the application, under its path."""
         if self.conn.closed or self.conn.broken:
             self.open()
         self.conn.autocommit = False
         try:
             r = self._execute("SET TRANSACTION READ ONLY") if declared else Result()
-            if r.ok:
+            if r.ok and own:
+                r = self._execute(sql, own=True)
+            elif r.ok:
+                self._set_path(True)
                 r = self._execute(sql)
         finally:
+            self._in_app = False  # the rollback gives the tool's path back
             try:
                 self.conn.rollback()
                 self.conn.autocommit = True
@@ -401,9 +468,11 @@ class PostgresEngine(Engine):
         try:
             if getattr(self, "read_only", False):
                 self.conn.execute("SET TRANSACTION READ ONLY")  # declared on the transaction itself
-            self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
+            self.conn.execute("SET LOCAL statement_timeout = '%ds'; %s" % (timeout_s, self._path_sql(True)))
+            self._in_app = True
             r = self._execute(sql, max_rows, time.time() + timeout_s if max_rows is not None else None)
         finally:
+            self._in_app = False  # the rollback gives the tool's path back
             self.limit_in_force_s = None
             try:
                 self.conn.rollback()
@@ -426,7 +495,7 @@ class PostgresEngine(Engine):
         with self.conn.transaction():
             if ro:
                 self.conn.execute("SET TRANSACTION READ ONLY")
-            with self.conn.cursor(name="sqlverify_stream") as cur:
+            with self.application_path(), self.conn.cursor(name="sqlverify_stream") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 types = None
@@ -442,7 +511,7 @@ class PostgresEngine(Engine):
         with self.conn.transaction():
             if ro:
                 self.conn.execute("SET TRANSACTION READ ONLY")
-            with self.conn.cursor(name="sqlverify_raw") as cur:
+            with self.application_path(), self.conn.cursor(name="sqlverify_raw") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 for row in cur:
@@ -629,7 +698,8 @@ class PostgresEngine(Engine):
         """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
         by name, those of PostgreSQL and of an extension whose every overload is declared to change nothing (IMMUTABLE
         or STABLE), and the foreign tables of the database."""
-        r = self.run("""SELECT p.proname, n.nspname, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v'),
+        r = self.run("""SELECT p.proname, CASE WHEN n.nspname = 'pg_catalog' AND e.oid IS NULL AND p.oid::int8 >= %d THEN %s ELSE
+            n.nspname::text END, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v'),
             pg_catalog.max(CASE WHEN p.pronargs = 0 OR p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int > 1 THEN ''
               WHEN EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype IN ('c', 'd', 'p')) THEN 'row'
               ELSE 'value' END), pg_catalog.bool_or(EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype
@@ -1123,10 +1193,14 @@ class PostgresEngine(Engine):
         """One statement after a savepoint: when it fails, the transaction is rolled back to the savepoint and stays
         open (the failed statement's own work undone, as on Oracle). With max_rows, at most that many rows are held
         (`_execute`)."""
-        self.conn.execute("SAVEPOINT sqlverify_call")
+        self.conn.execute("SAVEPOINT sqlverify_call; " + self._path_sql(True))
+        self._in_app = True
         r = self._execute(sql, max_rows)
         if r.error and not (self.conn.closed or self.conn.broken):
             self.conn.execute("ROLLBACK TO SAVEPOINT sqlverify_call")
+            self._in_app = False
+        else:
+            self._set_path(False)
         return r
 
     def effects_rollback(self) -> None:
@@ -1193,7 +1267,8 @@ class PostgresEngine(Engine):
                     out[key] = {"columns": [], "rows": [], "note": "the cursor was not opened"}
                     continue
                 # at most MAX_CALL_ROWS + 1 rows are asked for (never FETCH ALL): more is "more than N rows"
-                f = self._execute("FETCH %d FROM %s" % (MAX_CALL_ROWS + 1, self.quote(str(v))))
+                with self.application_path():  # the application's code runs while its cursor is fetched
+                    f = self._execute("FETCH %d FROM %s" % (MAX_CALL_ROWS + 1, self.quote(str(v))))
                 if f.ok and len(f.rows) > MAX_CALL_ROWS:
                     out[key] = {"columns": f.columns, "rows": [], "too_many": MAX_CALL_ROWS}
                     self._execute("CLOSE %s" % self.quote(str(v)))

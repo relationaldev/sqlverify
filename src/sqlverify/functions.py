@@ -647,7 +647,8 @@ def _distinct_first(eng: Engine, inner: str, n: int, hashed: list[str] | None = 
     if eng.engine == "mssql":
         order = ("CHECKSUM(%s), " % ", ".join(hashed)) if hashed else ""
         return "SELECT DISTINCT TOP %d * FROM (%s) q ORDER BY %s%s" % (MAX_DATA, inner, order, pos)
-    order = ("md5(concat_ws('|', %s)), " % ", ".join("(%s)::text" % h for h in hashed)) if hashed else ""
+    order = ("%s(%s('|', %s)), " % (eng.fn("md5"), eng.fn("concat_ws"), ", ".join("(%s)::%s" % (h, eng.fn("text")) for h in hashed))
+             ) if hashed else ""
     nulls = ", ".join("%d NULLS LAST" % (i + 1) for i in range(n)) if not hashed else pos
     if hashed:
         return "SELECT * FROM (SELECT DISTINCT * FROM (%s) q) q2 ORDER BY %s%s LIMIT %d" % (inner, order, pos,
@@ -1049,7 +1050,7 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
         if i in matched:
             t, c = matched[i]
             tab = scat.tables[t]
-            rr, _ = rd.rows("SELECT MIN(%s), MAX(%s) FROM %s" % (src.quote(c), src.quote(c),
+            rr, _ = rd.rows("SELECT %s(%s), %s(%s) FROM %s" % (src.fn("MIN"), src.quote(c), src.fn("MAX"), src.quote(c),
                                                                 src.qname(tab.schema, tab.name)))
             if rr and rr[0][0] is not None:
                 extra_dates[i] = list(rr[0])
@@ -1301,8 +1302,8 @@ def _enum_labels(rd: Reader, type_name: str, cache: dict) -> list[str]:
     got = cache.setdefault("enum_labels", {})
     if type_name not in got:
         lit = "'%s'" % type_name.replace("'", "''")
-        rows, _ = rd.rows("SELECT e.enumlabel FROM pg_catalog.pg_enum e WHERE e.enumtypid = CAST(%s AS "
-                          "pg_catalog.regtype) ORDER BY e.enumsortorder" % lit)
+        rows, _ = rd.rows("SELECT e.enumlabel FROM pg_catalog.pg_enum e WHERE e.enumtypid %s CAST(%s AS "
+                          "pg_catalog.regtype) ORDER BY e.enumsortorder" % (rd.eng.op("="), lit))
         got[type_name] = [r[0] for r in rows or []]
     return got[type_name]
 
@@ -1655,7 +1656,7 @@ def _name_match(src: Engine, rd: Reader, scat: Catalog, params: list, cols: dict
     tabs = {t for cs in cand for t, _ in cs}
     for t in sorted(tabs):
         if t not in rowcount:
-            rr, _ = rd.rows("SELECT COUNT(*) FROM %s" % src.qname(scat.tables[t].schema, scat.tables[t].name))
+            rr, _ = rd.rows("SELECT %s(*) FROM %s" % (src.fn("COUNT"), src.qname(scat.tables[t].schema, scat.tables[t].name)))
             v = rr[0][0] if rr else 0
             rowcount[t] = int(v["dec"]) if isinstance(v, dict) else int(v or 0)
     score: collections.Counter = collections.Counter()
@@ -1713,7 +1714,7 @@ def _all_dates_minmax(src: Engine, rd: Reader, scat: Catalog, cols: dict) -> lis
         if not dc:
             continue
         tab = scat.tables[t]
-        rows, _ = rd.rows("SELECT %s FROM %s" % (", ".join("MIN(%s), MAX(%s)" % (src.quote(c), src.quote(c))
+        rows, _ = rd.rows("SELECT %s FROM %s" % (", ".join("%s(%s), %s(%s)" % (src.fn("MIN"), src.quote(c), src.fn("MAX"), src.quote(c))
                                                           for c in dc), src.qname(tab.schema, tab.name)))
         if not rows:
             continue

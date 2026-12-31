@@ -630,8 +630,8 @@ def _where(eng: Engine, cols: list, values: list) -> str:
     parts = []
     for c, v in zip(cols, values):
         q = eng.quote(c.name)
-        parts.append("%s IS NULL" % q if v is None else "%s = %s" % (q, eng.literal(v, Param(c.name, c.type))))
-    return " AND ".join(parts) or "1 = 1"
+        parts.append("%s IS NULL" % q if v is None else "%s %s %s" % (q, eng.op("="), eng.literal(v, Param(c.name, c.type))))
+    return " AND ".join(parts) or "1 %s 1" % eng.op("=")
 
 
 def _show(v: Any) -> str:
@@ -736,7 +736,7 @@ def several_rows(src: Engine, tgt: Engine, sq: str, tq: str, sf: Any, by_name: d
                 if not r.ok or not r.rows:
                     continue
                 vals = list(r.rows[0])
-                rr = src.run("SELECT %s FROM %s WHERE %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (
+                rr = src.read("SELECT %s FROM %s WHERE %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (
                     q, sq, _where(src, [by_name[k][0] for k in rest], vals)))
             else:
                 vals, rr = [], src.run("SELECT %s FROM %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (q, sq))
@@ -750,15 +750,16 @@ def several_rows(src: Engine, tgt: Engine, sq: str, tq: str, sf: Any, by_name: d
             col = [by_name[k][which] for k in rest]
             parts = [_where(eng, col, vals)] if rest else []
             c_ = by_name[n][which]
-            parts.append("%s IN (%s)" % (eng.quote(c_.name), ", ".join(eng.literal(x, Param(c_.name, c_.type))
-                                                                       for x in pair_)))
+            lits, eq = [eng.literal(x, Param(c_.name, c_.type)) for x in pair_], eng.op("=")
+            parts.append("%s IN (%s)" % (eng.quote(c_.name), ", ".join(lits)) if eq == "=" else "(%s)" % " OR ".join(
+                "%s %s %s" % (eng.quote(c_.name), eq, x) for x in lits))
             return " AND ".join(parts)
         out.append(Statement("k1", KEY_SHIFT, "UPDATE: %s + 1 over the two rows %s%s (key %s)" % (
             n, " and ".join(_show(x) for x in pair_), (" with %s" % ", ".join("%s = %s" % (k, _show(v)) for k, v in
                                                                              zip(rest, vals))) if rest else "",
             ", ".join(key)),
-            "UPDATE %s SET %s = %s + 1 WHERE %s" % (sq, q, q, where(src, 0)),
-            "UPDATE %s SET %s = %s + 1 WHERE %s" % (tq, tgt.quote(tn.name), tgt.quote(tn.name), where(tgt, 1))))
+            "UPDATE %s SET %s = %s %s 1 WHERE %s" % (sq, q, q, src.op("+"), where(src, 0)),
+            "UPDATE %s SET %s = %s %s 1 WHERE %s" % (tq, tgt.quote(tn.name), tgt.quote(tn.name), tgt.op("+"), where(tgt, 1))))
         break
     return out
 
@@ -828,9 +829,9 @@ def statements(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, e: Entry,
             if w is None:
                 break
             cur = rows[0][idx[c]]
-            cond = "%s IS NOT NULL" % src.quote(sc.name) if cur is None else "%s <> %s" % (
-                src.quote(sc.name), src.literal(cur, Param(sc.name, sc.type)))
-            rr = src.run("SELECT %s FROM %s WHERE %s ORDER BY 1 FETCH FIRST 1 ROWS ONLY" % (src.quote(sc.name), sq,
+            cond = "%s IS NOT NULL" % src.quote(sc.name) if cur is None else "%s %s %s" % (
+                src.quote(sc.name), src.op("<>"), src.literal(cur, Param(sc.name, sc.type)))
+            rr = src.read("SELECT %s FROM %s WHERE %s ORDER BY 1 FETCH FIRST 1 ROWS ONLY" % (src.quote(sc.name), sq,
                                                                                           cond))
             if not rr.ok or not rr.rows or not _literal_ok(sc, tc, src.engine, tgt.engine, rr.rows[0][0]):
                 notes.append("column %s: no other value in the column that can be written as a literal; not updated "

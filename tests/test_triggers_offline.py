@@ -147,6 +147,7 @@ class FakeSource:
     def __init__(self, rows: list, others: dict, maxes: dict):
         self.rows, self.others, self.maxes = rows, others, maxes
         self.ora = OracleEngine.__new__(OracleEngine)
+        self.op, self.fn, self.read = self.ora.op, self.ora.fn, lambda sql: self.run(sql)
 
     def quote(self, n: str) -> str:
         return self.ora.quote(n)
@@ -235,11 +236,12 @@ def test_update_statements_over_several_rows_and_a_key_shifted_by_one() -> None:
     m, k = by["m1"], by["k1"]
     assert m.kind == triggers.SEVERAL_ROWS and k.kind == triggers.KEY_SHIFT
     assert m.source_sql == 'UPDATE "APP"."ACC" SET "BAL" = 9 WHERE ("ID" = 1) OR ("ID" = 2) OR ("ID" = 3)'
-    assert m.target_sql.startswith('UPDATE "app"."acc" SET "bal" = CAST(\'9\' AS numeric) WHERE ("id" = ')
+    assert m.target_sql.startswith('UPDATE "app"."acc" SET "bal" = CAST(\'9\' AS numeric) WHERE ("id" OPERATOR(pg_catalog.=) ')
     assert m.label == "UPDATE: bal set to 9 in the 3 sampled rows at once"
     assert k.source_sql == 'UPDATE "APP"."ACC" SET "ID" = "ID" + 1 WHERE "ID" IN (1, 2)'
-    assert k.target_sql == 'UPDATE "app"."acc" SET "id" = "id" + 1 WHERE "id" IN (CAST(\'1\' AS numeric), ' \
-                           'CAST(\'2\' AS numeric))'
+    eq = "OPERATOR(pg_catalog.=)"  # no operator of the application's own is taken in a statement of the tool
+    assert k.target_sql == 'UPDATE "app"."acc" SET "id" = "id" OPERATOR(pg_catalog.+) 1 WHERE ("id" %s CAST(\'1\' AS numeric) ' \
+                           'OR "id" %s CAST(\'2\' AS numeric))' % (eq, eq)
     assert k.label == "UPDATE: id + 1 over the two rows 1 and 2 (key id)"
     assert any('WHERE EXISTS (SELECT 1 FROM "APP"."ACC" b WHERE b."ID" = a."ID" + 1)' in q for q in src.seen)
     # within the limits, in turns over the kinds of statement

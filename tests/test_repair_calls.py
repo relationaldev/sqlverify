@@ -147,6 +147,8 @@ class DateStub(Stub):
     """Reads of the earliest and latest value of date columns return a date of year 1 (the data of the estate in
     which a calendar difference showed)."""
 
+    op = fn = staticmethod(lambda name: name)
+
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
         if sql.startswith("SELECT MIN("):
             return Result([("a", "date"), ("b", "date")], [["TS:0001-03-02 00:00:00", "TS:2022-01-25 00:00:00"]])
