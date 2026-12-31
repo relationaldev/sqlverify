@@ -234,12 +234,26 @@ code that acts beyond the call:
   application that writes a second table; the triggers of that table run without having been read. The same holds
   for a partition in a schema that the URL does not name, when the partition has a trigger of its own (usual with
   partitions made by an extension).
+- PostgreSQL, with `--compare-effects`, what a foreign key passes on (added 2026-12-31; each reproduced with 0.4.1 on
+  PostgreSQL 17, "Clean for sign-off", exit code 0). A `DELETE` that sets the key of a second table to NULL
+  (`ON DELETE SET NULL`) is an `UPDATE` there, and an `INSERT ... ON CONFLICT DO UPDATE` can change a key too; the tool
+  follows them as `DELETE` and as `INSERT`. If a third table, in a schema that the URL does not name, hangs on that key with
+  `ON UPDATE CASCADE`, its trigger ran without having been read. An operator of the application's own that a foreign key
+  uses for its comparison is not seen either; its function ran.
+- PostgreSQL, objects of the application inside `pg_catalog` (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 17,
+  "Clean for sign-off", exit code 0): a function there with the name of a built-in and other argument types
+  (`pg_catalog.lower(integer)`), or a view there, is taken for PostgreSQL's own, and a routine that uses it is called. Only
+  a superuser can create such a function, and for a view the setting `allow_system_table_mods` too. To look for them:
+  `SELECT oid::regprocedure FROM pg_proc WHERE oid >= 16384 AND pronamespace = 'pg_catalog'::regnamespace` and
+  `SELECT oid::regclass FROM pg_class WHERE oid >= 16384 AND relnamespace = 'pg_catalog'::regnamespace`; objects of an
+  extension can be among the answers.
 - PostgreSQL, with `--copy-rows`, code of the target that runs because rows are copied (added 2026-12-31; reproduced with
   0.4.1 on PostgreSQL 17, "Clean for sign-off", exit code 0): a trigger set to `ENABLE REPLICA` fires for every copied row;
   the `ANALYZE` behind the copy computes a `CREATE STATISTICS` on an expression that calls a function of the
   application; and the refresh of a materialized view runs a function that writes, whose rows and whose table's triggers no
   rollback takes back. No routine names this code, and the report does not say that it ran. Before `--copy-rows` look for
-  `tgenabled = 'R'` in `pg_trigger`.
+  `tgenabled = 'R'` in `pg_trigger`. An event trigger on `ddl_command_end` runs too when the copy refreshes a materialized
+  view (reproduced in the same way): look into `pg_event_trigger`.
 - Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
   select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
   `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
@@ -396,7 +410,9 @@ run it against a server with `standard_conforming_strings` off.
   `point`, ranges, domains and composite types. Unless a column with the parameter's name holds values, a function that
   differs for every value but `NULL` is reported as `NO DIFFERENCE IN 1 CALLS` (reproduced with 0.4.1 on PostgreSQL 18;
   for `bit` and `point` even with such a column). In `report.json` look for routines whose `outcomes` hold one call
-  besides `not_fit`, and call them by hand with values.
+  besides `not_fit`, and call them by hand with values. For `interval` the tool has values, but a constant of the
+  function's own text (`p = '3 days 4 hours'`) is not among them, and the report does not name it: a wrong port was "Clean for
+  sign-off", exit code 0 (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 17).
 - **Added 2026-12-30: a fraction of a second is never tried unless the data holds one, and the report does not say so.**
   Every value that the tool makes for a `timestamp` or `timestamptz` parameter is a whole second. A function that keeps
   the fraction on one side and cuts or rounds it on the other is reported with no difference (reproduced with 0.4.1 on
