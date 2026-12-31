@@ -325,8 +325,9 @@ run it against a server with `standard_conforming_strings` off.
   `relforcerowsecurity` is off).
 - **Added 2026-12-30: `NaN` and `Infinity` are never tried as arguments, and the report does not say so.** A function that
   answers differently only for `NaN` (`double precision` and `numeric`) or only for `Infinity` (`double precision`) is
-  reported with no difference (reproduced with 0.4.1 on PostgreSQL 18). Where such values can reach a function, call it
-  with them by hand on both sides.
+  reported with no difference, also when a table of the application holds these values in a column of the same type
+  (both reproduced with 0.4.1 on PostgreSQL 18). Where such values can reach a function, call it with them by hand on
+  both sides.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
