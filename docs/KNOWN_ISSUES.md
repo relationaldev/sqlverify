@@ -222,6 +222,12 @@ code that acts beyond the call:
   application that writes a second table; the triggers of that table run without having been read. The same holds
   for a partition in a schema that the URL does not name, when the partition has a trigger of its own (usual with
   partitions made by an extension).
+- PostgreSQL, with `--copy-rows`, code of the target that runs because rows are copied (added 2026-12-31; reproduced with
+  0.4.1 on PostgreSQL 17, "Clean for sign-off", exit code 0): a trigger set to `ENABLE REPLICA` fires for every copied row;
+  the `ANALYZE` behind the copy computes a `CREATE STATISTICS` on an expression that calls a function of the
+  application; and the refresh of a materialized view runs a function that writes, whose rows and whose table's triggers no
+  rollback takes back. No routine names this code, and the report does not say that it ran. Before `--copy-rows` look for
+  `tgenabled = 'R'` in `pg_trigger`.
 - Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
   select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
   `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
