@@ -465,6 +465,13 @@ run it against a server with `standard_conforming_strings` off.
   written in a language you can read: `SELECT p.oid::regprocedure, l.lanname FROM pg_proc p JOIN pg_language l ON l.oid =
   p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
   IN ('c', 'internal')`, and leave the routines that use those which do more than compute out with `--exclude`.
+- **Added 2026-12-31, safety: PostgreSQL, a function of a schema that is not read, named like a harmless built-in, is not seen
+  when it is called with a dot.** With `public.upper(app.t)` beside PostgreSQL's own `upper(text)`, a routine that writes
+  `upper(x)` is left out, but one that writes `(x).upper` was called, the function wrote a file on the server, and the run
+  ended "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 17). Name the schemas of all your functions
+  in the URL (`?schema=app,public`), or look for such functions: `SELECT p.oid::regprocedure FROM pg_proc p WHERE
+  p.pronamespace <> 'pg_catalog'::regnamespace AND EXISTS (SELECT 1 FROM pg_proc b WHERE b.pronamespace =
+  'pg_catalog'::regnamespace AND b.proname = p.proname)`, and leave the routines that call them out.
 - **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
   COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
   such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
