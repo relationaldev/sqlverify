@@ -259,8 +259,8 @@ def test_each_engine_has_its_own_words(name: str) -> None:
     unit = "FUNCTION %s RETURN NUMBER IS BEGIN COMMIT; RETURN 1; END;" % name
     for call in ("x := %s(p)", "x := %s", "x := %s.nxt(p)", "x := app.%s"):
         assert closure({"f": "BEGIN %s; END;" % (call % name), name: unit}, "oracle")["f"], call
-    if name not in ("limit", "offset", "do", "true", "analyze", "some"):
-        assert closure({"f": "BEGIN x := %s(p); END" % name, name: "BEGIN INSERT INTO l VALUES (1); END"}, "postgres")["f"] == []
+    # with plain arguments PostgreSQL calls an own substring; a word that is grammar in one version is none in another
+    assert closure({"f": "BEGIN x := %s(p); END" % name, name: "BEGIN INSERT INTO l VALUES (1); END"}, "postgres")["f"]
 
 
 def test_the_words_of_the_grammar_are_still_no_calls() -> None:

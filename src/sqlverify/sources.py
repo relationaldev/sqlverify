@@ -380,21 +380,6 @@ def not_read_unit(fn: object, read: Iterable[str] = (), users: Iterable[str] = (
 
 # ---------------------------------------------------------------- which units a text calls
 
-# PostgreSQL's reserved keywords and the keywords that cannot name a function (pg_get_keywords(), categories R and C,
-# PostgreSQL 18): written unquoted before "(", they are its grammar (IN (...), VALUES (...), EXISTS (...),
-# COALESCE(...)), never a call of an application routine
-PG_GRAMMAR = frozenset((
-    "all analyse analyze and any array as asc asymmetric both case cast check collate column constraint create "
-    "current_catalog current_date current_role current_time current_timestamp current_user default deferrable desc "
-    "distinct do else end except false fetch for foreign from grant group having in initially intersect into lateral "
-    "leading limit localtime localtimestamp not null offset on only or order placing primary references returning "
-    "select session_user some symmetric system_user table then to trailing true union unique user using variadic "
-    "when where window with "
-    "between bigint bit boolean char character coalesce dec decimal exists extract float greatest grouping inout int "
-    "integer interval json json_array json_arrayagg json_exists json_object json_objectagg json_query json_scalar "
-    "json_serialize json_table json_value least merge_action national nchar none normalize nullif numeric out overlay "
-    "position precision real row setof smallint substring time timestamp treat trim values varchar xmlattributes "
-    "xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable").split())
 # Oracle's reserved words of SQL and PL/SQL: none can name an object unless it is quoted
 ORA_GRAMMAR = frozenset((
     "access add all alter and any as asc at audit begin between by case char check cluster clusters colauth column "
@@ -425,7 +410,7 @@ DB2_GRAMMAR = frozenset((
     "all and any as between by case cast char check column create decimal delete distinct else exists for from group "
     "having in index insert integer into key not null on or order partition select set some table then union unique "
     "update using values varchar when where with").split())
-GRAMMAR = {"postgres": PG_GRAMMAR, "oracle": ORA_GRAMMAR, "mssql": MSSQL_GRAMMAR, "db2": DB2_GRAMMAR}
+GRAMMAR = {"oracle": ORA_GRAMMAR, "mssql": MSSQL_GRAMMAR, "db2": DB2_GRAMMAR}
 # the words a statement or a clause begins with: written without "(" after them (DELETE FROM, CREATE TABLE, INSERT
 # INTO, UPDATE x SET), or before a "(" of the grammar (VALUES (, IN (, EXISTS (), they are never a call of a routine of
 # that name. Each engine has its own (`GRAMMAR`): NORMALIZE or LIMIT may name a routine on Oracle, not on PostgreSQL
@@ -485,9 +470,10 @@ def _behind_function(c: str, alias: str) -> bool:
 
 def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool], bool]) -> list[tuple[str, str, bool]]:
     """Where a PostgreSQL text (cleaned) may call a routine whose name `held` takes: [(name, the name before its dot,
-    whether a "(" follows)]. Every such name before a "(" counts, whatever stands around it, but for a word that can
-    name no function unquoted (PG_GRAMMAR), INSERT INTO name ( and ON CONFLICT (columns) DO. Without a "(" PostgreSQL calls a function only as a field, x.name for name(x):
-    that counts where field(name, whether x is a row for sure) says so, and a name behind FUNCTION, PROCEDURE, ROUTINE or
+    whether a "(" follows)]. Every such name before a "(" counts, whatever stands around it, also a word of the grammar (with
+    plain arguments SUBSTRING and OVERLAY are the function of that name on the search path, and a version of PostgreSQL may
+    not know a word yet), but for INSERT INTO name ( and ON CONFLICT (columns) DO. Without a "(" PostgreSQL calls a function
+    only as a field, x.name for name(x): that counts where field(name, whether x is a row for sure) says so, and a name behind FUNCTION, PROCEDURE, ROUTINE or
     AGGREGATE. A name before a dot is that of a schema, a table or a value."""
     out = []
     for m in _PG_WORD.finditer(c):
@@ -502,8 +488,7 @@ def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool]
             if re.search(r"(?<![\w$\"])insert\s+into\s+$", before) or name == "conflict" and not dot and re.search(
                     r"(?<![\w$])on\s+$", before) and re.match(r"\s*\([\w\s,]*\)\s*do(?![\w$])", c[m.end():]):
                 continue  # the table that is filled; ON CONFLICT (columns) DO, where DO is a reserved word: neither is a call
-            if dot or m.group(0).startswith('"') or name not in PG_GRAMMAR:
-                out.append((name, quals[-1] if quals else "", True))
+            out.append((name, quals[-1] if quals else "", True))
         elif dot:
             x = quals[0] if len(quals) == 1 and not q.group(1) else ""
             # the alias of a function or of a word such as CURRENT_DATE may stand for a value that is no row
@@ -550,9 +535,7 @@ class Units:
     overloads together); when two schemas read hold routines of the same name, each is keyed `schema.name`, so that
     the two are never taken for one another. A text calls a unit (`calls`):
       - PostgreSQL: where the unit's name stands in call position, followed by "(" (qualified with the unit's schema
-        or not), and is not a word of the grammar there: a reserved keyword or one that cannot name a function
-        written unquoted (PG_GRAMMAR), a name the statement creates, drops or fills, a cast, an alias's columns
-        (`_PG_NOT_CALL_BEFORE`), a clause such as FILTER ( or ON CONFLICT ( (`_PG_CLAUSE`). A routine called in
+        or not), but for the table that an INSERT fills and ON CONFLICT ( (`named_calls`). A routine called in
         attribute notation (x.f for f(x), a routine of one parameter of a composite type) counts too. An unqualified
         name that two schemas hold reaches the routines of the schemas of its search path (the routine's own SET
         search_path, else the schemas read and public, as the tool's session has it) that hold it, else all of them;

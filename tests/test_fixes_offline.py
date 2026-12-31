@@ -1391,7 +1391,7 @@ def test_a_name_behind_its_schema_is_no_word_of_the_grammar() -> None:
                  **{"n_" + w: "begin return %s(a from b); end" % w for w in words[:9]}})
     got = sources.closure(cat, "postgres")
     assert [w for w in words if not got["f_" + w] or not got["o_" + w]] == []
-    assert [w for w in words[:9] if got["n_" + w]] == []
+    assert [w for w in words[:9] if not got["n_" + w]] == []  # nor without it, where a function has that name
 
 
 @pytest.mark.parametrize("name,ext", [("uuid_generate_v4", "uuid-ossp"), ("uuid_generate_v1", "uuid-ossp"),

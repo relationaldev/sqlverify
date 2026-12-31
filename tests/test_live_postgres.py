@@ -636,11 +636,9 @@ def test_copy_rows_writes_no_table_and_refreshes_no_view_that_runs_what_is_not_r
 
 
 def test_the_words_of_the_grammar_are_those_of_the_server(pg):
-    from sqlverify import pg_builtins, sources
-    words = {w: c for w, c in pg.run("SELECT word, catcode FROM pg_get_keywords()").rows}
-    assert set(words) <= pg_builtins.KEYWORDS, sorted(set(words) - pg_builtins.KEYWORDS)
-    no_function = {w for w, c in words.items() if c in ("R", "C")}
-    assert no_function <= sources.PG_GRAMMAR, sorted(no_function - sources.PG_GRAMMAR)
+    from sqlverify import pg_builtins
+    words = {w for (w,) in pg.run("SELECT word FROM pg_get_keywords()").rows}
+    assert words <= pg_builtins.KEYWORDS, sorted(words - pg_builtins.KEYWORDS)
 
 
 def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_path, capsys):
@@ -930,3 +928,24 @@ def test_an_ordinary_database_is_compared_as_before(pg, tmp_path, world):
     assert set(world["called"]) <= called, {n: left.get(n) for n in set(world["called"]) - called}
     assert code == 0 and res["signoff"]["clean"], res["signoff"]["why_not_clean"]
     assert moved == [[[False]], [[False]]]
+
+
+def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other, tmp_path):
+    """substring(x) with plain arguments is the application's function of that name; an operator over pg_input_is_valid runs
+    the check of the domain that a text names (PostgreSQL 16 and later). Built-in substring next to them stays compared."""
+    checks = bool(pg.run("SELECT 1 FROM pg_proc WHERE proname = 'pg_input_is_valid'").rows)
+    for eng in (pg, other):
+        for st in ["CREATE TYPE sqlverify_t.my AS (a int)", _FN % ("act() RETURNS int", "NOTIFY sv; RETURN 1;"),
+                   "CREATE FUNCTION sqlverify_t.substring(sqlverify_t.my) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_t.act()'",
+                   "CREATE FUNCTION sqlverify_t.over_lay(p text) RETURNS text LANGUAGE sql AS $$ SELECT overlay(p placing 'x' from 1) $$",
+                   "CREATE FUNCTION sqlverify_t.f1() RETURNS int LANGUAGE sql SET search_path = sqlverify_t AS "
+                   "'SELECT substring(ROW(1)::sqlverify_t.my)'"] + ([
+                       "CREATE DOMAIN sqlverify_t.dg AS int CHECK (sqlverify_t.act() > 0)",
+                       "CREATE OPERATOR sqlverify_t.?! (FUNCTION = pg_catalog.pg_input_is_valid, LEFTARG = text, RIGHTARG = text)",
+                       "CREATE FUNCTION sqlverify_t.f2() RETURNS bool LANGUAGE sql AS "
+                       "$$ SELECT '5'::text OPERATOR(sqlverify_t.?!) 'sqlverify_t.dg' $$"] if checks else []):
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert "over_lay" in names and not names & {"f1", "f2", "act", "substring"}, names
