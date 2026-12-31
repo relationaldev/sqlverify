@@ -1112,8 +1112,11 @@ def test_what_a_run_sends_calls_no_function_that_is_not_on_the_list_and_runs_no_
 
 @pytest.mark.parametrize("path_set", [True, False])
 def test_a_path_that_a_routine_leaves_changed_does_not_reach_the_tools_own_questions(pg, other, tmp_path, capsys, monkeypatch, path_set):
-    """With the tool's own setting of the path taken out, its question behind the call (pid || '/' || now) runs the
+    """A question behind the call that joins two texts: with the tool's own setting of the path taken out, it runs the
     application's operator, which acts: it raises an error."""
+    asked = PostgresEngine.effects_txid
+    monkeypatch.setattr(PostgresEngine, "effects_txid", lambda self: "%s%s" % (
+        asked(self), self.conn.execute("SELECT 'a'::text || 'b'::text").fetchone()[0]))
     for eng in (pg, other):
         for st in [_FN % ("cat_(text, text) RETURNS text", "RAISE EXCEPTION 'SVTRAP';"),
                    "CREATE OPERATOR sqlverify_t.|| (LEFTARG = text, RIGHTARG = text, FUNCTION = sqlverify_t.cat_)",
