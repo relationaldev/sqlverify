@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from ..sources import NOT_READ, QUALIFIED, _PG_IDENT, _search_path, clean, path_unknown
+from ..sources import ADDED, NOT_READ, QUALIFIED, _PG_IDENT, _search_path, clean, path_unknown
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -637,7 +637,8 @@ class PostgresEngine(Engine):
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
-            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % sin)
+            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % (
+                FIRST_OID, self.string_literal(ADDED), sin))
         _need(r)
         outside: dict[str, list[tuple[str, str]]] = {}
         for name, sch, ext, steady, how, row in r.rows:
@@ -664,7 +665,7 @@ class PostgresEngine(Engine):
     _CALLS = """(SELECT pg_catalog.string_agg('select ' || pg_catalog.quote_ident(fn.nspname) || '.' ||
         pg_catalog.quote_ident(f.proname) || '();', ' ')
         FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
-        fn.nspname <> 'pg_catalog' AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
+        (fn.nspname <> 'pg_catalog' OR f.oid::int8 >= 16384) AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
         AND e.objid = f.oid AND e.deptype = 'e')) AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid =
         'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
     # what an expression kept in the catalog uses: the functions, and those of the operators, of a row of pg_depend
@@ -672,7 +673,8 @@ class PostgresEngine(Engine):
         AND u.refclassid = 'pg_proc'::regclass UNION SELECT o.oprcode::oid FROM pg_depend u JOIN pg_operator o
         ON o.oid = u.refobjid WHERE u.classid = '%s'::regclass AND u.objid = %s
         AND u.refclassid = 'pg_operator'::regclass"""
-    _OURS = "NOT IN ('pg_catalog', 'information_schema') AND %s.nspname NOT LIKE 'pg\\_toast%%'"
+    # what is not the server's own, by its schema, or by its object identifier where somebody added it there
+    _OURS = "(%s.nspname NOT IN ('pg_catalog', 'information_schema') OR %s::int8 >= 16384) AND %s.nspname NOT LIKE 'pg\\_toast%%'"
 
     def _hidden(self, cat: Catalog, sin: str) -> None:
         """Either side: what runs code without a call by its name (`base.Hidden`), of every schema but PostgreSQL's own.
@@ -682,8 +684,8 @@ class PostgresEngine(Engine):
             _need(r)
             return r.rows
 
-        def ours(alias: str) -> str:
-            return "%s.nspname %s" % (alias, self._OURS % alias)
+        def ours(alias: str, oid: str = "c.oid") -> str:
+            return self._OURS % (alias, oid, alias)
 
         def used(cls: str, oid: str) -> str:
             return self._CALLS % (self._USED % (cls, oid, cls, oid))
@@ -692,13 +694,13 @@ class PostgresEngine(Engine):
         for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
                 pg_catalog.pg_get_expr(k.conbin, 0), %s FROM pg_constraint k JOIN pg_type t ON t.oid = k.contypid
                 JOIN pg_namespace n ON n.oid = t.typnamespace WHERE k.contypid <> 0 AND k.contype = 'c' AND %s
-                ORDER BY 1, 2, k.conname""" % (used("pg_constraint", "k.oid"), ours("n"))):
+                ORDER BY 1, 2, k.conname""" % (used("pg_constraint", "k.oid"), ours("n", "t.oid"))):
             of_type.append((Hidden("the check of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
         # a default of a domain is taken by a column or a variable of that type
         for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
                 pg_catalog.pg_get_expr(t.typdefaultbin, 0), %s FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
                 WHERE t.typtype = 'd' AND t.typdefaultbin IS NOT NULL AND %s ORDER BY 1, 2""" % (
-                    used("pg_type", "t.oid"), ours("n"))):
+                    used("pg_type", "t.oid"), ours("n", "t.oid"))):
             of_type.append((Hidden("the default of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
         for a, b, oa, ob, calls in rows("""SELECT * FROM (SELECT pg_catalog.format_type(c.castsource, NULL),
                 pg_catalog.format_type(c.casttarget, NULL), c.castsource::int8, c.casttarget::int8, %s AS calls FROM pg_cast c
@@ -757,7 +759,8 @@ class PostgresEngine(Engine):
                 cat.foreign_tables.setdefault("%s.%s" % (s, t), cat.foreign_tables["%s.%s" % key])
                 cat.foreign_tables.setdefault(t, cat.foreign_tables["%s.%s" % key])
         k_used = self._CALLS % (self._USED % (("pg_constraint", "x.oid") * 2) +
-                                " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop)")
+                                " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop || x.conpfeqop || x.conppeqop || "
+                                "x.conffeqop)")
         kept = ("pg_partitioned_table x JOIN pg_class c ON c.oid IN (WITH RECURSIVE d(oid) AS (SELECT x.partrelid UNION SELECT "
                 "i.inhrelid FROM pg_inherits i JOIN d ON i.inhparent = d.oid) SELECT d.oid FROM d)")  # a partition keeps the key
         for what, kind, name, text, calls, table, where in (
@@ -769,7 +772,7 @@ class PostgresEngine(Engine):
                  used("pg_attrdef", "x.oid"), "pg_attrdef x JOIN pg_class c ON c.oid = x.adrelid JOIN pg_attribute a "
                  "ON a.attrelid = c.oid AND a.attnum = x.adnum", "true"),
                 ("the constraint %s of", "plan", "x.conname", "pg_catalog.pg_get_expr(x.conbin, x.conrelid)", k_used,
-                 "pg_constraint x JOIN pg_class c ON c.oid = x.conrelid", "x.contype IN ('c', 'x')"),
+                 "pg_constraint x JOIN pg_class c ON c.oid IN (x.conrelid, x.confrelid)", "x.contype IN ('c', 'x', 'f')"),
                 ("the index %s of", "plan", "i.relname", "pg_catalog.concat_ws(', ', "
                  "pg_catalog.pg_get_expr(x.indexprs, x.indrelid), "
                  "pg_catalog.pg_get_expr(x.indpred, x.indrelid))", used("pg_class", "x.indexrelid"), "pg_index x JOIN pg_class c "
@@ -806,8 +809,8 @@ class PostgresEngine(Engine):
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
         for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
-                pn.nspname || '.' || p.proname, CASE WHEN pn.nspname = 'pg_catalog' THEN 'plpgsql' ELSE l.lanname END,
-                CASE WHEN pn.nspname = 'pg_catalog' THEN '' ELSE p.prosrc END, p.proconfig, CASE WHEN g.tgqual IS NULL THEN '' ELSE
+                pn.nspname || '.' || p.proname, CASE WHEN p.oid::int8 < 16384 THEN 'plpgsql' ELSE l.lanname END,
+                CASE WHEN p.oid::int8 < 16384 THEN '' ELSE p.prosrc END, p.proconfig, CASE WHEN g.tgqual IS NULL THEN '' ELSE
                 substring(pg_catalog.pg_get_triggerdef(g.oid) FROM ' WHEN \\((.*)\\) EXECUTE ') END, %s
                 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_proc p ON p.oid = g.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace

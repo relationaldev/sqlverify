@@ -332,11 +332,11 @@ class Reacher:
             if "" in fed and not trig_table:
                 nature[""] |= fed[""]
             # a write fires the table's triggers, and a foreign key with an action changes the referring tables
-            frontier = list(new_tables)
             events = {ev for _, ev in writes.written_events(t, self.eng.engine)} if new_tables else set()
             deletes, updates = "DELETE" in events and "delete" in t.lower(), "UPDATE" in events
+            frontier = [(k, deletes, updates) for k in new_tables]
             while frontier:
-                k = frontier.pop()
+                k, deletes, updates = frontier.pop()
                 if (k, deletes, updates) in seen_events:
                     continue
                 seen_events.add((k, deletes, updates))
@@ -363,7 +363,8 @@ class Reacher:
                 for child, dl, up in (facts.referred_by if facts else []):
                     if child in self.cat.tables:
                         if dl in _CHANGES_CHILD or up in _CHANGES_CHILD:
-                            frontier.append(child)
+                            # ON DELETE SET NULL or SET DEFAULT updates the row
+                            frontier.append((child, deletes, updates or deletes and dl in ("SET NULL", "SET DEFAULT")))
                     elif deletes and dl in _CHANGES_CHILD or updates and up in _CHANGES_CHILD:
                         forbidden.append("changes %s.%s, a table of a schema that is not read, through a foreign key: what "
                                          "that runs is unknown (%s)" % (*(x.upper() for x in child), label))

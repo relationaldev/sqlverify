@@ -152,6 +152,8 @@ def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
                     out.append((n, ev))
     for m in re.finditer(r"\binsert\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1), "INSERT")
+        if re.match(r"[^;]*?\bon\s+conflict\b[^;]*?\bdo\s+update\b", c[m.end():]):
+            add(m.group(1), "UPDATE")
     for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
         end = _ALL_ENDS.search(c[m.end():])
         part = c[m.end(): m.end() + (end.start() if end else len(c))]

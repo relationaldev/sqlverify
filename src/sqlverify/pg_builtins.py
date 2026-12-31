@@ -39,7 +39,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import (ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing,
+from .sources import (ADDED, ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing,
                       _search_path, _unq, clean, named_calls, sets_path, shortened, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
@@ -350,6 +350,9 @@ class Resolver:
         if name in _RUNS_TEXT and (name not in self.app or qual == "pg_catalog") and name in self.outside:
             return "calls %s, which runs the statement or reads the object that a text given to it names: %s" % (
                 name, NOT_READ)
+        added = [x for x in self.outside.get(name, []) if x[0] == ADDED] if qual in ("", "pg_catalog") else []
+        if added:
+            return "%s: %s" % (self._off_the_lists(name, added), NOT_READ)
         if _known(name):
             return ""
         if qual and qual != "pg_catalog":

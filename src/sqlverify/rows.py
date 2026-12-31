@@ -187,6 +187,12 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
         tgt.string_literal(s) for s in tcat.schemas))
     if r.error:
         raise ValueError("--copy-rows: %s; nothing was changed" % r.error)
+    ev = tgt.run("SELECT evtname, evtevent FROM pg_event_trigger WHERE evtenabled IN ('O', 'A') AND (evttags IS NULL OR "
+                 "'REFRESH MATERIALIZED VIEW' = ANY (evttags)) AND evtevent IN ('ddl_command_start', 'ddl_command_end') ORDER BY 1")
+    if ev.error or r.rows and ev.rows:
+        raise ValueError("--copy-rows: %s; nothing was changed" % (ev.error or (
+            "the event trigger %s (%s) of the target would fire when a materialized view is refreshed; disable it during the copy, or "
+            "copy the rows yourself" % tuple(ev.rows[0]))))
     from .pg_builtins import stored_that_run
     stored, runs, kept = r.rows, stored_that_run(tcat), set()
     for sch, mv in stored:

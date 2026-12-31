@@ -227,6 +227,7 @@ def direct_reasons(src: str, engine: str) -> list[str]:
 
 # ---------------------------------------------------------------- what the reader cannot place: not read, never "nothing"
 
+ADDED = "pg_catalog (added)"  # shown as the schema of a routine in pg_catalog that is not the server's own
 NOT_READ = "what it does is unknown"
 # the first words of the statements a PostgreSQL routine may run without another rule: they change nothing, or only what
 # the call's rollback undoes (a change of rows, DDL, COPY and dynamic SQL are found by the rules above)
