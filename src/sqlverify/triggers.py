@@ -355,7 +355,7 @@ def text_values(trigs: list, event: str, cols: list[str], kinds: dict, qualified
                       flags=re.I)
         for c, lits in zip(cols, compared_constants(bare, cols)):
             for lit in lits:
-                for v in _canon_const(lit, kinds.get(c, "")):
+                for v in _canon_const(lit, kinds.get(c, "")) if kinds.get(c, "") in ("number", "text", "date") else []:
                     if (v, LITERAL_LABEL) not in out.setdefault(c, []):
                         out[c].append((v, LITERAL_LABEL))
         for piece in search_literals(bare)[:3]:

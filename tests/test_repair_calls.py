@@ -284,18 +284,18 @@ def test_every_constant_of_a_long_case_is_tried() -> None:
         assert "constants read from the two sources: %d" % n in right["notes"]
     few = [t for t in _tuples(_pair("price", [Param("P", "VARCHAR2")], [Param("p", "text")], _case(12)))["tuples"]
            if t.get("source") == "constant"]
-    assert few == []  # as before
+    assert [t["values"] for t in few] == [["?"]]  # the text's other literal is offered too, whatever the text does with it
 
 
 def test_the_constants_left_are_named(monkeypatch: Any) -> None:
     from sqlverify import functions
     rec = _checked(300)
-    assert rec["constants_not_tried"] == [{"parameter": "P", "tried": 12 + functions.MAX_CONSTANT_CALLS, "of": 300, "not_tried":
-                                           rec["constants_not_tried"][0]["not_tried"]}] and "of the 300 constants" in rec["reason"]
+    assert rec["constants_not_tried"] == [{"parameter": "P", "tried": 12 + functions.MAX_CONSTANT_CALLS, "of": 301, "not_tried":
+                                           rec["constants_not_tried"][0]["not_tried"]}] and "of the 301 constants" in rec["reason"]
     monkeypatch.setattr(functions, "CONSTANT_SECONDS", 0.05)
     rec = _checked(100, slow=0.01)
     left = rec["constants_not_tried"][0]
-    assert 12 < left["tried"] < 40 and left["of"] == 100 and not [c for c in rec["calls"] if "source" not in c], left
+    assert 12 < left["tried"] < 40 and left["of"] == 101 and not [c for c in rec["calls"] if "source" not in c], left
 
 
 def test_numbers_beside_a_constant_beyond_the_first_ones_are_tried() -> None:

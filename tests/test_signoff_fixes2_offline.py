@@ -383,7 +383,7 @@ def test_a_run_that_did_not_try_a_table_or_a_constant_is_not_clean_and_keeps_its
                                   "compared; most often: ORA-20001: no such user (1) (where the application's own check refuses it: give the "
                                   "account that the tool logs in with its row in the application's own user table on both copies, or make a "
                                   "row that the check lets through; or accept each, with --write-acceptance)"),
-                       ([few], "not every constant that a parameter is compared with was tried: f (p: 240 of 300)")):
+                       ([few], "not every constant of the texts was tried as the value of a parameter: f (p: 240 of 300)")):
         res = _res([_view_obj("v_a", NO_DIFFERENCE)] + more)
         signoff.finish(res, runner.Settings())
         assert res["exit_code"] == 0 and res["signoff"]["why_not_clean"] == ([said] if said else []), res["signoff"]

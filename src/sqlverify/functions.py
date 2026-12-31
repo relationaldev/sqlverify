@@ -106,7 +106,7 @@ from .kinds import is_integer_type, kind
 from .match import match_key, pair
 from .builtins import unit_reasons
 from .pg_builtins import reads_views, unit_reasons as pg_unit_reasons
-from .sources import (MAX_LITERALS, Units, call_site_selects, clean, catalog_closure, closure, compared_constants,
+from .sources import (MAX_LITERALS, Units, all_literals, call_site_selects, clean, catalog_closure, closure, compared_constants,
                       search_literals, stem_names, strip_comments, words, wrappings, xml_parsed)
 from .plsql import package_constants, with_constants
 from .values import dec, plain_text
@@ -679,7 +679,10 @@ def _canon_const(lit: tuple[str, str], k: str) -> list:
     if k == "date":
         m = re.fullmatch(r"(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d:\d\d))?", txt.strip())
         return ["TS:%s %s" % (m.group(1), m.group(2) or "00:00:00")] if m else []
-    return []
+    if k == "boolean":
+        return [txt.strip().lower() in ("t", "true", "y", "yes", "on", "1")] if re.fullmatch(
+            r"(?i)\s*(?:t|true|y|yes|on|1|f|false|n|no|off|0)\s*", txt) else []
+    return [txt] if typ == "s" else []  # a time, an interval, an address ..: whether it fits is asked (`Engine.fits`)
 
 
 def param_values(params: list, k_of: list[str], data: list[list], consts: list[list], extra_dates: dict,
@@ -709,7 +712,7 @@ def param_values(params: list, k_of: list[str], data: list[list], consts: list[l
             if v is not None:
                 add(v, "earliest or latest date of the data")
         for lit in consts[i] if i < len(consts) else []:
-            for v in _canon_const(lit, k):
+            for v in _canon_const(lit, k) if k != "other" else []:  # that it fits is asked first (`SOURCE_CONSTANT`)
                 add(v, "a constant its source compares it with")
         add(None, "NULL")
         first = next((v for v, _ in vals if v is not None), None)
@@ -1069,6 +1072,11 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
             if i < len(every):
                 every[i] += [x for x in lits if x not in every[i]]
     nconst = sum(len(c) for c in every)
+    said = [set(c) for c in every]  # and every other literal of the two texts, whatever they do with it
+    for lit in [x for side_fn in (fp.src, fp.tgt) for x in all_literals(literal_text(side_fn))]:
+        for i, k in enumerate(k_of):
+            if lit not in every[i] and (lit[0] == "s" or k == "number"):
+                every[i].append(lit)
     if nconst:
         notes.append("constants read from the two sources: %d" % nconst)
     edges = {i: integer_edges(p, fp.tgt.params[i]) for i, p in enumerate(params)
@@ -1233,12 +1241,12 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
     for j in range(max(len(x) for x in every)):
         for i, lits in enumerate(every):
             if j < len(lits):
-                vs = _canon_const(lits[j], k_of[i]) or [x for x in (_enum_labels(rd, params[i].cast_type, cache)
-                                                                    if eng == "postgres" and k_of[i] == "other" else [])
-                                                        if x == lits[j][1]]
-                vs = [v for v in vs if both_hold([v])]
+                vs = [v for v in _canon_const(lits[j], k_of[i]) if both_hold([v]) and (
+                    k_of[i] != "other" or fits([v if x == i else None for x in range(len(params))]))]
+                if not vs and lits[j] in said[i] and not lits[j][1].strip() == "":  # compared with it, and no value of its type
+                    constants.append((i, {"text": lits[j][1]}))
                 constants += [(i, v) for v in vs[:1]]
-                around += [(i, v) for v in vs[1:] if lits[j] not in consts[i]]
+                around += [(i, v) for v in vs[1:] if lits[j] in said[i] and lits[j] not in consts[i]]
     have = {(i, json.dumps(v, sort_keys=True)) for t in tuples + made + unfit for i, v in enumerate(t["values"])}
     n = 0
     for i, v in constants + around:

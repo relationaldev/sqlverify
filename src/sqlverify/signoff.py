@@ -173,7 +173,7 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     left = ["%s (%s)" % (o["name"], ", ".join("%s: %d of %d" % (x["parameter"], x["tried"], x["of"]) for x in
                                               o["constants_not_tried"])) for o in objs if o.get("constants_not_tried")]
     if left:
-        why.append("not every constant that a parameter is compared with was tried: " + ", ".join(sorted(left)))
+        why.append("not every constant of the texts was tried as the value of a parameter: " + ", ".join(sorted(left)))
     per: dict[str, int] = {}
     for o in objs:
         for r, n in (o.get("agree_only_under") or {}).items():

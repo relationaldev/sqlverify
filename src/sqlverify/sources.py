@@ -1086,6 +1086,13 @@ def compared_constants(src: str, names: list[str], most: int | None = MAX_CONSTA
     return out
 
 
+def all_literals(src: str) -> list[tuple[str, str]]:
+    """Every string and number literal of a text as `compared_constants` gives them, each once, in order: however the text
+    uses it (through a variable, a nested call, an array), a parameter may be compared with it."""
+    out = [_lit_value(m.group(0)) for m in re.finditer(_LIT, re.sub(r"(?i)(?<![\w$#])e(?=')", " ", strip_comments(src or "")))]
+    return list(dict.fromkeys(out))
+
+
 def stem_names(name: str) -> list[str]:
     """A parameter's name, lower case, with a leading p_, pi_, par_, v_, i_, in_, @ or _ removed; a name of p followed
     by a letter is also tried without the p."""
