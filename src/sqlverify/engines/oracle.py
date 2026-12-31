@@ -921,10 +921,18 @@ class OracleEngine(Engine):
                 "d.detailobj_owner IN %s" % sin, need=False)[0]:
             by.setdefault((town, tab), {})[(own, name)] = "a materialized view refreshed on statement"
         for town, tab, own, name in ask(
-                "SELECT i.table_owner, i.table_name, t.owner, t.table_name FROM {v}_indexes i JOIN {v}_tables t ON t.owner = "
-                "i.owner AND t.table_name LIKE 'VECTOR$' || i.index_name || '$%%' WHERE i.index_type = 'VECTOR' AND "
+                "SELECT i.table_owner, i.table_name, i.owner, NVL(t.table_name, 'VECTOR$' || i.index_name || '$%%') FROM {v}_indexes i "
+                "LEFT JOIN {v}_tables t ON t.owner = i.owner AND t.table_name LIKE 'VECTOR$' || i.index_name || '$%%' WHERE i.index_type = 'VECTOR' AND "
                 "i.table_owner IN %s" % sin)[0]:
             by.setdefault((town, tab), {})[(own, name)] = "a table of its vector index"
+        for town, tab, name in ask(  # Oracle 23 and later
+                "SELECT t.owner, t.table_name, 'SYS_RESERVJRNL_' || o.object_id FROM {v}_tables t JOIN {v}_objects o ON o.owner = "
+                "t.owner AND o.object_name = t.table_name AND o.object_type = 'TABLE' WHERE t.has_reservable_column = 'YES' AND "
+                "t.owner IN %s" % sin, need=False)[0]:
+            by.setdefault((town, tab), {})[(town, name)] = "the journal of its reservable columns"
+        for town, tab, name in ask("SELECT owner, table_name, 'DT$_' || table_name FROM {v}_tab_cols WHERE column_name LIKE 'CDRTS$%%' "
+                                   "AND owner IN %s" % sin)[0]:
+            by.setdefault((town, tab), {})[(town, name)] = "its table of deleted rows for automatic conflict resolution"
         kids = ask("SELECT p.owner, p.table_name, c.owner, c.table_name FROM {v}_part_tables t JOIN {v}_constraints c ON c.owner = "
                    "t.owner AND c.constraint_name = t.ref_ptn_constraint_name JOIN {v}_constraints p ON p.owner = c.r_owner AND "
                    "p.constraint_name = c.r_constraint_name WHERE t.partitioning_type = 'REFERENCE' AND p.owner IN %s" % sin)[0]
@@ -935,26 +943,44 @@ class OracleEngine(Engine):
         rows, all_triggers = ask("SELECT table_owner, table_name FROM {v}_triggers WHERE base_object_type = 'TABLE' AND "
                                  "status = 'ENABLED'")
         fires = {tuple(x) for x in rows}
-        rows, all_indexes = ask("SELECT table_owner, table_name, column_expression FROM {v}_ind_expressions WHERE table_owner "
-                                "IN %s" % sin)
+        rows, all_indexes = ask("SELECT table_owner, table_name, column_expression FROM {v}_ind_expressions")
         calls = {(own, tab) for own, tab, text in rows if re.search(r'"[^"]+"\."[^"]+"\s*[(.]', text or "")}
+
+        def same(k: tuple, x: tuple) -> bool:  # NAME$%: of the tables of another schema's index only the beginning is known
+            return k == x or k[1].endswith("$%") and k[0] == x[0] and x[1].startswith(k[1][:-1])
         for (own, tab), first in by.items():
             seen: dict = {}
             todo = dict(first)
             while todo:  # a table written so may have a log of its own
                 k = next(iter(todo))
                 seen[k] = todo.pop(k)
-                todo.update({x: w for x, w in by.get(k, {}).items() if x not in seen})
+                todo.update({x: w for y in by if same(k, y) for x, w in by[y].items() if x not in seen})
             for k, what in seen.items():
-                hangs = "an index on a function" if k in calls else "a trigger" if k in fires and k not in {
-                    x[2:] for x in map(tuple, kids)} else ""
-                if hangs or k[0] != user.rows[0][0] and not (all_triggers and all_indexes and k[0] in {
-                        s.upper() for s in cat.schemas}):
+                hangs = "an index on a function" if any(same(k, x) for x in calls) else "a trigger" if any(
+                    same(k, x) for x in fires) and k not in {x[2:] for x in map(tuple, kids)} else ""
+                if hangs or k[0] != user.rows[0][0] and not (all_triggers and all_indexes):
                     cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).server_writes = (
                         "writes %s.%s, and with it the server writes %s.%s (%s), %s" % (own, tab, *k, what, (
                             "which has %s: that code is not read" % hangs) if hangs else "of which this account cannot see what "
                             "hangs on it (GRANT READ ON SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)"))
                     break
+        from ..plsql import tokens
+        # a crossedition trigger of a later edition fires here, and the views of this edition do not show it
+        rows, seen_all = ask("SELECT owner, name, text FROM {v}_source_ae WHERE type = 'TRIGGER' AND edition_name <> SYS_CONTEXT("
+                             "'USERENV', 'CURRENT_EDITION_NAME') ORDER BY owner, name, edition_name, line", need=False)
+        texts: dict = {}
+        for own, name, line in rows:
+            texts[(own, name)] = texts.get((own, name), "") + (line or "")
+        crossing = {k: {x.v.upper() for x in tokens(t)} for k, t in texts.items() if re.search(r"(?i)\bcrossedition\b", t)}
+        editions = self.run("SELECT edition_name FROM sys.all_editions")
+        blind = not seen_all and editions.ok and len(editions.rows) > 1
+        for key, t in cat.tables.items():
+            by_name = [k for k, words in crossing.items() if t.name.upper() in words]
+            if by_name or blind and t.schema != user.rows[0][0]:
+                cat.facts.setdefault(key, TableFacts()).server_writes = "writes %s.%s, %s" % (t.schema, t.name, (
+                    "and the crossedition trigger %s.%s of another edition fires with it: its code is not read" % by_name[0]
+                    if by_name else "and this account cannot see whether a crossedition trigger of another edition fires with it "
+                    "(GRANT READ ON SYS.DBA_SOURCE_AE shows it)"))
         # a log this account does not see: Oracle names the tables whose writes it follows, without their owner
         r = self.run("SELECT DISTINCT table_name, internal_trigger_type FROM sys.all_internal_triggers")
         for tab, kind in r.rows if r.ok else []:
