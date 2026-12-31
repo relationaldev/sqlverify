@@ -450,36 +450,16 @@ def parse_body(text: str) -> BodyModel:
 @dataclass
 class Site:
     """A name a text uses: its parts (lower case), the sign or word that follows it ('(' for a call with
-    arguments), the database link it is reached through (NAME@LINK), or '', and its arguments, each if it is
-    a name alone, else ''."""
+    arguments), and the database link it is reached through (NAME@LINK), or ''."""
     parts: tuple
     next: str = ""
     link: str = ""
-    args: tuple = ()
 
 
 def call_sites(text: str) -> list[Site]:
     """Every name a text uses, in order: ('f',), ('pkg', 'f'), ('owner', 'pkg', 'f'), with what follows it. A name
     preceded by a '.' is part of the name before it, not a name of its own. Comments and literals are skipped."""
     return list(_call_sites(text))
-
-
-def _arguments(t: list[Tok], j: int) -> tuple:
-    out: list[str] = []
-    if j + 1 >= len(t) or t[j].v != "(" or t[j].kind != "p" or t[j + 1].v == ")":
-        return ()
-    depth, start = 0, j + 1
-    for k in range(j, len(t)):
-        v = t[k].v if t[k].kind == "p" else ""
-        depth += (v == "(") - (v == ")")
-        if depth == 0 or v == "," and depth == 1:
-            if [x.v for x in t[start:start + 2]] in (["lob_loc", "=>"], ["dest_lob", "=>"]):
-                start += 2
-            out.append(t[start].v if k == start + 1 and _name(t[start]) else "")
-            start = k + 1
-        if depth == 0:
-            break
-    return tuple(out)
 
 
 @functools.lru_cache(maxsize=2048)  # a text is asked for by several rules
@@ -503,7 +483,7 @@ def _call_sites(text: str) -> tuple[Site, ...]:
             while j + 1 < len(t) and t[j].v == "." and t[j].kind == "p" and _name(t[j + 1]):
                 link += "." + t[j + 1].v  # a link name with a domain: name@link.example.com
                 j += 2
-        out.append(Site(tuple(parts), t[j].v if j < len(t) else "", link, _arguments(t, j) if len(parts) > 1 else ()))
+        out.append(Site(tuple(parts), t[j].v if j < len(t) else "", link))
         i = j
     return tuple(out)
 

@@ -355,7 +355,7 @@ def text_values(trigs: list, event: str, cols: list[str], kinds: dict, qualified
                       flags=re.I)
         for c, lits in zip(cols, compared_constants(bare, cols)):
             for lit in lits:
-                for v in _canon_const(lit, kinds.get(c, "")):
+                for v in _canon_const(lit, kinds.get(c, "")) if kinds.get(c, "") in ("number", "text", "date") else []:
                     if (v, LITERAL_LABEL) not in out.setdefault(c, []):
                         out[c].append((v, LITERAL_LABEL))
         for piece in search_literals(bare)[:3]:
@@ -630,8 +630,8 @@ def _where(eng: Engine, cols: list, values: list) -> str:
     parts = []
     for c, v in zip(cols, values):
         q = eng.quote(c.name)
-        parts.append("%s IS NULL" % q if v is None else "%s = %s" % (q, eng.literal(v, Param(c.name, c.type))))
-    return " AND ".join(parts) or "1 = 1"
+        parts.append("%s IS NULL" % q if v is None else "%s %s %s" % (q, eng.op("="), eng.literal(v, Param(c.name, c.type))))
+    return " AND ".join(parts) or "1 %s 1" % eng.op("=")
 
 
 def _show(v: Any) -> str:
@@ -736,7 +736,7 @@ def several_rows(src: Engine, tgt: Engine, sq: str, tq: str, sf: Any, by_name: d
                 if not r.ok or not r.rows:
                     continue
                 vals = list(r.rows[0])
-                rr = src.run("SELECT %s FROM %s WHERE %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (
+                rr = src.read("SELECT %s FROM %s WHERE %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (
                     q, sq, _where(src, [by_name[k][0] for k in rest], vals)))
             else:
                 vals, rr = [], src.run("SELECT %s FROM %s ORDER BY 1 DESC FETCH FIRST 2 ROWS ONLY" % (q, sq))
@@ -750,15 +750,16 @@ def several_rows(src: Engine, tgt: Engine, sq: str, tq: str, sf: Any, by_name: d
             col = [by_name[k][which] for k in rest]
             parts = [_where(eng, col, vals)] if rest else []
             c_ = by_name[n][which]
-            parts.append("%s IN (%s)" % (eng.quote(c_.name), ", ".join(eng.literal(x, Param(c_.name, c_.type))
-                                                                       for x in pair_)))
+            lits, eq = [eng.literal(x, Param(c_.name, c_.type)) for x in pair_], eng.op("=")
+            parts.append("%s IN (%s)" % (eng.quote(c_.name), ", ".join(lits)) if eq == "=" else "(%s)" % " OR ".join(
+                "%s %s %s" % (eng.quote(c_.name), eq, x) for x in lits))
             return " AND ".join(parts)
         out.append(Statement("k1", KEY_SHIFT, "UPDATE: %s + 1 over the two rows %s%s (key %s)" % (
             n, " and ".join(_show(x) for x in pair_), (" with %s" % ", ".join("%s = %s" % (k, _show(v)) for k, v in
                                                                              zip(rest, vals))) if rest else "",
             ", ".join(key)),
-            "UPDATE %s SET %s = %s + 1 WHERE %s" % (sq, q, q, where(src, 0)),
-            "UPDATE %s SET %s = %s + 1 WHERE %s" % (tq, tgt.quote(tn.name), tgt.quote(tn.name), where(tgt, 1))))
+            "UPDATE %s SET %s = %s %s 1 WHERE %s" % (sq, q, q, src.op("+"), where(src, 0)),
+            "UPDATE %s SET %s = %s %s 1 WHERE %s" % (tq, tgt.quote(tn.name), tgt.quote(tn.name), tgt.op("+"), where(tgt, 1))))
         break
     return out
 
@@ -828,9 +829,9 @@ def statements(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, e: Entry,
             if w is None:
                 break
             cur = rows[0][idx[c]]
-            cond = "%s IS NOT NULL" % src.quote(sc.name) if cur is None else "%s <> %s" % (
-                src.quote(sc.name), src.literal(cur, Param(sc.name, sc.type)))
-            rr = src.run("SELECT %s FROM %s WHERE %s ORDER BY 1 FETCH FIRST 1 ROWS ONLY" % (src.quote(sc.name), sq,
+            cond = "%s IS NOT NULL" % src.quote(sc.name) if cur is None else "%s %s %s" % (
+                src.quote(sc.name), src.op("<>"), src.literal(cur, Param(sc.name, sc.type)))
+            rr = src.read("SELECT %s FROM %s WHERE %s ORDER BY 1 FETCH FIRST 1 ROWS ONLY" % (src.quote(sc.name), sq,
                                                                                           cond))
             if not rr.ok or not rr.rows or not _literal_ok(sc, tc, src.engine, tgt.engine, rr.rows[0][0]):
                 notes.append("column %s: no other value in the column that can be written as a literal; not updated "
@@ -1256,12 +1257,16 @@ def compare_entry(run: effects.Run, src: Engine, tgt: Engine, scat: Catalog, tca
         if on_statement is not None:
             on_statement(e.name)
     aside, why = _aside_columns(e, run, sts, runs)
-    calls = []
+    calls: list[dict] = []
+    here: list = []  # of each statement that both sides took: the partitions in which it changed rows, on each side
     for s in sts:
         c = {"tid": s.tid, "origin": "statement", "values_from": s.kind, "values": [s.label],
              "source_sql": s.source_sql, "target_sql": s.target_sql}
         _judge(c, runs, run, aside, rules)
         calls.append(c)
+        if c["outcome"] == "same":  # a row that an UPDATE moves to another partition fires no trigger for UPDATE there
+            took = [{k for k, as_many in runs[(s.tid, side, 1)].partitions if as_many is (e.event == "UPDATE")} for side in ("source", "target")]
+            here += [took] if all(took) else []
     pr = pair_triggers(e.s_trigs, e.t_trigs, e.event)
     rec: dict[str, Any] = {
         "kind": "trigger", "name": e.name, "table": e.table, "event": e.event.lower(), "compared_by": "statements",
@@ -1294,6 +1299,8 @@ def compare_entry(run: effects.Run, src: Engine, tgt: Engine, scat: Catalog, tca
             "level: compared by their effects together" % (e.event, "; ".join(
                 x for x in ("source: " + ", ".join(pr["source_only"]) if pr["source_only"] else "",
                             "target: " + ", ".join(pr["target_only"]) if pr["target_only"] else "") if x))
+    if here:
+        rec["_partitions"] = here
     _verdict(rec, calls, t0, rules, run.timeout_s)
     return rec
 
@@ -1349,13 +1356,14 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
         elif unstable and not same and not both:
             out.update(verdict=UNDEFINED, reason="every statement gave another result when run again on the same "
                        "side%s%s" % (tail, stop_tail))
-        elif both and not same and not any(all(raised_text(str((c.get(x) or {}).get("error", ""))) for x in (
-                "source", "target")) for c in both):  # no statement ran through, and no trigger raised its own error
+        elif both and not same:  # no statement was taken, whatever refused it: the server or the trigger's own RAISE
             out["every_statement_failed"] = len(both)
+            out["refused_with"] = str((both[0].get("target") or both[0].get("source") or {}).get("error", "")).split("\n")[0][:200]
             out["failed_alike"] = all(str((c.get("source") or {}).get("error", "")).split("\n")[0] == str((c.get(
                 "target") or {}).get("error", "")).split("\n")[0] for c in both)
             out.update(verdict=CANNOT, reason=functions.both_failed_text([tuple(str((c.get(x) or {}).get(
-                "error", "")) for x in ("source", "target")) for c in both], noun="", call="statement") + tail + stop_tail)
+                "error", "")) for x in ("source", "target")) for c in both], noun="", call="statement") +
+                "; what stands behind the refusal was never run" + tail + stop_tail)
         elif same or both:
             nl = sum(c["outcome"] == "limit" for c in cs)
             out.update(verdict=NO_DIFFERENCE_STATEMENTS, n=len(same) + len(both),
@@ -1422,7 +1430,8 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
 def told_by_parents(objects: list, entries: list) -> None:
     """PostgreSQL copies a partitioned table's row trigger for each partition. Where every statement on a partition failed
     (its new keys fall into another one), and all triggers that fire there are such copies on both sides, of a table whose
-    own entry has statements that both sides took without a difference, they were compared there: said in both entries.
+    own entry has a statement that both sides took without a difference and that changed rows of this partition on both (a
+    WHEN may be true in one partition only), they were compared there: said in both entries.
     Not where one of the statements failed with another error on the other side."""
     done, at = {o["name"]: o for o in objects}, {(e.skey, e.tkey, e.event): e for e in entries}
     for e in entries:
@@ -1431,11 +1440,13 @@ def told_by_parents(objects: list, entries: list) -> None:
             of = [{t.parent for t in trigs if fires_on(t, e.event)} for trigs in (up.s_trigs, up.t_trigs)]
             up = at.get((*[x.pop() if len(x) == 1 else () for x in of], e.event))
             p = done.get(up.name, {}) if up is not None else {}
-            if p.get("verdict") == NO_DIFFERENCE_STATEMENTS and p["outcomes"].get("same"):
+            if p.get("verdict") == NO_DIFFERENCE_STATEMENTS and any(e.skey in a and e.tkey in b for a, b in p.get("_partitions", ())):
                 del o["every_statement_failed"]
                 o["compared_on"] = p["name"]
                 o["reason"] += "; its triggers are the server's copies of those that %s compares" % p["name"]
                 p.setdefault("same_on_partitions", []).append(o["name"])
+    for o in objects:
+        o.pop("_partitions", None)
 
 
 def _shown(c: dict) -> dict:

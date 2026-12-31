@@ -178,11 +178,10 @@ def test_an_upgrade_run_without_the_door(servers: tuple[str, str], tmp_path: os.
     assert left["f_unlisted"].startswith("not called on a PostgreSQL source (default deny)")
     assert left["v_next"].startswith("not read on a PostgreSQL source (default deny)")
     assert left["t_audit"].startswith("a trigger function")
-    for name, what in (("f_through_view", "cannot execute INSERT in a read-only transaction"),
-                       ("f_lock_row", "cannot execute SELECT FOR UPDATE in a read-only transaction")):
-        assert left[name].startswith("writes data: the source refused a write in the call's read-only "
-                                     "transaction"), left[name]
-        assert what in left[name]
+    assert left["f_lock_row"].startswith("writes data: the source refused a write in the call's read-only transaction"), left["f_lock_row"]
+    assert "cannot execute SELECT FOR UPDATE in a read-only transaction" in left["f_lock_row"]
+    # a view that calls a function which writes: seen in the text, so the function that reads it is not called
+    assert "reads the view v_bumped, which runs code that must not run: calls f_bump: writes data" in left["f_through_view"], left["f_through_view"]
     assert not [o for o in res["objects"] if o["name"] in DENIED or o["name"] in ("f_through_view", "f_lock_row")]
     # without the door every procedure and every table's triggers are listed, by the names a door run gives them
     for name in ("p_add_order", "p_remove_parent", "p_commits"):
@@ -410,7 +409,7 @@ def test_the_fix_round_with_the_door(servers: tuple[str, str], tmp_path: os.Path
         assert _causes(res, "f_free") == ["pg18-restrict-violation-sqlstate"]
 
 
-def test_the_reads_at_connecting_on_the_source_are_read_only(servers: tuple[str, str],
+def test_the_reads_at_connecting_are_read_only_on_both_sides(servers: tuple[str, str],
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlverify.engines.postgres import PostgresEngine
     src, _ = servers
@@ -430,10 +429,11 @@ def test_the_reads_at_connecting_on_the_source_are_read_only(servers: tuple[str,
         assert eng.major >= 10 and eng.session.get("session_time_zone")
     finally:
         eng.close()
+    asked = list(wrapped)
     wrapped.clear()
-    eng = connect(parse(src, "SQLVERIFY_TEST_PG_OLD_PASSWORD"))  # a target (or another engine's run): as before
+    eng = connect(parse(src, "SQLVERIFY_TEST_PG_OLD_PASSWORD"))  # a target, or another engine's run
     eng.close()
-    assert wrapped == []
+    assert wrapped == asked
 
 
 def test_the_statement_timeout_reaches_a_postgresql_target(servers: tuple[str, str]) -> None:

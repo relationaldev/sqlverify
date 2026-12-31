@@ -8,6 +8,7 @@ days). money is read as an exact decimal: under lc_monetary 'C' the server print
 """
 from __future__ import annotations
 
+import contextlib
 import decimal
 import re
 import time
@@ -15,7 +16,8 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from ..sources import NOT_READ, PATH_BY_CASE, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, _search_path, clean, path_by_case
+from ..pg_builtins import _RUNS_TEXT
+from ..sources import ADDED, NOT_READ, QUALIFIED, WRITTEN, _PG_IDENT, _search_path, clean, path_unknown, paths_set
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -25,6 +27,8 @@ TEXT_TYPES = ("date", "timestamp", "timestamptz", "time", "timetz", "interval", 
 SYSTEM_SCHEMAS = ("pg_catalog", "information_schema", "pg_toast")
 # the tool's own session settings (plan variants): run as they are, never inside a rolled-back transaction
 _SESSION_STATEMENT = re.compile(r"(?is)^\s*(?:SET|RESET)\s")
+_QUERY = re.compile(r"(?is)^\s*(?:SELECT|WITH)\s")  # the others of the tool (REFRESH, ANALYZE) run code of the application
+TOOL_PATH = "pg_catalog, pg_temp"  # the search_path of the tool's own statements
 READ_ONLY_REFUSED = "ReadOnlySqlTransaction"  # psycopg's name of SQLSTATE 25006 (read_only_sql_transaction)
 
 
@@ -69,17 +73,6 @@ def _expr(text: str | None, calls: str | None) -> str:
     return "select (%s); %s" % (text or "", calls or "")
 
 
-def _constant_call(text: str) -> bool:
-    """Whether an expression of the catalog holds a call without a column in its arguments."""
-    c = clean(text, "postgres")
-    for m in _PG_CALL.finditer(c):
-        args = re.sub(r"::\s*%s(?:\s*\([\d\s,]*\))?" % QUALIFIED, " ", c[m.end():_closing(c, m.end())])
-        if not set(re.findall(r"(?:%s)(?!\s*\()" % _PG_IDENT, args)) - {  # the words of a type's name too
-                "true", "false", "null", "array", "varying", "precision", "with", "without", "time", "zone"}:
-            return True
-    return False
-
-
 def _oids(oids: list) -> str:
     return "ARRAY[%s]::int8[]" % ", ".join(str(int(o)) for o in oids)
 
@@ -104,29 +97,56 @@ def _made(alias: str) -> str:
 
 
 # what PostgreSQL's own objects (OID below FIRST_OID) run of somebody else's. Asked before every other query, for each of
-# them may run it; the query itself calls no function and negates no operator. Casts between two of PostgreSQL's own types are
+# them may run it; the query itself calls no function and negates no operator, and its literals are quoted, so that each takes the
+# type of what it is compared with and no operator of somebody else's fits better. Casts between two of PostgreSQL's own types are
 # not asked for: they are followed (`PostgresEngine._hidden`), and conversions to PostgreSQL have them.
 _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FROM pg_catalog.pg_depend d
-        WHERE d.objid < {o} AND d.objid > 0 AND d.refobjid >= {o} AND d.refclassid <> 3079 AND d.refclassid <> 2615
-    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprcom FROM pg_catalog.pg_operator o WHERE o.oid < {o} AND o.oprcom >= {o}
-    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprnegate FROM pg_catalog.pg_operator o
-        WHERE o.oid < {o} AND o.oprnegate >= {o}
-    UNION ALL SELECT 2753, a.amopfamily, 0, 2617, a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < {o}
-        AND a.amopopr >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617 AND e.objid = a.amopopr
+        WHERE d.objid < '{o}' AND d.objid > '0' AND d.refobjid >= '{o}' AND d.refclassid <> '3079' AND d.refclassid <> '2615'
+        AND NOT (d.refclassid IN ('3600', '3601') AND (EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = d.refclassid
+            AND e.objid = d.refobjid AND e.deptype = 'e') OR EXISTS (SELECT 1 FROM pg_catalog.pg_ts_dict y WHERE d.refclassid = '3600'
+            AND y.oid = d.refobjid AND (y.dicttemplate < '{o}' OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE
+                e.classid = '3764' AND e.objid = y.dicttemplate AND e.deptype = 'e')))))
+    UNION ALL SELECT '2617', o.oid, 0, '2617', x.op FROM pg_catalog.pg_operator o CROSS JOIN LATERAL (VALUES (o.oprcom), (o.oprnegate)) x(op)
+        WHERE o.oid < '{o}' AND x.op >= '{o}' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617'
+            AND e.objid = x.op AND e.deptype = 'e')
+    UNION ALL SELECT '2753', a.amopfamily, 0, '2617', a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < '{o}'
+        AND a.amopopr >= '{o}' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617' AND e.objid = a.amopopr
                                     AND e.deptype = 'e')
-    UNION ALL SELECT 1247, k.contypid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.contypid < {o}
-        AND k.contypid > 0
-    UNION ALL SELECT 1259, k.conrelid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.conrelid < {o}
-        AND k.conrelid > 0 AND k.contype IN ('c', 'x')
-    UNION ALL SELECT 1247, y.oid, 0, 0, 0 FROM pg_catalog.pg_type y WHERE y.oid < {o} AND (y.typdefault IS NOT NULL OR
+    UNION ALL SELECT '1247', k.contypid, 0, '2606', k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= '{o}' AND k.contypid < '{o}'
+        AND k.contypid > '0'
+    UNION ALL SELECT '1259', k.conrelid, 0, '2606', k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= '{o}' AND k.conrelid < '{o}'
+        AND k.conrelid > '0' AND k.contype IN ('c', 'x')
+    UNION ALL SELECT '1247', y.oid, 0, '0', '0' FROM pg_catalog.pg_type y WHERE y.oid < '{o}' AND (y.typdefault IS NOT NULL OR
         y.typdefaultbin IS NOT NULL) AND (y.typname <> 'time_stamp' OR y.typdefault IS NULL OR y.typdefault <> 'CURRENT_TIMESTAMP(2)')
-    UNION ALL SELECT 0, 0, 0, 2620, t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= {o} AND t.tgrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 2604, a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= {o} AND a.adrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 3256, p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= {o} AND p.polrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 2618, r.oid FROM pg_catalog.pg_rewrite r WHERE r.oid >= {o} AND r.ev_class < {o}
-    UNION ALL SELECT 1259, h.inhparent, 0, 1259, h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= {o} AND h.inhparent < {o}
-    UNION ALL SELECT 1259, i.indrelid, 0, 1259, i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= {o}
-        AND i.indrelid < {o} AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= {o})"""
+    UNION ALL SELECT '0', '0', 0, '1255', p.oid FROM pg_catalog.pg_proc p WHERE p.oid >= '{o}' AND p.pronamespace = '11' AND (p.proname IN (
+        'timezone', 'btrim', 'ltrim', 'rtrim', 'like_escape', 'similar_escape', 'similar_to_escape', 'pg_collation_for', 'is_normalized',
+        'overlaps', 'date_part', 'extract', 'normalize', 'position', 'substring', 'overlay', 'xmlexists', 'json_object')
+        OR p.proname IN ({f}) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '1255' AND e.objid = p.oid
+            AND e.deptype = 'e'))
+    UNION ALL SELECT '0', '0', 0, '2617', o.oid FROM pg_catalog.pg_operator o WHERE o.oid >= '{o}' AND o.oprnamespace = '11' AND
+        (o.oprleft IN ({t}) OR o.oprright IN ({t})) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617'
+            AND e.objid = o.oid AND e.deptype = 'e')
+    UNION ALL SELECT '0', '0', 0, '2605', k.oid FROM pg_catalog.pg_cast k WHERE k.oid >= '{o}' AND k.castfunc >= '{o}'
+        AND k.castsource IN ({t})
+    UNION ALL SELECT '0', '0', 0, '2620', t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= '{o}' AND t.tgrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '2604', a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= '{o}' AND a.adrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '3256', p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= '{o}' AND p.polrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '2618', r.oid FROM pg_catalog.pg_rewrite r WHERE r.oid >= '{o}' AND r.ev_class < '{o}'
+    UNION ALL SELECT '1259', h.inhparent, 0, '1259', h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= '{o}' AND h.inhparent < '{o}'
+    UNION ALL SELECT '1259', i.indrelid, 0, '1259', i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= '{o}'
+        AND i.indrelid < '{o}' AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= '{o}')"""
+# (added to pg_catalog: the functions that SQL calls without their name, AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..; those named
+# like one that a statement of the tool's calls; an operator or a cast over the types of the catalogs' own columns)
+# these types: "char", name, int2vector, regproc, oid, oidvector, pg_node_tree, arrays of the first ones, the other reg.. types, "any" ..
+_CATALOG_TYPES = ", ".join("'%d'" % n for n in (18, 19, 22, 24, 26, 30, 194, 1002, 1003, 1028, 2202, 2203, 2204, 2205, 2206, 2276, 2277,
+                                                2283, 4089, 4096))
+# every function that a statement of the tool's calls by name: a new one belongs here (the tests hold the list against the source
+# and against what a run sends)
+OWN_CALLS = tuple("""array_agg array_to_string bool_and bool_or concat_ws count current_database current_schemas current_setting format_type
+    hashtextextended lower max md5 min now pg_advisory_xact_lock pg_backend_pid pg_control_system pg_current_xact_id pg_current_xact_id_if_assigned
+    pg_describe_object pg_get_catalog_foreign_keys pg_get_expr pg_get_function_sqlbody pg_get_ruledef pg_get_statisticsobjdef_expressions
+    pg_get_triggerdef pg_get_viewdef pg_is_in_recovery pg_relation_is_updatable quote_ident quote_literal quote_nullable record_out
+    regexp_matches string_agg substring sum textin unnest version""".split())
 # the functions of PostgreSQL's own (14 to 18) whose body is a text; the others are 'internal', C, or hold no text
 _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog.text)",
                 "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
@@ -134,7 +154,7 @@ _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog
                 "anytextcat": "select $1::pg_catalog.text operator(pg_catalog.||) $2"}
 # the views of PostgreSQL's own (14 to 18) whose text runs a function that may act or run a text: none of those shipped does
 _VIEWS_THAT_RUN = """SELECT DISTINCT 2618, x.oid, 0, 0, 0 FROM (SELECT r.oid, pg_catalog.regexp_matches(r.ev_action::text,
-        ':(?:funcid|opfuncid|aggfnoid|winfnoid) ([0-9]+)', 'g') AS f FROM pg_catalog.pg_rewrite r WHERE r.oid < {o}) x
+        ':(?:funcid|opfuncid|aggfnoid|winfnoid) ([0-9]+)', 'g') AS f FROM pg_catalog.pg_rewrite r WHERE r.oid < '{o}') x
     JOIN pg_catalog.pg_proc p ON p.oid::text = x.f[1] WHERE p.provolatile = 'v' AND p.proname !~
         '^(set_config|pg_(hba_file_rules|ident_file_mappings|lock_status|prepared_xact|sequence_last_value))$|^pg_stat_get_'
         AND p.proname !~ '^pg_(show_|get_(aios|backend_memory_contexts|shmem_allocations|wait_events))'
@@ -168,6 +188,14 @@ class PostgresEngine(Engine):
                 time.sleep(2)
         else:
             raise ConnectionError("PostgreSQL %s: %s" % (ep.describe(), last))
+        # the path of the application, for its own code (`application_path`); every statement of the tool's own is read
+        # by the server under PostgreSQL's names alone, so that no operator or function of the application is taken in it
+        path = ", ".join(self.quote(s) for s in ep.schemas + ["public"]) if ep.schemas else \
+            str(self.conn.execute("SHOW search_path").fetchone()[0])
+        if not ep.schemas and re.search(r'(?i)(?<![\w"])"?pg_catalog"?(?![\w"])', path):
+            path = "pg_catalog, " + path
+        self._in_app, self.app_path = False, path
+        self.conn.execute("SET search_path = %s" % TOOL_PATH)
         self._type_names: dict = {}  # result column types not known to psycopg, by object identifier (`_type_of`)
         zone = getattr(ep, "time_zone", "UTC") or "UTC"
         # an offset is given as an interval: PostgreSQL reads a text '-05:00' as a POSIX zone, east and west exchanged
@@ -184,12 +212,6 @@ class PostgresEngine(Engine):
                 log.debug("loader %s: %s", tname, e)
         if getattr(self, "read_only", False):
             self.conn.execute("SET default_transaction_read_only = on")
-        # the catalogs are read by their short names: they come first on the path, whatever a role or a database sets,
-        # and the functions that read them are called with their schema, so that none of the application's own is
-        path = ", ".join(self.quote(s) for s in ep.schemas + ["public"]) if ep.schemas else \
-            str(self.conn.execute("SHOW search_path").fetchone()[0])
-        if ep.schemas or re.search(r'(?i)(?<![\w"])"?pg_catalog"?(?![\w"])', path):
-            self.conn.execute("SET search_path = %s" % (path if ep.schemas else "pg_catalog, " + path))
         if not hasattr(self, "changed"):
             self.changed = self._changed()
         if self.changed:
@@ -197,8 +219,7 @@ class PostgresEngine(Engine):
         # the two reads at connecting: on a source of upgrade mode (ep.read_only_source, set before connecting, or a
         # session made read only), and on its target without the door (ep.read_only_target), inside a transaction
         # declared READ ONLY and rolled back, as every other statement
-        read = self._read_only if getattr(self, "read_only", False) or getattr(ep, "read_only_source", False) or \
-            getattr(ep, "read_only_target", False) else self.run
+        read = self._read_only
         rz = read("SELECT pg_catalog.current_setting('TimeZone'), (SELECT reset_val FROM pg_settings WHERE "
                   "name = 'TimeZone')")
         if rz.ok and rz.rows:
@@ -217,21 +238,22 @@ class PostgresEngine(Engine):
         is found from PostgreSQL 14 on, and where it is written in SQL or PL/pgSQL."""
         num = self.conn.info.server_version
         read = lambda sql: self.conn.execute(sql).fetchall()  # noqa: E731
-        self.conn.execute("BEGIN TRANSACTION READ ONLY")
+        self.conn.execute("BEGIN")
+        self.conn.execute("SET TRANSACTION READ ONLY")
         try:
-            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID))]
-            bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < %d AND p.prosqlbody "
-                          "IS NULL AND p.prolang <> 12 AND p.prolang <> 13" % FIRST_OID) if num >= 140000 else []
+            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID, t=_CATALOG_TYPES, f=", ".join("'%s'" % n for n in OWN_CALLS)))]
+            bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < '%d' AND p.prosqlbody "
+                          "IS NULL AND p.prolang <> '12' AND p.prolang <> '13'" % FIRST_OID) if num >= 140000 else []
             found += [(1255, o, 0, 0, 0) for o, name, src in bodies if name != "_pg_expandarray" and
                       (name not in _TEXT_BODIES or num < 190000 and " ".join((src or "").split()) != _TEXT_BODIES[name])]
             if not found and num >= 140000:  # every column of the catalogs that holds a function or an operator
                 keys = {"pg_aggregate": "aggfnoid", "pg_range": "rngtypid"}
                 cols = read("SELECT c.relname, k.fkcols[1], k.pktable::oid, c.oid FROM "
-                            "pg_catalog.pg_get_catalog_foreign_keys() k JOIN pg_catalog.pg_class c ON c.oid = k.fktable WHERE "
-                            "k.pktable::oid IN (1255, 2617) AND k.is_array = false AND c.relname <> 'pg_statistic'")
+                            "pg_catalog.pg_get_catalog_foreign_keys() k JOIN pg_catalog.pg_class c ON c.oid = k.fktable::oid WHERE "
+                            "k.pktable::oid IN ('1255', '2617') AND NOT k.is_array AND c.relname <> 'pg_statistic'")
                 found = [tuple(r) for r in read(" UNION ALL ".join(
-                    "SELECT %d, x.%s::oid, 0, %d, x.%s::oid FROM pg_catalog.%s x WHERE x.%s::oid < %d "
-                    "AND x.%s::oid >= %d" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
+                    "SELECT '%d'::oid, x.%s::oid, 0, '%d'::oid, x.%s::oid FROM pg_catalog.%s x WHERE x.%s::oid < '%d' "
+                    "AND x.%s::oid >= '%d'" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
                                              FIRST_OID, col, FIRST_OID)
                     for t, col, pk, cls in cols for k in [keys.get(t, "oid")] if (t, col) != ("pg_aggregate", "aggfnoid")))]
             if not found and 140000 <= num < 190000:
@@ -241,7 +263,7 @@ class PostgresEngine(Engine):
                 if (1255, 3537) in [f[:2] for f in found]:  # the function that gives the names is itself changed
                     return ["pg_catalog.pg_describe_object"]
                 own, other = read("SELECT %s, %s" % tuple(
-                    "pg_catalog.pg_describe_object(%d, %d, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
+                    "pg_catalog.pg_describe_object('%d'::oid, '%d'::oid, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
                 out.append("%s uses %s" % (own, other) if own and other else other or "%s has a changed %s" % (
                     own, "default" if a == 1247 else "body"))
             return out + (["%d more" % (len(found) - 3)] if len(found) > 3 else [])
@@ -273,14 +295,58 @@ class PostgresEngine(Engine):
             self.conn = None
 
     # ---- running
-    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None) -> Result:
+    @contextlib.contextmanager
+    def application_path(self) -> Iterator[None]:
+        """What runs inside is of the application: under its search_path, which is taken back behind it. A text of the
+        tool that runs here names its operators and functions with their schema (`op`, `fn`)."""
+        if self._in_app:
+            yield
+            return
+        self._set_path(True)
+        try:
+            yield
+        finally:
+            self._set_path(False)
+
+    _in_app, app_path = False, '"$user", public'
+
+    def _path_sql(self, app: bool) -> str:
+        from psycopg import pq
+        alone = self.conn.autocommit and self.conn.info.transaction_status == pq.TransactionStatus.IDLE
+        return "SET %ssearch_path = %s" % ("" if alone else "LOCAL ", self.app_path if app else TOOL_PATH)
+
+    def _set_path(self, app: bool) -> None:
+        from psycopg import pq
+        self._in_app = app
+        if self.conn is None or self.conn.closed or self.conn.info.transaction_status == pq.TransactionStatus.INERROR:
+            return  # the rollback that must follow gives the path of before it back
+        self.conn.execute(self._path_sql(app))
+
+    def op(self, symbol: str) -> str:
+        return "OPERATOR(pg_catalog.%s)" % symbol
+
+    def fn(self, name: str) -> str:
+        return "pg_catalog.%s" % name
+
+    def _own(self, sql: str) -> str:
+        """A query of the tool's own, in the transaction in force: the server reads its names under PostgreSQL's alone
+        (DECLARE) and runs it under the application's path (FETCH), which decides only how it writes the names of the
+        application in what it returns, and what a view of the application calls."""
+        return ("SET LOCAL search_path = %s; SET LOCAL cursor_tuple_fraction = 1; DECLARE sqlverify_own NO SCROLL CURSOR FOR %s\n; "
+                "SET LOCAL cursor_tuple_fraction = DEFAULT; SET LOCAL search_path = %s; FETCH ALL FROM sqlverify_own; "
+                "CLOSE sqlverify_own; SET LOCAL search_path = %s" % (
+                    TOOL_PATH, sql, self.app_path, self.app_path if self._in_app else TOOL_PATH))
+
+    def _execute(self, sql: str, max_rows: int | None = None, deadline: float | None = None, own: bool = False) -> Result:
         """One statement. With max_rows (`run_rows_rolled_back`, inside a transaction): read through a cursor of the
         server, in batches, at most max_rows held (`fetch_bounded`), the fetches held to deadline by the wall clock;
         each fetch is held to the statement time limit in force too."""
         try:
             if max_rows is not None:
                 return self._execute_bounded(sql, max_rows, deadline)
-            cur = self.conn.execute(sql)
+            cur = self.conn.execute(self._own(sql) if own else sql)
+            while own and cur.description is None and cur.nextset():
+                pass
             if cur.description is None:
                 return Result()
             cols = [(d.name, self._type_of(d)) for d in cur.description]
@@ -339,10 +405,16 @@ class PostgresEngine(Engine):
             FROM pg_type t JOIN pg_type b ON b.oid = CASE WHEN t.typcategory = 'A' AND t.typelem <> 0
                                                           THEN t.typelem ELSE t.oid END
             JOIN pg_namespace n ON n.oid = b.typnamespace WHERE t.oid = %d""" % oid
+        app = self._in_app
         try:
             with self.conn.transaction():  # a savepoint inside the call's transaction: a failure here leaves it open
+                if app:
+                    self._set_path(False)
                 row = self.conn.execute(sql).fetchone()
+                if app:
+                    self._set_path(True)
         except Exception as e:  # the read failed: named as a type not read, never by its identifier
+            self._in_app = app
             log.debug("type %d: %s", oid, e)
             return "a type whose name could not be read"
         if row is None:
@@ -353,17 +425,24 @@ class PostgresEngine(Engine):
         return name
 
     def run(self, sql: str) -> Result:
-        if getattr(self, "read_only", False) and not _SESSION_STATEMENT.match(sql) and not self._in_transaction():
-            r = self._read_only(sql)
-            if r.limit.startswith("connection lost"):
-                if self.conn.closed or self.conn.broken:
-                    self.open()
-                r = self._read_only(sql)
-            return r
-        r = self._execute(sql)
+        """A query of the tool's own (`_own`), a statement of the session (SET, RESET), or another (REFRESH, ANALYZE), which
+        runs under the application's path."""
+        own = bool(_QUERY.match(sql))
+        if self._in_transaction():
+            return self._execute(sql, own=own)
+
+        def once() -> Result:
+            if own or getattr(self, "read_only", False) and not _SESSION_STATEMENT.match(sql):
+                return self._read_only(sql, own=own)
+            if _SESSION_STATEMENT.match(sql):
+                return self._execute(sql)
+            with self.application_path():
+                return self._execute(sql)
+        r = once()
         if r.limit.startswith("connection lost"):
-            self.open()
-            r = self._execute(sql)
+            if self.conn is None or self.conn.closed or self.conn.broken:
+                self.open()
+            r = once()
         return r
 
     def _in_transaction(self) -> bool:
@@ -376,21 +455,27 @@ class PostgresEngine(Engine):
     def read(self, sql: str) -> Result:
         """One read of a view: as `run`, in a transaction that is rolled back on every side, so that what a function
         the view calls writes does not stay."""
-        if getattr(self, "read_only", False) or self._in_transaction():
-            return self.run(sql)
-        return self._read_only(sql, False)
+        if self._in_transaction():
+            with self.application_path():
+                return self._execute(sql)
+        r = self._read_only(sql, getattr(self, "read_only", False), own=False)
+        return self._read_only(sql, True, own=False) if getattr(self, "read_only", False) and r.limit.startswith("connection lost") else r
 
-    def _read_only(self, sql: str, declared: bool = True) -> Result:
+    def _read_only(self, sql: str, declared: bool = True, own: bool = True) -> Result:
         """One statement in a transaction declared READ ONLY (not with declared False), rolled back whatever
-        happened."""
+        happened: the tool's own (`_own`), or with own False one of the application, under its path."""
         if self.conn.closed or self.conn.broken:
             self.open()
         self.conn.autocommit = False
         try:
             r = self._execute("SET TRANSACTION READ ONLY") if declared else Result()
-            if r.ok:
+            if r.ok and own:
+                r = self._execute(sql, own=True)
+            elif r.ok:
+                self._set_path(True)
                 r = self._execute(sql)
         finally:
+            self._in_app = False  # the rollback gives the tool's path back
             try:
                 self.conn.rollback()
                 self.conn.autocommit = True
@@ -407,9 +492,11 @@ class PostgresEngine(Engine):
         try:
             if getattr(self, "read_only", False):
                 self.conn.execute("SET TRANSACTION READ ONLY")  # declared on the transaction itself
-            self.conn.execute("SET LOCAL statement_timeout = '%ds'" % timeout_s)
+            self.conn.execute("SET LOCAL statement_timeout = '%ds'; %s" % (timeout_s, self._path_sql(True)))
+            self._in_app = True
             r = self._execute(sql, max_rows, time.time() + timeout_s if max_rows is not None else None)
         finally:
+            self._in_app = False  # the rollback gives the tool's path back
             self.limit_in_force_s = None
             try:
                 self.conn.rollback()
@@ -432,7 +519,7 @@ class PostgresEngine(Engine):
         with self.conn.transaction():
             if ro:
                 self.conn.execute("SET TRANSACTION READ ONLY")
-            with self.conn.cursor(name="sqlverify_stream") as cur:
+            with self.application_path(), self.conn.cursor(name="sqlverify_stream") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 types = None
@@ -448,7 +535,7 @@ class PostgresEngine(Engine):
         with self.conn.transaction():
             if ro:
                 self.conn.execute("SET TRANSACTION READ ONLY")
-            with self.conn.cursor(name="sqlverify_raw") as cur:
+            with self.application_path(), self.conn.cursor(name="sqlverify_raw") as cur:
                 cur.itersize = batch
                 cur.execute(sql)
                 for row in cur:
@@ -466,14 +553,14 @@ class PostgresEngine(Engine):
         key = secrets.randbits(62)
         with self.conn.transaction(force_rollback=True):
             self.conn.execute("SET TRANSACTION READ ONLY")
-            self.conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(%d)" % key)
+            self.conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(bigint '%d')" % key)
             r = other.run("SELECT pg_catalog.count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
                           "WHERE d.datname = pg_catalog.current_database() AND l.locktype = 'advisory' AND l.classid::bigint = %d AND "
                           "l.objid::bigint = %d" % (key >> 32, key & 0xFFFFFFFF))
         _need(r)
         if r.rows[0][0]:
             return True
-        ask = "SELECT (SELECT system_identifier FROM pg_catalog.pg_control_system())::text, d.oid::bigint, " \
+        ask = "SELECT (SELECT system_identifier FROM pg_catalog.pg_control_system()), d.oid::bigint, " \
               "pg_catalog.pg_is_in_recovery() FROM pg_database d WHERE d.datname = pg_catalog.current_database()"
         a, b = self.run(ask), other.run(ask)
         return a.ok and b.ok and a.rows[0][:2] == b.rows[0][:2] and bool(a.rows[0][2] or b.rows[0][2])
@@ -505,12 +592,14 @@ class PostgresEngine(Engine):
         for sch, tab, col, typ, gen in r.rows:
             t = cat.tables.setdefault((sch.lower(), tab.lower()), Table(sch, tab))
             t.columns.append(Column(col, typ, bool(gen)))
-        r = self.run("SELECT schemaname, viewname, definition, 'view' FROM pg_views WHERE schemaname IN %s "
-                     "UNION ALL SELECT schemaname, matviewname, definition, 'materialized view' FROM pg_matviews "
+        r = self.run("SELECT v.schemaname, v.viewname, v.definition, 'view', pg_catalog.array_to_string(k.reloptions, ', ') FROM pg_views v "
+                     "JOIN pg_namespace m ON m.nspname = v.schemaname JOIN pg_class k ON k.relnamespace = m.oid AND k.relname = v.viewname "
+                     "WHERE v.schemaname IN %s "
+                     "UNION ALL SELECT schemaname, matviewname, definition, 'materialized view', '' FROM pg_matviews "
                      "WHERE schemaname IN %s" % (sin, sin))
         _need(r)
-        for sch, name, text, kind in r.rows:
-            cat.views[(sch.lower(), name.lower())] = View(sch, name, text or "", kind)
+        for sch, name, text, kind, options in r.rows:
+            cat.views[(sch.lower(), name.lower())] = View(sch, name, text or "", kind, options=options or "")
         r = self.run("""SELECT DISTINCT vn.nspname, v.relname, rn.nspname, r.relname, r.relkind
             FROM pg_rewrite rw JOIN pg_class v ON v.oid = rw.ev_class JOIN pg_namespace vn ON vn.oid = v.relnamespace
             JOIN pg_depend d ON d.objid = rw.oid AND d.classid = 'pg_rewrite'::regclass
@@ -547,18 +636,24 @@ class PostgresEngine(Engine):
                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_type'::regclass
                    AND d.deptype = 'i' ORDER BY 1 LIMIT 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
-            WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+            WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                AND d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
         rs = self.run("SELECT pg_catalog.current_setting('standard_conforming_strings')")
         _need(rs)
-        strings = str(rs.rows[0][0]).lower()
+        strings = self._strings = str(rs.rows[0][0]).lower()
         # a routine written with BEGIN ATOMIC or RETURN (PostgreSQL 14 and later) holds no text in prosrc
         rb = self.run("""SELECT p.oid::int, pg_catalog.pg_get_function_sqlbody(p.oid) FROM pg_proc p JOIN pg_namespace n
             ON n.oid = p.pronamespace WHERE n.nspname IN %s AND p.prosqlbody IS NOT NULL""" % sin)
         if not rb.ok and "prosqlbody" not in rb.error and "pg_get_function_sqlbody" not in rb.error:
             _need(rb)  # an older server has neither, and no such routine
         bodies = dict(rb.rows) if rb.ok else {}
+        rh = self.run("""SELECT p.oid::int, pg_catalog.concat_ws(' ', p.provolatile, p.proisstrict, p.prosecdef, p.proparallel,
+            p.proleakproof, pg_catalog.pg_get_expr(p.proargdefaults, 0)) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname IN %s""" % sin)
+        _need(rh)
+        heads = dict(rh.rows)
         for sch, oid, name, kind, ret, retset, modes, names, types, casts, src, lang, ndef, alltypes, conf, made in \
                 r.rows:
             src = "" if kind == "a" else src or bodies.get(oid) or ""  # an aggregate has no text (`support`)
@@ -578,6 +673,7 @@ class PostgresEngine(Engine):
                           {"f": "function", "p": "procedure", "a": "aggregate", "w": "window"}.get(kind, kind))
             fn.modes = modes  # type: ignore[attr-defined]
             fn.config = [str(x) for x in (conf or [])]
+            fn.header = heads.get(oid, "")
             own = [x.partition("=")[2].strip().lower() for x in fn.config if x.lower().startswith("standard_conforming")]
             fn.backslash = (own[0] if own else strings) == "off"  # type: ignore[attr-defined]  # '\\'' in its strings
             if made:  # a routine the server made for a type (the constructors of CREATE TYPE ... AS RANGE)
@@ -595,7 +691,7 @@ class PostgresEngine(Engine):
         if aggregates:
             r = self.run("""SELECT a.aggfnoid::oid::int,
                 pg_catalog.string_agg(pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(p.proname)
-                    || '()', ', ') FILTER (WHERE n.nspname <> 'pg_catalog' OR p.provolatile = 'v')
+                    || '()', ', ') FILTER (WHERE n.nspname <> 'pg_catalog' OR p.oid::int8 >= 16384 OR p.provolatile = 'v')
                 FROM pg_aggregate a CROSS JOIN LATERAL pg_catalog.unnest(ARRAY[a.aggtransfn::oid, a.aggfinalfn::oid,
                     a.aggcombinefn::oid, a.aggserialfn::oid, a.aggdeserialfn::oid, a.aggmtransfn::oid,
                     a.aggminvtransfn::oid, a.aggmfinalfn::oid]) u(f) JOIN pg_proc p ON p.oid = u.f
@@ -633,20 +729,52 @@ class PostgresEngine(Engine):
 
     def _outside(self, cat: Catalog, sin: str) -> None:
         """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
-        by name, those of PostgreSQL and of an extension whose every overload is declared to change nothing (IMMUTABLE
-        or STABLE), and the foreign tables of the database."""
-        r = self.run("""SELECT p.proname, n.nspname, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v')
+        by name, those whose every overload is PostgreSQL's or compiled code of an extension and declared to change nothing
+        (IMMUTABLE or STABLE), and the foreign tables of the database."""
+        r = self.run("""SELECT p.proname, CASE WHEN n.nspname = 'pg_catalog' AND e.oid IS NULL AND p.oid::int8 >= %d THEN %s ELSE
+            n.nspname::text END, COALESCE(e.extname || CASE WHEN p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL OR EXISTS (SELECT 1
+              FROM pg_aggregate a JOIN pg_proc g ON g.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
+              a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn) WHERE a.aggfnoid = p.oid AND g.prolang NOT IN
+              (12, 13)) THEN %s ELSE '' END, ''),
+            pg_catalog.bool_and(p.provolatile <> 'v'),
+            pg_catalog.max(CASE WHEN p.pronargs = 0 OR p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int > 1 THEN ''
+              WHEN EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype IN ('c', 'd', 'p')) THEN 'row'
+              ELSE 'value' END), pg_catalog.bool_or(EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype
+              IN ('c', 'd', 'p')) AND p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int <= 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+                AND d.refclassid = 'pg_extension'::regclass
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
-            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % sin)
+            WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % (
+                FIRST_OID, self.string_literal(ADDED), self.string_literal(WRITTEN), sin))
         _need(r)
         outside: dict[str, list[tuple[str, str]]] = {}
-        for name, sch, ext, steady in r.rows:
+        unsteady: set = set()
+        for name, sch, ext, steady, how, row in r.rows:
+            key = (sch.lower(), name.lower())
+            cat.outside_fields[key] = "row" if row else cat.outside_fields.get(key) or how
             outside.setdefault(name.lower(), []).append((sch.lower(), ext or ""))
-            if steady and (ext or sch == "pg_catalog"):
+            if steady and (ext or sch == "pg_catalog") and not ext.endswith(WRITTEN):
                 cat.steady_routines.add((sch.lower(), name.lower()))
+            else:
+                unsteady.add((sch.lower(), name.lower()))
+        cat.steady_routines -= unsteady
         cat.outside_routines = outside
+        text = "p.prosrc" if 0 < self.major < 14 else "pg_catalog.concat_ws('', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid))"
+        # the default of a parameter runs with the call, also that of a compiled function
+        r = self.run("""SELECT n.nspname, p.proname, pg_catalog.string_agg(pg_catalog.concat_ws(' \n;\n ', CASE WHEN p.prolang IN (12, 13)
+                THEN '' ELSE %(t)s END, 'SELECT ' || pg_catalog.pg_get_expr(p.proargdefaults, 0)), ' \n;\n '),
+                pg_catalog.bool_or(p.provolatile = 'v')
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+            WHERE n.nspname <> 'pg_catalog' GROUP BY 1, 2 HAVING
+            pg_catalog.bool_or(p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL) AND pg_catalog.bool_and(
+            p.prokind = 'f' AND p.proconfig IS NULL AND (p.prolang IN (12, 13) OR l.lanname IN ('sql', 'plpgsql')
+            AND %(t)s <> '') AND EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid
+            AND e.deptype = 'e'))""" % {"t": text})
+        _need(r)
+        cat.extension_code = {(s.lower(), n.lower()): t for s, n, t, _ in r.rows if paths_set(t) == set() and not (
+            "\\" in t and self._strings != "on")}
+        cat.extension_volatile = {(s.lower(), n.lower()) for s, n, _, v in r.rows if v}
         r = self.run("""SELECT n.nspname, c.relname, s.srvname FROM pg_foreign_table ft JOIN pg_class c
             ON c.oid = ft.ftrelid JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_foreign_server s ON s.oid = ft.ftserver ORDER BY 1, 2""")
@@ -659,20 +787,22 @@ class PostgresEngine(Engine):
         cat.foreign_tables = foreign
         self._hidden(cat, sin)
 
-    # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing and
-    # the constructors the server made for a range type
+    # the functions named by a query as calls, but those of PostgreSQL and the compiled ones of an extension declared to
+    # change nothing and the constructors the server made for a range type; and those that run or read what a text names
     _CALLS = """(SELECT pg_catalog.string_agg('select ' || pg_catalog.quote_ident(fn.nspname) || '.' ||
         pg_catalog.quote_ident(f.proname) || '();', ' ')
         FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
-        fn.nspname <> 'pg_catalog' AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
-        AND e.objid = f.oid AND e.deptype = 'e')) AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid =
-        'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
+        f.proname IN ('""" + "', '".join(sorted(_RUNS_TEXT)) + """') OR (fn.nspname <> 'pg_catalog' OR
+        f.oid::int8 >= 16384) AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
+        AND e.objid = f.oid AND e.deptype = 'e' AND f.prolang IN (12, 13))) AND NOT EXISTS (SELECT 1 FROM pg_depend i
+        WHERE i.classid = 'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
     # what an expression kept in the catalog uses: the functions, and those of the operators, of a row of pg_depend
     _USED = """SELECT u.refobjid FROM pg_depend u WHERE u.classid = '%s'::regclass AND u.objid = %s
         AND u.refclassid = 'pg_proc'::regclass UNION SELECT o.oprcode::oid FROM pg_depend u JOIN pg_operator o
         ON o.oid = u.refobjid WHERE u.classid = '%s'::regclass AND u.objid = %s
         AND u.refclassid = 'pg_operator'::regclass"""
-    _OURS = "NOT IN ('pg_catalog', 'information_schema') AND %s.nspname NOT LIKE 'pg\\_toast%%'"
+    # what is not the server's own, by its schema, or by its object identifier where somebody added it there
+    _OURS = "(%s.nspname NOT IN ('pg_catalog', 'information_schema') OR %s::int8 >= 16384) AND %s.nspname NOT LIKE 'pg\\_toast%%'"
 
     def _hidden(self, cat: Catalog, sin: str) -> None:
         """Either side: what runs code without a call by its name (`base.Hidden`), of every schema but PostgreSQL's own.
@@ -682,34 +812,43 @@ class PostgresEngine(Engine):
             _need(r)
             return r.rows
 
-        def ours(alias: str) -> str:
-            return "%s.nspname %s" % (alias, self._OURS % alias)
+        def ours(alias: str, oid: str = "c.oid") -> str:
+            return self._OURS % (alias, oid, alias)
 
         def used(cls: str, oid: str) -> str:
             return self._CALLS % (self._USED % (cls, oid, cls, oid))
+        cat.role_schemas = {n for n, in rows("SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname")}
+        cat.path_schemas = self._paths_set(cat, rows)
+
+        def on_path(sch: str) -> bool:
+            return cat.path_schemas is None or sch.lower() in cat.path_schemas or sch.startswith("pg_temp")
         out: list[Hidden] = []
         of_type: list[tuple[Hidden, list[int]]] = []  # what a value of a type runs, and the types
         for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
                 pg_catalog.pg_get_expr(k.conbin, 0), %s FROM pg_constraint k JOIN pg_type t ON t.oid = k.contypid
                 JOIN pg_namespace n ON n.oid = t.typnamespace WHERE k.contypid <> 0 AND k.contype = 'c' AND %s
-                ORDER BY 1, 2, k.conname""" % (used("pg_constraint", "k.oid"), ours("n"))):
+                ORDER BY 1, 2, k.conname""" % (used("pg_constraint", "k.oid"), ours("n", "t.oid"))):
             of_type.append((Hidden("the check of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
         # a default of a domain is taken by a column or a variable of that type
         for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
                 pg_catalog.pg_get_expr(t.typdefaultbin, 0), %s FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
                 WHERE t.typtype = 'd' AND t.typdefaultbin IS NOT NULL AND %s ORDER BY 1, 2""" % (
-                    used("pg_type", "t.oid"), ours("n"))):
+                    used("pg_type", "t.oid"), ours("n", "t.oid"))):
             of_type.append((Hidden("the default of the type %s.%s" % (sch, name), _expr(text, calls)), [oid]))
         for a, b, oa, ob, calls in rows("""SELECT * FROM (SELECT pg_catalog.format_type(c.castsource, NULL),
                 pg_catalog.format_type(c.casttarget, NULL), c.castsource::int8, c.casttarget::int8, %s AS calls FROM pg_cast c
                 WHERE c.castfunc <> 0) x WHERE calls IS NOT NULL ORDER BY 1, 2""" % (
                     self._CALLS % "c.castfunc::oid")):
-            of_type.append((Hidden("the cast from %s to %s" % (a, b), calls), [oa, ob]))
-        for sch, name, oa, ob, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
-                o.oprright::int8, %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
+            of_type.append((Hidden("the cast from %s to %s%s" % (a, b, " (one that only converts can be made WITH INOUT)" * (b == "text")), calls), [oa, ob]))
+        fns = "o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid" + "".join(  # the planner may take these two for it
+            ", (SELECT x.oprcode::oid FROM pg_operator x WHERE x.oid = o.%s)" % k for k in ("oprcom", "oprnegate"))
+        for sch, name, oa, ob, other, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
+                o.oprright::int8, EXISTS (SELECT 1 FROM pg_proc f WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR f.oid::int8 >= %d AND
+                NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = f.oid AND e.deptype = 'e'))),
+                %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
                 WHERE calls IS NOT NULL ORDER BY 1, 2, 3, 4""" % (
-                    self._CALLS % "o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid")):
-            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name)
+                    fns, FIRST_OID, self._CALLS % fns)):
+            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name, schema="" if other or on_path(sch) else sch)
             if name in _UNWRITTEN:  # LIKE, IN, DISTINCT, ORDER BY, CASE x WHEN use it without its symbol
                 of_type.append((h, [x for x in (oa, ob) if x]))
             else:
@@ -722,9 +861,12 @@ class PostgresEngine(Engine):
                 %s AS calls FROM pg_range g) x WHERE calls IS NOT NULL ORDER BY 1""" % (
                     self._CALLS % "g.rngcanonical::oid, g.rngsubdiff::oid")):
             of_type.append((Hidden("the range type %s" % typ, calls), [oid]))
-        cat.by_case = {n for n, in rows("""SELECT pg_catalog.lower(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid =
-            c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING pg_catalog.count(DISTINCT c.relname) > 1
-            AND pg_catalog.bool_or(n.nspname IN %s)""" % sin)}
+        cat.schemas_by_case = {n for n, in rows("SELECT pg_catalog.lower(n.nspname) FROM pg_namespace n GROUP BY 1 HAVING "
+                                               "pg_catalog.count(*) > 1 AND pg_catalog.bool_or(n.nspname IN %s)" % sin)}
+        cat.by_case = {n: a if a == b else "" for n, a, b in rows("""SELECT pg_catalog.lower(c.relname), pg_catalog.min(c.relname::text)
+            FILTER (WHERE n.nspname IN %s), pg_catalog.max(c.relname::text) FILTER (WHERE n.nspname IN %s) FROM pg_class c JOIN
+            pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING
+            pg_catalog.count(DISTINCT c.relname) > 1 AND pg_catalog.bool_or(n.nspname IN %s)""" % (sin, sin, sin))}
         # the places of a table: of a partition or a child too, which a statement on the parent reaches
         up: dict[tuple, set] = {}
         for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
@@ -752,7 +894,8 @@ class PostgresEngine(Engine):
                 cat.foreign_tables.setdefault("%s.%s" % (s, t), cat.foreign_tables["%s.%s" % key])
                 cat.foreign_tables.setdefault(t, cat.foreign_tables["%s.%s" % key])
         k_used = self._CALLS % (self._USED % (("pg_constraint", "x.oid") * 2) +
-                                " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop)")
+                                " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop || x.conpfeqop || x.conppeqop || "
+                                "x.conffeqop)")
         kept = ("pg_partitioned_table x JOIN pg_class c ON c.oid IN (WITH RECURSIVE d(oid) AS (SELECT x.partrelid UNION SELECT "
                 "i.inhrelid FROM pg_inherits i JOIN d ON i.inhparent = d.oid) SELECT d.oid FROM d)")  # a partition keeps the key
         for what, kind, name, text, calls, table, where in (
@@ -764,7 +907,7 @@ class PostgresEngine(Engine):
                  used("pg_attrdef", "x.oid"), "pg_attrdef x JOIN pg_class c ON c.oid = x.adrelid JOIN pg_attribute a "
                  "ON a.attrelid = c.oid AND a.attnum = x.adnum", "true"),
                 ("the constraint %s of", "plan", "x.conname", "pg_catalog.pg_get_expr(x.conbin, x.conrelid)", k_used,
-                 "pg_constraint x JOIN pg_class c ON c.oid = x.conrelid", "x.contype IN ('c', 'x')"),
+                 "pg_constraint x JOIN pg_class c ON c.oid IN (x.conrelid, x.confrelid)", "x.contype IN ('c', 'x', 'f')"),
                 ("the index %s of", "plan", "i.relname", "pg_catalog.concat_ws(', ', "
                  "pg_catalog.pg_get_expr(x.indexprs, x.indrelid), "
                  "pg_catalog.pg_get_expr(x.indpred, x.indrelid))", used("pg_class", "x.indexrelid"), "pg_index x JOIN pg_class c "
@@ -784,25 +927,25 @@ class PostgresEngine(Engine):
                     "SELECT n.nspname, c.relname, %s, %s, %s FROM %s JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE %s AND (%s) ORDER BY 1, 2, 3" % (name, text, calls, table, ours("n"), where)):
                 key = (sch.lower(), tab.lower())
-                # the planner computes a call of constants in an index or a check when the table is only read
-                when = "read" if kind == "read" or kind == "plan" and _constant_call(tx or "") else "write"
+                # "plan": the planner may compute a call in it (of constants, or within an SQL function) for any statement
+                when = "write" if kind == "write" else "read"
                 out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
                                   names={t for _, t in _above(key, up)} if when == "read" else set(),
                                   tables=_above(key, up), when=when, not_read="it writes a table, and what that fires is "
-                                  "not followed: " + NOT_READ if what[:8] == "the rule" and _RULE_WRITES.search(tx or "") else ""))
+                                  "not followed: " + NOT_READ if what[:8] == "the rule" and (
+                                      _RULE_WRITES.search(tx or "") or sch not in cat.schemas and _above(key, up) - {key}) else ""))
         for sch, tab, nm, tx, cl in rows("""SELECT n.nspname, c.relname, x.stxname, pg_catalog.array_to_string(
                 pg_catalog.pg_get_statisticsobjdef_expressions(x.oid), ', '), %s FROM pg_statistic_ext x JOIN pg_class c ON c.oid =
                 x.stxrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE x.stxexprs IS NOT NULL AND %s ORDER BY 1, 2, 3""" % (
                     used("pg_statistic_ext", "x.oid"), ours("n"))) if not 0 < self.major < 14 else []:
             of = _above((sch.lower(), tab.lower()), up)
-            if _constant_call(tx or ""):  # computed when a query over the table is planned
-                out.append(Hidden("the statistics %s of the table %s.%s" % (nm, sch, tab), _expr(tx, cl), when="read",
-                                  names={t for _, t in of}, tables=of))
+            out.append(Hidden("the statistics %s of the table %s.%s" % (nm, sch, tab), _expr(tx, cl), when="read",
+                              names={t for _, t in of}, tables=of))
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
         for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
-                pn.nspname || '.' || p.proname, CASE WHEN pn.nspname = 'pg_catalog' THEN 'plpgsql' ELSE l.lanname END,
-                CASE WHEN pn.nspname = 'pg_catalog' THEN '' ELSE p.prosrc END, p.proconfig, CASE WHEN g.tgqual IS NULL THEN '' ELSE
+                pn.nspname || '.' || p.proname, CASE WHEN p.oid::int8 < 16384 THEN 'plpgsql' ELSE l.lanname END,
+                CASE WHEN p.oid::int8 < 16384 THEN '' ELSE p.prosrc END, p.proconfig, CASE WHEN g.tgqual IS NULL THEN '' ELSE
                 substring(pg_catalog.pg_get_triggerdef(g.oid) FROM ' WHEN \\((.*)\\) EXECUTE ') END, %s
                 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_proc p ON p.oid = g.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
@@ -817,12 +960,38 @@ class PostgresEngine(Engine):
             if lang != "plpgsql":
                 out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function "
                                   "%s is written in the language %s, which is not read: %s" % (fn, lang, NOT_READ)))
-            elif path_by_case(Function("", fn, [], "", src or "", config=conf or []), cat.schemas):
-                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write",
-                                  not_read="its function %s %s" % (fn, PATH_BY_CASE)))
+            elif path_unknown(Function("", fn, [], "", src or "", config=conf or []), cat.schemas, cat.role_schemas):
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function %s %s" % (
+                    fn, path_unknown(Function("", fn, [], "", src or "", config=conf or []), cat.schemas, cat.role_schemas))))
+            elif _above(key, up) - {key} and sch not in cat.schemas:
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="the table is a "
+                                  "partition or a child of another and its schema is not read: " + NOT_READ))
             elif _above(key, up) - {key}:
                 out.append(Hidden("the trigger " + where, src or "", tables=_above(key, up) - {key}, when="write", body=True))
         cat.hidden = out
+
+    def _paths_set(self, cat: Catalog, rows: Any) -> set | None:
+        """The schemas in which an operator or a function written without one may be found while any text runs that is
+        not refused: those read, public, the session's path, and every path that a routine has or sets. A routine that
+        belongs to an extension is compiled or is not read, but for the function of a trigger."""
+        with self.application_path():
+            cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
+        if rows("""SELECT 1 FROM (SELECT ev_action FROM pg_rewrite WHERE oid::int8 >= %d UNION ALL SELECT ev_qual FROM pg_rewrite
+                UNION ALL SELECT adbin FROM pg_attrdef UNION ALL SELECT conbin FROM pg_constraint UNION ALL SELECT polqual FROM pg_policy
+                UNION ALL SELECT polwithcheck FROM pg_policy UNION ALL SELECT tgqual FROM pg_trigger UNION ALL SELECT typdefaultbin
+                FROM pg_type UNION ALL SELECT proargdefaults FROM pg_proc%s) r(ev_action) WHERE r.ev_action::text ~ ':funcid 2078 ' LIMIT 1""" % (
+                    FIRST_OID, "" if 0 < self.major < 14 else " UNION ALL SELECT prosqlbody FROM pg_proc")):
+            return None  # set_config (its number in every version) outside the text of a routine: any path
+        out = {"pg_catalog", "public", *cat.session_path, *(s.lower() for s in [*cat.schemas, *cat.role_schemas])}
+        for conf, src in rows("""SELECT p.proconfig, p.prosrc FROM pg_proc p WHERE p.oid::int8 >= %d AND p.prolang NOT IN (12, 13)
+                AND (p.proconfig IS NOT NULL OR p.prosrc ~* 'search_path|schema|reset|discard') AND (p.prorettype =
+                'trigger'::regtype OR NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND
+                e.objid = p.oid AND e.deptype = 'e'))""" % FIRST_OID):
+            said = paths_set(src)
+            if said is None:
+                return None
+            out |= said | set(_search_path(Function("", "", [], "", "", config=conf or [])) or [])
+        return out
 
     def _reached_by_type(self, of_type: list, rows: Any) -> None:
         """Where a value of a type may stand without the type's name: the names of the types, tables and views that hold
@@ -1099,23 +1268,28 @@ class PostgresEngine(Engine):
         self.limit_in_force_s = timeout_s
         self._guard_by_xid = write
         return self.effects_txid() if not write else \
-            str(self.conn.execute("SELECT pg_catalog.pg_current_xact_id()::text").fetchone()[0])
+            str(self.conn.execute("SELECT pg_catalog.pg_current_xact_id()").fetchone()[0])
 
     def effects_txid(self) -> str | None:
         if getattr(self, "_guard_by_xid", True):
-            r = self.conn.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()::text").fetchone()
+            r = self.conn.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchone()
         else:
-            r = self.conn.execute("SELECT pg_catalog.pg_backend_pid()::text || '/' || pg_catalog.now()::text").fetchone()
+            r = self.conn.execute("SELECT pg_catalog.pg_backend_pid(), pg_catalog.now()").fetchone()
+            return "%s/%s" % tuple(r)
         return None if r is None or r[0] is None else str(r[0])
 
     def effects_exec(self, sql: str, max_rows: int | None = None) -> Result:
         """One statement after a savepoint: when it fails, the transaction is rolled back to the savepoint and stays
         open (the failed statement's own work undone, as on Oracle). With max_rows, at most that many rows are held
         (`_execute`)."""
-        self.conn.execute("SAVEPOINT sqlverify_call")
+        self.conn.execute("SAVEPOINT sqlverify_call; " + self._path_sql(True))
+        self._in_app = True
         r = self._execute(sql, max_rows)
         if r.error and not (self.conn.closed or self.conn.broken):
             self.conn.execute("ROLLBACK TO SAVEPOINT sqlverify_call")
+            self._in_app = False
+        else:
+            self._set_path(False)
         return r
 
     def effects_rollback(self) -> None:
@@ -1132,9 +1306,9 @@ class PostgresEngine(Engine):
         sequence is not transactional: it shows every value taken, by any session, rolled back or not."""
         if not cat.schemas:
             return {}
-        r = self.run("SELECT schemaname, sequencename, last_value::text FROM pg_sequences WHERE schemaname IN %s "
+        r = self.run("SELECT schemaname, sequencename, last_value FROM pg_sequences WHERE schemaname IN %s "
                      "ORDER BY 1, 2" % self._in(cat.schemas))
-        return {"%s.%s" % (a, b): {"last_value": c} for a, b, c in r.rows} if r.ok else {}
+        return {"%s.%s" % (a, b): {"last_value": None if c is None else str(c)} for a, b, c in r.rows} if r.ok else {}
 
     def call_effects(self, fn: Function, params: list, values: list) -> tuple[str, dict]:
         """Call a routine inside the open transaction: CALL for a procedure (an OUT parameter given as a typed
@@ -1182,7 +1356,8 @@ class PostgresEngine(Engine):
                     out[key] = {"columns": [], "rows": [], "note": "the cursor was not opened"}
                     continue
                 # at most MAX_CALL_ROWS + 1 rows are asked for (never FETCH ALL): more is "more than N rows"
-                f = self._execute("FETCH %d FROM %s" % (MAX_CALL_ROWS + 1, self.quote(str(v))))
+                with self.application_path():  # the application's code runs while its cursor is fetched
+                    f = self._execute("FETCH %d FROM %s" % (MAX_CALL_ROWS + 1, self.quote(str(v))))
                 if f.ok and len(f.rows) > MAX_CALL_ROWS:
                     out[key] = {"columns": f.columns, "rows": [], "too_many": MAX_CALL_ROWS}
                     self._execute("CLOSE %s" % self.quote(str(v)))

@@ -39,8 +39,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import (ANY_NAME, CHANGE, COPY, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing, _search_path,
-                      _unq, clean, shortened, split_args, strip_comments, words)
+from .sources import (ADDED, ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, WRITTEN, _PG_CALL, _PG_IDENT,
+                      Units, _closing, _search_path, _unq, clean, named_calls, sets_path, shortened, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -222,7 +222,8 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
 # random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
 _RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
            "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
-_ATTRIBUTE = re.compile(r"(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])" % _PG_IDENT)
+# a setting that prints numbers shorter for the tool too, or set_config with a name that is not one plain text
+_DIGITS = re.compile(r"""(?i)extra_float_digits|(?<![\w$])set_config"?\s*\((?!\s*'[^'\\]*'\s*(?:::\s*(?:pg_catalog\s*\.\s*)?text\s*)?,)""")
 _SYMBOLS = re.compile(r"[-+*/<>=~!@#%^&|`?]+")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
@@ -244,16 +245,18 @@ class Resolver:
     fills `outside_routines`, `steady_routines` and `foreign_tables`). target: a PostgreSQL target, or any side whose
     calls run in a transaction that may write (see the module text)."""
 
-    def __init__(self, cat: Any, target: bool = False):
+    def __init__(self, cat: Any, target: bool = False, proven: Any = None):
         self.target = target
         self.read = {s.lower() for s in (cat.schemas or [])}
         self.app = {f.name.lower() for f in cat.functions}
         self.known = getattr(cat, "outside_routines", None) is not None
         self.outside: dict[str, list[tuple[str, str]]] = getattr(cat, "outside_routines", None) or {}
-        self.steady: set = getattr(cat, "steady_routines", None) or set()
+        self.good = harmless_code(cat) if proven is None else proven
+        self.steady: set = (getattr(cat, "steady_routines", None) or set()) | (self.good if target else set())
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
         self.cat = cat
         self._all_paths: list[str] | None = None
+        self.may: set | None = getattr(cat, "path_schemas", None)  # where a name without a schema may be found; None: anywhere
 
     def reasons(self, text: str, path: list | None = None) -> list[str]:
         """Why a text must not be called, each once: by what it calls, and by what runs without a call by its name
@@ -277,8 +280,10 @@ class Resolver:
         c = clean(text, "postgres")
         # an unqualified name may be that of a schema not read, by the path of the session or of a routine (its own, or
         # that of one that calls it), and by any schema where a text sets the path itself
-        self.path = [x for x in path or self._paths() if x not in self.read] + ["pg_catalog"]
+        self.path = [x for x in path or self._paths() if x not in self.read and x != "pg_catalog"] + ["pg_catalog"]
         out: list[str] = []
+        if _DIGITS.search(strip_comments(text, "postgres")):
+            out.append("may set extra_float_digits, under which a number is printed with fewer digits and a difference is not seen")
         if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
         if re.search(COPY, c) and not self.target:  # on a target `sources.OUTSIDE` says it
@@ -293,9 +298,8 @@ class Resolver:
             why = self._call(qual, name, c, m)
             if why:
                 out.append(why)
-        for m in _ATTRIBUTE.finditer(c):  # (x).f is f(x), whatever the type of x
-            name = _unq(m.group(1))
-            if name not in self.app and name not in PURE_NAMES and not self._harmless(name):
+        for name, _, paren in named_calls(c, self._unread, self._as_field):
+            if not paren:  # x.f for f(x)
                 out.append(self._off_the_lists(name, self.outside[name]) + ": " + NOT_READ)
         named: set[str] = set()
         for w in re.findall(QUALIFIED, c) if self.foreign else []:
@@ -305,8 +309,7 @@ class Resolver:
             hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
             if hit:
                 out.append("reads or writes the foreign table %s, which reaches another server" % hit)
-        out += ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
-                for n in sorted(words(text, "postgres") & self.cat.by_case)]
+        out += self._other_case(text, c)
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
@@ -314,37 +317,72 @@ class Resolver:
         """The schemas an unqualified name may be found in, but those read: public, those of every routine's own
         search_path, and all of them when a routine's text sets the path."""
         if self._all_paths is None:
-            out = {"public"} | {x for f in self.cat.functions for x in _search_path(f) or []}
-            if any("search_path" in strip_comments(f.source or "").lower() for f in self.cat.functions):
+            out = {"public", *self.cat.session_path} | {x for f in self.cat.functions for x in _search_path(f) or []}
+            if any(sets_path(f.source) for f in self.cat.functions):
                 out |= {s for hits in self.outside.values() for s, ext in hits if not ext}
             self._all_paths = sorted(out - {"pg_catalog"})
         return self._all_paths
 
     def _harmless(self, name: str) -> bool:
         """Whether no routine outside the application of this name may change anything (or there is none)."""
-        return all((s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
-                   for s, e in self.outside.get(name, []))
+        return name not in _RUNS_TEXT and all(
+            (s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
+            for s, e in self.outside.get(name, []))
+
+    def _unread(self, name: str) -> bool:
+        return name not in PURE_NAMES and not self._harmless(name) or bool(self._beside(name))
+
+    def _beside(self, name: str) -> list[tuple[str, str]]:
+        """The routines of this name that no one read and that an unqualified call may reach."""
+        return [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1] or
+                x[1].endswith(WRITTEN) and (self.may is None or x[0] in self.may) and (x[0], name) not in self.good]
+
+    def _as_field(self, name: str, row: bool) -> bool:
+        """Whether x.name can be the call of a routine not read; row: x is a row for sure."""
+        fields = [self.cat.outside_fields.get((s, name), "row") for s, _ in self.outside.get(name, [])]
+        return "row" in fields or "value" in fields and not row
+
+    def _other_case(self, text: str, c: str) -> list[str]:
+        """The names of tables, views and schemas a text says (c: cleaned) that are, letter by letter, not those read."""
+        if not self.cat.schemas_by_case and not self.cat.by_case:
+            return []
+        said = {x.replace('""', '"') for x in re.findall(r'"((?:[^"]|"")+)"', strip_comments(text, "postgres"))} | \
+            set(re.findall(IDENT, re.sub(r'"(?:[^"]|"")*"', " ", c)))
+        low = [s.lower() for s in self.cat.schemas]
+        return ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+                for n in sorted(said) if self.cat.by_case.get(n.lower(), n) != n] + [
+            "names the schema %s, and two schemas differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+                for n in sorted(said) if n.lower() in self.cat.schemas_by_case and (
+                    n not in self.cat.schemas or low.count(n.lower()) > 1)]
 
     def _call(self, qual: str, name: str, c: str, m: re.Match) -> str:
         after = m.end()
+        if name == "set_config" and not re.match(r"\s*''\s*(?:::\s*(?:pg_catalog\s*\.\s*)?text\s*)?,", c[after:]):
+            return "calls set_config with a setting that is not written as one plain text: %s" % NOT_READ
         if name in _RUNS_TEXT and (name not in self.app or qual == "pg_catalog") and name in self.outside:
             return "calls %s, which runs the statement or reads the object that a text given to it names: %s" % (
                 name, NOT_READ)
+        added = [x for x in self.outside.get(name, []) if x[0] == ADDED] if qual in ("", "pg_catalog") else []
+        if added:
+            return "%s: %s" % (self._off_the_lists(name, added), NOT_READ)
         if _known(name):
             return ""
         if qual and qual != "pg_catalog":
             if qual in self.read:  # the application's own code (followed by sources.closure), a table's column list,
-                own = [x for x in self.outside.get(name, []) if x[0] == qual]  # or an extension's routine
-                return self._outside(name, own) if own and name not in self.app else ""
+                own = [x for x in self.outside.get(name, []) if x[0] == qual and (  # or an extension's routine
+                    name not in self.app or x[1].endswith(WRITTEN))]
+                return self._outside(name, own) if own else ""
             hits = [x for x in self.outside.get(name, []) if x[0] == qual]
             if hits:
                 return self._outside(name, hits)
             return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
-            first = [x for x in self.outside.get(name, []) if x[0] in self.path and not (
-                x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
+            beside = self._beside(name)  # by a path that a routine which calls this one has set
+            first = [x for x in self.outside.get(name, [])
+                     if (x[0] in self.path or x[1].endswith(WRITTEN) and (x[0] in self.read or x in beside)) and not (
+                         x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
             return self._outside(name, first) if first else ""
-        own = [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1]]
+        own = self._beside(name)
         if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
             return self._outside(name, own)
         if name in CONDITIONAL:
@@ -441,6 +479,7 @@ def view_reasons(text: str, cat: Any, unit_closure: dict[str, list[str]], units:
 
 
 # what a transaction that is rolled back does not undo, or what cannot be read
+_WRITES = "writes data"
 _STAYS = re.compile(r"a sequence|dynamic SQL|outside the call|unknown")
 
 
@@ -457,7 +496,8 @@ def _names_and_signs(text: str) -> tuple[set[str], list[str]]:
 def _reaches(h: Any, named: set[str], signs: list[str]) -> bool:
     """Whether a text of these names and signs may reach a place that runs code without a call by its name
     (`base.Hidden`)."""
-    return h.when != "write" and (h.always or bool(h.names & named) or bool(h.symbol) and any(h.symbol in x for x in signs))
+    return h.when != "write" and (h.always or bool(h.names & named) or bool(h.symbol) and any(h.symbol in x for x in signs) and (
+        not h.schema or bool({h.schema, h.schema.lower()} & named)))
 
 
 def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, str]]:
@@ -474,16 +514,22 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             views[k[1]] = views.get(k[1], "") + "\n" + (getattr(v, "text", "") or "")
     stored = {"stored %s.%s" % k: k for k, v in cat.views.items() if getattr(v, "kind", "") == "materialized view"}
     hidden = {"%d %s" % (i, h.what): h for i, h in enumerate(getattr(cat, "hidden", None) or [])}
-    if not views and not hidden and not stored:
+    code = {"code %s.%s" % k: k for k in getattr(cat, "extension_code", None) or {}}
+    if not views and not hidden and not stored and not code:
         cat.runs_when_read = ({}, [], {})
         return cat.runs_when_read
     units = Units(cat, "postgres")
-    res = Resolver(cat, target=True)
+    # a text that calls code of an extension reaches the text of it (`called`)
+    res, within = (Resolver(cat, target=True, proven=set(code.values()) - x) for x in (cat.extension_volatile, set()))
     for h in hidden.values():
-        if h.view and h.view[0] in res._paths():
+        if h.view and h.view[0] in ("pg_catalog", *res._paths()):
             h.names.add(h.view[1])
     texts = {**{"view " + n: t for n, t in views.items()}, **{n: h.text for n, h in hidden.items()},
-             **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts}
+             **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts,
+             **{n: cat.extension_code[k] for n, k in code.items()}}
+    code_of: dict[str, list[str]] = {}
+    for n, k in code.items():
+        code_of.setdefault(k[1], []).append(n)
     shown = {n: h.what for n, h in hidden.items()}
     calls: dict[str, list[str]] = {}
     reached = {m: h for m, h in hidden.items() if h.when != "write"}
@@ -501,9 +547,11 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             t = texts[n]
             named, signs = _names_and_signs(t)
             places = [m for w in sorted(named & set(by_name)) for m in by_name[w]] + [
-                m for m in by_sign if _reaches(hidden[m], set(), signs)] + (by_routine.get(n, []) if n in units.texts else [])
+                m for m in by_sign if _reaches(hidden[m], named, signs)] + (by_routine.get(n, []) if n in units.texts else [])
             calls[n] = units.calls(t, n) + ["view " + w for w in sorted(named & set(views))] + [
-                m for m in dict.fromkeys(places) if m != n]
+                m for m in dict.fromkeys(places) if m != n] + [
+                m for w in sorted(named & set(code_of)) for m in code_of[w] if m != n and (
+                    res.may is None or code[m][0] in res.may or code[m][0] in named)]
         return calls[n]
     own: dict[str, list[str]] = {}
 
@@ -516,24 +564,31 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             unread = hidden[n].not_read if n in hidden else units.not_read.get(n, "")
             if not unread and not t.strip() and (n.startswith(("view ", "stored ")) or n in hidden and hidden[n].view):
                 unread = "its text could not be read: " + NOT_READ
-            own[n] = sorted({x for x in by_text + res.called(t, units.paths.get(n)) + [unread]
-                             if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
+            writes = ["%s (%s), and what that fires is not followed: %s" % (_WRITES, x, NOT_READ) for x in by_text if x in (
+                "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "DDL")]
+            own[n] = sorted({x for x in by_text + writes + (within if n in code else res).called(t, units.paths.get(n)) + [unread]
+                             if n in code and x or _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
         return own[n]
 
     def reasons(start: str, sequences: bool = True) -> list[str]:
-        order = [start]
+        order, seen = [start], {start}
         for n in order:  # grows while it is read
-            order += [m for m in called(n) if m not in order]
+            new = [m for m in dict.fromkeys(called(n)) if m not in seen]
+            order += new
+            seen.update(new)
+        # of a trigger of a partition `effects.Reacher` follows what it writes
+        body = start in hidden and hidden[start].body
+        told = {n: [x for x in says(n) if not (body and x.startswith(_WRITES))] for n in order}
         # what must never run first: the text is cut, and `effects` tells it from a sequence
         return ["%s%s" % ("" if n == start else "calls %s: " % n if n not in shown else "through %s: " % shown[n],
-                          "; ".join(says(n))) for n in sorted(order, key=lambda n: says(n) == ["a sequence"])
-                if says(n) and (sequences or says(n) != ["a sequence"])]
+                          "; ".join(told[n])) for n in sorted(order, key=lambda n: told[n] == ["a sequence"])
+                if told[n] and (sequences or told[n] != ["a sequence"])]
     out: dict[str, str] = {}
     for v in sorted(views):
         rs = reasons("view " + v)
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, shortened("; ".join(rs), 300))
-    for v in set(views) & cat.by_case:
+    for v in [v for v in views if cat.by_case.get(v) == ""]:
         out[v] = "reads the view %s, whose name another one has but for upper and lower case: %s" % (v, NOT_READ)
     places = []
     for n, h in hidden.items():
@@ -543,12 +598,18 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             places.append((h, shortened("; ".join(rs), 300)))
     refreshed = {k: shortened("; ".join(rs), 300) for n, k in stored.items() for rs in [reasons(n)] if rs}
     cat.runs_when_read = (out, places, refreshed)
+    cat.harmless_code = {k for n, k in code.items() if k not in cat.extension_volatile and not reasons(n)}
     return cat.runs_when_read
 
 
 def views_that_run(cat: Any) -> dict[str, str]:
     """The views (lower-case name) whose reading runs code that must not run, with the reason (`_runs`)."""
     return _runs(cat)[0]
+
+
+def harmless_code(cat: Any) -> set[tuple]:
+    """The routines (schema, name) of an extension that are written in SQL or PL/pgSQL and harmless by their texts (`_runs`)."""
+    return cat.harmless_code if getattr(cat, "extension_code", None) and _runs(cat) else set()
 
 
 def stored_that_run(cat: Any) -> dict[tuple, str]:

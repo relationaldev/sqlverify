@@ -80,9 +80,11 @@ from .capture import Captured, Capturer, TableSpec
 from .compare import compare_results, enum_labels_differ, normalize, not_comparable_text, row_key
 from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
+from .lobs import Lobs
 from .match import pair
 from .naming import _find, split_name
-from .sources import Units, _search_path, catalogs_named, direct_reasons, stem_names, strip_comments, words
+from .packages import model
+from .sources import Units, _search_path, catalogs_named, direct_reasons, sets_path, stem_names, strip_comments, words
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
 
@@ -164,6 +166,8 @@ class Reacher:
             from .pg_builtins import Resolver as PgResolver
             self.resolver = PgResolver(cat, target=not getattr(eng, "read_only", False) or
                                        getattr(eng, "read_only_target", False))
+        self.lobs = Lobs(cat, getattr(reach, "models", None) or {k: model(p) for k, p in cat.packages.items()}) if \
+            eng.engine == "oracle" else None
         # the units of this side and which a text calls (`sources.Units`: a name in call position)
         self.units = Units(cat, eng.engine)
         self._own = ""  # the key of the routine whose texts are read (`texts`)
@@ -294,7 +298,7 @@ class Reacher:
             forbidden += ["%s (%s)" % (r, label) for r in says + unread]
             for w in bad:
                 changes = True
-                if re.search("outside the call|dynamic SQL|unknown", self.bad_views[w]):
+                if not re.search(r"must not run: (?:(?:calls|through) [^:;]+: )*a sequence$", self.bad_views[w]):
                     forbidden.append("%s (%s)" % (self.bad_views[w], label))
             catalogs += ["%s (%s)" % (x, label) for x in cats]
             new_tables: list[tuple] = []
@@ -306,6 +310,11 @@ class Reacher:
                         nature[k].add(col)
                 elif what == "view":
                     trig = [x for x in self.triggers.get(k, []) if x.timing == "INSTEAD OF"]
+                    v, over = k, set()  # a default or a rule of the view, and of each one under it
+                    while self.eng.engine == "postgres" and v and v not in over:
+                        over.add(v)
+                        forbidden += ["%s (%s)" % (x, label) for x in self.resolver.on_write(v)]
+                        v = (getattr(self.cat, "updatable_views", None) or {}).get(v)
                     # an event that the trigger does not fire on: the server writes the table under the view
                     evs = {ev for n, ev in writes.written_events(t, self.eng.engine) if self.resolve(n, own_schema)[1] == k}
                     if trig and (evs or {"INSERT", "UPDATE", "DELETE"}) - {ev for x in trig for ev in _events(x)}:
@@ -332,11 +341,11 @@ class Reacher:
             if "" in fed and not trig_table:
                 nature[""] |= fed[""]
             # a write fires the table's triggers, and a foreign key with an action changes the referring tables
-            frontier = list(new_tables)
             events = {ev for _, ev in writes.written_events(t, self.eng.engine)} if new_tables else set()
             deletes, updates = "DELETE" in events and "delete" in t.lower(), "UPDATE" in events
+            frontier = [(k, deletes, updates) for k in new_tables]
             while frontier:
-                k = frontier.pop()
+                k, deletes, updates = frontier.pop()
                 if (k, deletes, updates) in seen_events:
                     continue
                 seen_events.add((k, deletes, updates))
@@ -363,7 +372,8 @@ class Reacher:
                 for child, dl, up in (facts.referred_by if facts else []):
                     if child in self.cat.tables:
                         if dl in _CHANGES_CHILD or up in _CHANGES_CHILD:
-                            frontier.append(child)
+                            # ON DELETE SET NULL or SET DEFAULT updates the row
+                            frontier.append((child, deletes, updates or deletes and dl in ("SET NULL", "SET DEFAULT")))
                     elif deletes and dl in _CHANGES_CHILD or updates and up in _CHANGES_CHILD:
                         forbidden.append("changes %s.%s, a table of a schema that is not read, through a foreign key: what "
                                          "that runs is unknown (%s)" % (*(x.upper() for x in child), label))
@@ -373,7 +383,11 @@ class Reacher:
                     forbidden.append("%s (%s)" % (facts.server_writes, label))
                 if deletes and facts and facts.unseen_children:
                     forbidden.append("%s (%s)" % (facts.unseen_children, label))
+                if (deletes or updates) and facts and facts.unseen_parts:
+                    forbidden.append("%s (%s)" % (facts.unseen_parts, label))
         unknown += self._led_elsewhere(texts, own_schema)
+        if self.lobs is not None:
+            forbidden += self.lobs.told(texts)
         if tables:
             changes = True
         if fires is not None:
@@ -402,7 +416,7 @@ class Reacher:
                 **{"trigger %s.%s on %s.%s" % (x.schema, x.name, *x.table): getattr(x, "path", None) for x in self.cat.triggers}}
         paths = self._kept["paths"]  # type: ignore[index]
         some = [p for p in (paths.get("unit " + self._own.upper() if lab == "its own text" else lab) for lab, _ in texts) if p]
-        by_text = any("search_path" in strip_comments(t or "", "postgres").lower() for _, t in texts)
+        by_text = any(sets_path(t) for _, t in texts)
         out = []
         for lab, t in texts if some or by_text else []:
             for nm in self._says(t)[4]:
@@ -1128,6 +1142,7 @@ class Run:
         self.timeout_s, self.door = timeout_s, door
         self.cap = {"source": Capturer(src, "source", timeout_s, max_rows, door),
                     "target": Capturer(tgt, "target", timeout_s, max_rows, door)}
+        self.cap["source"].above, self.cap["target"].above = getattr(scat, "above", {}), getattr(tcat, "above", {})
         self.max_rows = max_rows
         self.table_names = table_names  # (side, key) -> the name a table is reported under (the pairing's)
         self.seq_before: dict = {}

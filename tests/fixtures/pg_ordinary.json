@@ -1,0 +1,470 @@
+[
+ {
+  "name": "ts config of the server with unaccent",
+  "options": [],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE EXTENSION unaccent",
+   "ALTER TEXT SEARCH CONFIGURATION pg_catalog.english ALTER MAPPING FOR hword, hword_part, word WITH public.unaccent, pg_catalog.english_stem"
+  ]
+ },
+ {
+  "name": "own ts config",
+  "options": [],
+  "called": [
+   "ok",
+   "fts"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE EXTENSION unaccent",
+   "CREATE TEXT SEARCH CONFIGURATION app.fr (COPY = pg_catalog.french)",
+   "ALTER TEXT SEARCH CONFIGURATION app.fr ALTER MAPPING FOR word WITH public.unaccent, pg_catalog.french_stem",
+   "CREATE FUNCTION app.fts(k text) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN length(to_tsvector('app.fr', k)); END $$"
+  ]
+ },
+ {
+  "name": "implicit casts of a migration",
+  "options": [],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE CAST (varchar AS integer) WITH INOUT AS IMPLICIT",
+   "CREATE CAST (text AS numeric) WITH INOUT AS IMPLICIT",
+   "CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT"
+  ]
+ },
+ {
+  "name": "own operators beside the server's",
+  "options": [],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE FUNCTION app.txtnum(text,numeric) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'select $1 = $2::text'",
+   "CREATE OPERATOR app.= (leftarg=text,rightarg=numeric,function=app.txtnum)",
+   "CREATE FUNCTION app.ncat(text,integer) RETURNS text LANGUAGE sql IMMUTABLE AS 'select $1 || $2::text'",
+   "CREATE OPERATOR public.|| (leftarg=text,rightarg=integer,function=app.ncat)"
+  ]
+ },
+ {
+  "name": "operator class in a server's family",
+  "options": [],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE FUNCTION app.lt(text,name) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'select true'",
+   "CREATE FUNCTION app.rcmp(int,int) RETURNS int LANGUAGE sql IMMUTABLE AS 'select btint4cmp($2,$1)'",
+   "CREATE OPERATOR CLASS app.rev FOR TYPE int USING btree AS OPERATOR 1 >, OPERATOR 2 >=, OPERATOR 3 =, OPERATOR 4 <=, OPERATOR 5 <, FUNCTION 1 app.rcmp(int,int)",
+   "CREATE INDEX i ON app.t (a app.rev)"
+  ]
+ },
+ {
+  "name": "case-insensitive collation, publication, event trigger, comments, privileges",
+  "options": [],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE COLLATION app.ci (provider=icu, locale='und-u-ks-level2', deterministic=false)",
+   "CREATE PUBLICATION pub FOR TABLE app.t",
+   "COMMENT ON FUNCTION pg_catalog.lower(text) IS 'x'",
+   "ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO PUBLIC",
+   "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_read_file(text) FROM PUBLIC",
+   "CREATE FUNCTION app.et() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN NULL; END $$",
+   "CREATE EVENT TRIGGER e42 ON ddl_command_end EXECUTE FUNCTION app.et()"
+  ]
+ },
+ {
+  "name": "domains and types over the server's",
+  "options": [],
+  "called": [
+   "ok",
+   "vi"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE DOMAIN app.email AS text CHECK (VALUE ~ '@')",
+   "CREATE DOMAIN app.n AS information_schema.cardinal_number",
+   "CREATE TABLE app.d(id int PRIMARY KEY, e app.email, c app.n, s information_schema.sql_identifier)",
+   "CREATE VIEW app.vi AS SELECT table_name::text AS n FROM information_schema.tables WHERE table_schema='app'",
+   "CREATE FUNCTION app.fe(k int) RETURNS boolean LANGUAGE plpgsql  AS $$ BEGIN RETURN k::text::app.email IS NOT NULL; END $$"
+  ]
+ },
+ {
+  "name": "quoted capital tables beside each other's schemas",
+  "options": [],
+  "called": [
+   "ok",
+   "fu",
+   "fo"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE SCHEMA oth",
+   "CREATE TABLE app.\"User\"(id int PRIMARY KEY, n text)",
+   "CREATE TABLE oth.users(id int)",
+   "CREATE TABLE app.orders(id int PRIMARY KEY)",
+   "CREATE TABLE oth.\"Orders\"(id int)",
+   "CREATE FUNCTION app.fu() RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN (SELECT count(*) FROM app.\"User\"); END $$",
+   "CREATE FUNCTION app.fo() RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN (SELECT count(*) FROM app.orders); END $$"
+  ]
+ },
+ {
+  "name": "hygienic paths",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok",
+   "p1",
+   "p2",
+   "p3",
+   "p4",
+   "p5",
+   "p6",
+   "p7"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE FUNCTION app.p1() RETURNS int LANGUAGE plpgsql SET search_path = '' AS $$ BEGIN RETURN (SELECT count(*) FROM app.t); END $$",
+   "CREATE FUNCTION app.p2() RETURNS int LANGUAGE plpgsql SET search_path = app, pg_temp AS $$ BEGIN RETURN (SELECT count(*) FROM t); END $$",
+   "CREATE FUNCTION app.p3() RETURNS int LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, app, pg_temp AS $$ BEGIN RETURN (SELECT count(*) FROM t); END $$",
+   "CREATE FUNCTION app.p4() RETURNS int LANGUAGE plpgsql  AS $$ BEGIN SET LOCAL search_path TO app, public; RETURN (SELECT count(*) FROM t); END $$",
+   "CREATE FUNCTION app.p5() RETURNS int LANGUAGE plpgsql  AS $$ BEGIN PERFORM set_config('search_path', 'app, public', true); RETURN (SELECT count(*) FROM t); END $$",
+   "CREATE FUNCTION app.p6(k int) RETURNS int LANGUAGE plpgsql SET search_path = app, pg_temp AS $$ BEGIN UPDATE t SET a=a+1 WHERE id=k; RETURN k; END $$",
+   "CREATE FUNCTION app.p7() RETURNS int LANGUAGE plpgsql SET search_path = \"$user\", app, public AS $$ BEGIN RETURN (SELECT count(*) FROM t); END $$"
+  ]
+ },
+ {
+  "name": "partitions, an audit trigger on the parent",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok",
+   "ip",
+   "up",
+   "p:insert",
+   "p:update",
+   "p1:insert",
+   "p1:update"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE TABLE app.log(id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, k int)",
+   "CREATE TABLE app.p(k int PRIMARY KEY, a int) PARTITION BY RANGE(k)",
+   "CREATE TABLE app.p1 PARTITION OF app.p FOR VALUES FROM (0) TO (100)",
+   "CREATE TABLE app.p2 PARTITION OF app.p FOR VALUES FROM (100) TO (100000)",
+   "INSERT INTO app.p VALUES (1,1),(2,2),(101,3)",
+   "CREATE FUNCTION app.ta() RETURNS trigger LANGUAGE plpgsql  AS $$ BEGIN INSERT INTO app.log(k) VALUES (NEW.k); RETURN NEW; END $$",
+   "CREATE TRIGGER t1 AFTER INSERT OR UPDATE ON app.p FOR EACH ROW EXECUTE FUNCTION app.ta()",
+   "CREATE FUNCTION app.ip(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN INSERT INTO app.p VALUES (k+500,1) ON CONFLICT DO NOTHING; RETURN k; END $$",
+   "CREATE FUNCTION app.up(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.p SET a=a+1 WHERE p.k=up.k; RETURN k; END $$"
+  ]
+ },
+ {
+  "name": "inheritance",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok",
+   "ub",
+   "db"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE TABLE app.b(k int PRIMARY KEY, a int)",
+   "CREATE TABLE app.b1(PRIMARY KEY(k)) INHERITS (app.b)",
+   "INSERT INTO app.b1 VALUES (1,1),(2,2)",
+   "CREATE TABLE app.ch(k int REFERENCES app.b1 ON DELETE CASCADE)",
+   "CREATE FUNCTION app.ub(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.b SET a=a+1 WHERE b.k=ub.k; RETURN k; END $$",
+   "CREATE FUNCTION app.db(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN DELETE FROM app.b WHERE b.k=db.k; RETURN k; END $$"
+  ]
+ },
+ {
+  "name": "a view updated through rules",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE VIEW app.vr AS SELECT id, a FROM app.t",
+   "CREATE RULE r AS ON UPDATE TO app.vr DO INSTEAD UPDATE app.t SET a=NEW.a WHERE id=OLD.id",
+   "CREATE FUNCTION app.ur(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.vr SET a=a+1 WHERE id=k; RETURN k; END $$"
+  ]
+ },
+ {
+  "name": "instead of trigger on a view",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok",
+   "ut"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE VIEW app.vt AS SELECT id, a FROM app.t",
+   "CREATE FUNCTION app.ti() RETURNS trigger LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.t SET a=NEW.a WHERE id=OLD.id; RETURN NEW; END $$",
+   "CREATE TRIGGER t1 INSTEAD OF UPDATE ON app.vt FOR EACH ROW EXECUTE FUNCTION app.ti()",
+   "CREATE FUNCTION app.ut(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.vt SET a=a+1 WHERE id=k; RETURN k; END $$"
+  ]
+ },
+ {
+  "name": "indexes and statistics with own functions",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "ok",
+   "rc",
+   "wc",
+   "wg"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "CREATE FUNCTION app.nrm(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'select lower(trim($1))'",
+   "CREATE TABLE app.c(id int PRIMARY KEY, n text, b int); INSERT INTO app.c VALUES (1,'A',1)",
+   "CREATE INDEX i ON app.c (app.nrm(n))",
+   "CREATE INDEX j ON app.c ((n COLLATE \"C\")) WHERE b > 0",
+   "CREATE STATISTICS app.s ON (app.nrm(n)), b FROM app.c",
+   "CREATE TABLE app.g(id int PRIMARY KEY, n text, u text GENERATED ALWAYS AS (upper(n)) STORED); INSERT INTO app.g VALUES (1,'x')",
+   "CREATE FUNCTION app.rc() RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN (SELECT count(*) FROM app.c WHERE app.nrm(n)='a'); END $$",
+   "CREATE FUNCTION app.wc(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.c SET n='B' WHERE id=k; RETURN k; END $$",
+   "CREATE FUNCTION app.wg(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN UPDATE app.g SET n='B' WHERE id=k; RETURN k; END $$"
+  ]
+ },
+ {
+  "name": "backslashes and strings off",
+  "options": [],
+  "called": [
+   "ok",
+   "sl"
+  ],
+  "ddl": [
+   "CREATE TABLE app.t(id int PRIMARY KEY, a int); INSERT INTO app.t VALUES (1,1),(2,2)",
+   "CREATE FUNCTION app.ok(k int) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN coalesce(k,0)+1; END $$",
+   "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET standard_conforming_strings = off', current_database()); END $$",
+   "CREATE FUNCTION app.sl(s text) RETURNS int LANGUAGE plpgsql  AS $$ BEGIN RETURN length(s); END $$",
+   "SET standard_conforming_strings = on",
+   "SELECT ('a\\b')"
+  ]
+ },
+ {
+  "name": "twins read",
+  "options": [],
+  "called": [
+   "t01",
+   "t02",
+   "t03",
+   "t04",
+   "t05",
+   "t06",
+   "t07",
+   "t08",
+   "t09",
+   "t10",
+   "t11",
+   "t12",
+   "t13",
+   "t14",
+   "t15",
+   "t16",
+   "t17",
+   "t18",
+   "t19",
+   "t20",
+   "t21",
+   "t22",
+   "t23",
+   "t25",
+   "t26",
+   "t27",
+   "t28",
+   "t29",
+   "t30",
+   "t31",
+   "t32",
+   "t33",
+   "t34",
+   "t35",
+   "t36",
+   "t37",
+   "t38",
+   "t39",
+   "t40",
+   "t41",
+   "t42",
+   "t43",
+   "t44",
+   "t45",
+   "t46",
+   "t47"
+  ],
+  "ddl": [
+   "CREATE TYPE app.mood AS ENUM('calm','angry')",
+   "CREATE TABLE app.orders(id int PRIMARY KEY, type text, name text, value numeric(10,2), date date, count int, status text, total numeric(10,2), price numeric(10,2),\n   customer int, rate numeric(6,3), key text, \"index\" int, \"order\" int, level int, conflict boolean, range int, list text, hash text, version int, note text, tax numeric(10,2), mood app.mood)",
+   "INSERT INTO app.orders SELECT g, (ARRAY['new','old','x'])[g%3+1], 'n'||g, g*1.5, date '2024-01-01'+g, g, CASE WHEN g%2=0 THEN 'open' ELSE 'closed' END, g*2, g*3, g%4+1, 0.1*g, 'k'||g, g, g, g%5, g%2=0, g, 'l'||g, 'h'||g, 1, NULL, g*0.2, 'calm' FROM generate_series(1,20) g",
+   "CREATE TABLE app.customer(id int PRIMARY KEY, name text, status text, balance numeric(10,2), discount numeric(4,2), age int, email text)",
+   "INSERT INTO app.customer SELECT g,'c'||g,'active',g*10,0.05*g,20+g,'c'||g||'@x.y' FROM generate_series(1,4) g",
+   "CREATE TABLE app.audit(id int GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, what text, amount numeric(10,2))",
+   "CREATE INDEX ix_low ON app.customer (lower(name))",
+   "CREATE INDEX ix_part ON app.orders (customer) WHERE status = 'open'",
+   "CREATE STATISTICS app.stx (dependencies) ON customer, status FROM app.orders",
+   "ALTER TABLE app.orders ADD CONSTRAINT ck CHECK (value >= 0 AND length(name) > 0)",
+   "CREATE VIEW app.v_open AS SELECT id, type, value, date, count, total FROM app.orders WHERE status='open'",
+   "CREATE FUNCTION app.total(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('total'); RETURN 1; END $$",
+   "CREATE FUNCTION app.status(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('status'); RETURN 1; END $$",
+   "CREATE FUNCTION app.balance(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('balance'); RETURN 1; END $$",
+   "CREATE FUNCTION app.price(x int, y int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('price'); RETURN 1; END $$",
+   "CREATE FUNCTION app.discount(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('discount'); RETURN 1; END $$",
+   "CREATE FUNCTION app.level() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('level'); RETURN 1; END $$",
+   "CREATE FUNCTION app.note(x text) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('note'); RETURN 1; END $$",
+   "CREATE FUNCTION app.tax(x numeric) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('tax'); RETURN 1; END $$",
+   "CREATE FUNCTION app.conflict(a int, b int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('conflict'); RETURN 1; END $$",
+   "CREATE FUNCTION app.rate(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('rate'); RETURN 1; END $$",
+   "CREATE FUNCTION app.notify_all() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('notify_all'); RETURN 1; END $$",
+   "CREATE FUNCTION app.customer(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('customer'); RETURN 1; END $$",
+   "CREATE FUNCTION app.result(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('result'); RETURN 1; END $$",
+   "CREATE FUNCTION app.amount(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('amount'); RETURN 1; END $$",
+   "CREATE FUNCTION public.value(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_value'); END $$",
+   "CREATE FUNCTION public.email(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_email'); END $$",
+   "CREATE FUNCTION public.version_of(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_version_of'); END $$",
+   "CREATE FUNCTION public.age_of(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_age_of'); END $$",
+   "CREATE FUNCTION public.list(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_list'); END $$",
+   "CREATE FUNCTION public.hash(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_hash'); END $$",
+   "CREATE FUNCTION public.key(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_key'); END $$",
+   "CREATE FUNCTION app.t01() RETURNS numeric LANGUAGE sql  AS $$ SELECT sum(o.total) FROM app.orders o $$",
+   "CREATE FUNCTION app.t02(k text) RETURNS int LANGUAGE sql  AS $$ SELECT count(*)::int FROM app.orders WHERE type = k $$",
+   "CREATE FUNCTION app.t03() RETURNS numeric LANGUAGE sql  AS $$ SELECT max(o.value) FROM app.orders o WHERE o.status = 'open' $$",
+   "CREATE FUNCTION app.t04(k int) RETURNS text LANGUAGE sql  AS $$ SELECT o.name FROM app.orders o WHERE o.id = k $$",
+   "CREATE FUNCTION app.t05(k int) RETURNS date LANGUAGE sql  AS $$ SELECT date FROM app.orders WHERE id = k $$",
+   "CREATE FUNCTION app.t06() RETURNS int LANGUAGE sql  AS $$ SELECT sum(count)::int FROM app.orders WHERE date > '2024-01-05' $$",
+   "CREATE FUNCTION app.t07(k int) RETURNS numeric LANGUAGE sql  AS $$ SELECT c.balance FROM app.customer c WHERE c.id = k $$",
+   "CREATE FUNCTION app.t08(k int) RETURNS numeric LANGUAGE sql  AS $$ SELECT o.price * o.count - o.total FROM app.orders o WHERE o.id = k $$",
+   "CREATE FUNCTION app.t09() RETURNS numeric LANGUAGE sql  AS $$ SELECT sum(o.value * (1 - c.discount)) FROM app.orders o JOIN app.customer c ON c.id = o.customer $$",
+   "CREATE FUNCTION app.t10() RETURNS int LANGUAGE sql  AS $$ SELECT max(level) FROM app.orders GROUP BY level ORDER BY level LIMIT 1 $$",
+   "CREATE FUNCTION app.t11() RETURNS text LANGUAGE sql  AS $$ SELECT string_agg(o.key, ',' ORDER BY o.key) FROM app.orders o $$",
+   "CREATE FUNCTION app.t12() RETURNS int LANGUAGE sql  AS $$ SELECT max(\"index\") + max(\"order\") FROM app.orders $$",
+   "CREATE FUNCTION app.t13() RETURNS int LANGUAGE sql  AS $$ SELECT count(*)::int FROM app.orders o WHERE o.conflict $$",
+   "CREATE FUNCTION app.t14() RETURNS int LANGUAGE sql  AS $$ SELECT max(range) FROM app.orders WHERE list = 'l3' OR hash = 'h4' $$",
+   "CREATE FUNCTION app.t15() RETURNS text LANGUAGE sql  AS $$ SELECT max(o.hash) FROM app.orders o ORDER BY max(o.list) $$",
+   "CREATE FUNCTION app.t16() RETURNS numeric LANGUAGE sql  AS $$ WITH total AS (SELECT sum(value) AS amount FROM app.orders) SELECT total.amount FROM total $$",
+   "CREATE FUNCTION app.t17() RETURNS numeric LANGUAGE sql  AS $$ SELECT x.rate FROM (SELECT avg(rate) AS rate FROM app.orders) x $$",
+   "CREATE FUNCTION app.t18() RETURNS numeric LANGUAGE sql  AS $$ SELECT sum(total) OVER (PARTITION BY status ORDER BY id) FROM app.orders ORDER BY id LIMIT 1 $$",
+   "CREATE FUNCTION app.t19() RETURNS int LANGUAGE sql  AS $$ SELECT count(*) FILTER (WHERE status = 'open')::int FROM app.orders $$",
+   "CREATE FUNCTION app.t20() RETURNS text LANGUAGE sql  AS $$ SELECT coalesce(max(note), 'none') FROM app.orders $$",
+   "CREATE FUNCTION app.t21(k int) RETURNS numeric LANGUAGE sql  AS $$ SELECT v.total FROM app.v_open v WHERE v.id = k $$",
+   "CREATE FUNCTION app.t22(k text) RETURNS text LANGUAGE sql  AS $$ SELECT lower(name) FROM app.customer WHERE lower(name) = lower(k) $$",
+   "CREATE FUNCTION app.t23(k int) RETURNS text LANGUAGE sql  AS $$ SELECT x.status FROM (VALUES (1,'a'),(2,'b')) AS x(id, status) WHERE x.id = k $$",
+   "CREATE FUNCTION app.t24() RETURNS numeric LANGUAGE sql  AS $$ SELECT (r).total FROM (SELECT o AS r FROM app.orders o WHERE id = 3) q $$",
+   "CREATE FUNCTION app.t25(k int) RETURNS numeric LANGUAGE plpgsql  AS $$ DECLARE total numeric; BEGIN SELECT o.total INTO total FROM app.orders o WHERE o.id = k; RETURN total; END $$",
+   "CREATE FUNCTION app.t26(k int) RETURNS text LANGUAGE plpgsql  AS $$ DECLARE type text; BEGIN SELECT INTO type o.type FROM app.orders o WHERE o.id = k; RETURN type; END $$",
+   "CREATE FUNCTION app.t27(k int) RETURNS int LANGUAGE plpgsql  AS $$ DECLARE value int; count int; BEGIN value := k * 2; count := value + 1; RETURN count; END $$",
+   "CREATE FUNCTION app.t28(k int) RETURNS numeric LANGUAGE plpgsql  AS $$ DECLARE r app.orders%ROWTYPE; BEGIN SELECT * INTO r FROM app.orders WHERE id = k; RETURN r.value + r.tax; END $$",
+   "CREATE FUNCTION app.t29(k int) RETURNS text LANGUAGE plpgsql  AS $$ DECLARE r record; BEGIN SELECT id, name, status INTO r FROM app.customer WHERE id = k; RETURN r.status || r.name; END $$",
+   "CREATE FUNCTION app.t30() RETURNS text LANGUAGE plpgsql  AS $$ DECLARE r record; result text := ''; BEGIN FOR r IN SELECT status, count(*) AS total FROM app.orders GROUP BY status ORDER BY status LOOP result := result || r.status || r.total; END LOOP; RETURN result; END $$",
+   "CREATE FUNCTION app.t31(status text) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN IF status = 'open' THEN RETURN 1; ELSIF status = 'closed' THEN RETURN 2; END IF; RETURN 0; END $$",
+   "CREATE FUNCTION app.t32(type text) RETURNS int LANGUAGE plpgsql  AS $$ DECLARE level int; BEGIN CASE type WHEN 'new' THEN level := 1; WHEN 'old' THEN level := 2; ELSE level := 0; END CASE; RETURN level; END $$",
+   "CREATE FUNCTION app.t33(amount numeric, rate numeric) RETURNS numeric LANGUAGE plpgsql  AS $$  BEGIN IF amount IS NULL THEN RAISE EXCEPTION 'no amount'; END IF; RETURN round(amount * (1 + rate), 2); END $$",
+   "CREATE FUNCTION app.t34(customer int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN RETURN (SELECT max(version) FROM app.orders o WHERE o.customer = t34.customer); END $$",
+   "CREATE FUNCTION app.t35(k int) RETURNS TABLE(id int, total numeric) LANGUAGE plpgsql  AS $$  BEGIN RETURN QUERY SELECT o.id, o.total FROM app.orders o WHERE o.customer = k ORDER BY o.id; END $$",
+   "CREATE FUNCTION app.t36() RETURNS int LANGUAGE plpgsql  AS $$ DECLARE notify_all boolean; BEGIN notify_all := true; IF notify_all THEN RETURN 1; END IF; RETURN 0; END $$",
+   "CREATE FUNCTION app.t37() RETURNS numeric LANGUAGE plpgsql  AS $$ DECLARE c CURSOR FOR SELECT o.price FROM app.orders o ORDER BY id; price numeric; BEGIN OPEN c; FETCH c INTO price; CLOSE c; RETURN price; END $$",
+   "CREATE FUNCTION app.t38(date date) RETURNS numeric LANGUAGE plpgsql  AS $$  BEGIN RETURN date_part('year', date) + extract(month FROM date); END $$",
+   "CREATE FUNCTION app.t39(k int) RETURNS numeric LANGUAGE plpgsql  AS $$ DECLARE discount numeric; BEGIN discount := CASE WHEN k > 10 THEN 0.1 ELSE 0 END; RETURN k * (1 - discount); END $$",
+   "CREATE FUNCTION app.t40() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN -- total(1) is computed elsewhere; see status(2)\n RETURN length('calls total(1) and balance(2)'); END $$",
+   "CREATE FUNCTION app.t41(k int) RETURNS text LANGUAGE plpgsql  AS $$  BEGIN RETURN (SELECT mood::text FROM app.orders WHERE id = k); END $$",
+   "CREATE FUNCTION app.t42(k int) RETURNS text LANGUAGE plpgsql  AS $$ DECLARE email text; age int; BEGIN SELECT c.email, c.age INTO email, age FROM app.customer c WHERE c.id = k; RETURN email || age; END $$",
+   "CREATE FUNCTION app.t43() RETURNS text LANGUAGE plpgsql  AS $$  BEGIN RETURN (SELECT key FROM jsonb_each_text('{\"a\":\"1\"}'::jsonb) LIMIT 1); END $$",
+   "CREATE FUNCTION app.t44() RETURNS text LANGUAGE plpgsql  AS $$  BEGIN RETURN (SELECT value FROM jsonb_each_text('{\"a\":\"1\"}'::jsonb) AS e(key, value) LIMIT 1); END $$",
+   "CREATE FUNCTION app.t45() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN RETURN ('{\"total\":5}'::json ->> 'total')::int; END $$",
+   "CREATE FUNCTION app.t46() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN RETURN app.t27(k => 1); END $$",
+   "CREATE FUNCTION app.t47(text) RETURNS int LANGUAGE plpgsql  AS $$ DECLARE count int; BEGIN SELECT count(*) INTO count FROM app.orders o WHERE o.type = $1; RETURN count; END $$"
+  ]
+ },
+ {
+  "name": "twins write",
+  "options": [
+   "--compare-effects"
+  ],
+  "called": [
+   "w01",
+   "w02",
+   "w03",
+   "w04",
+   "w05",
+   "w06",
+   "w07"
+  ],
+  "ddl": [
+   "CREATE TYPE app.mood AS ENUM('calm','angry')",
+   "CREATE TABLE app.orders(id int PRIMARY KEY, type text, name text, value numeric(10,2), date date, count int, status text, total numeric(10,2), price numeric(10,2),\n   customer int, rate numeric(6,3), key text, \"index\" int, \"order\" int, level int, conflict boolean, range int, list text, hash text, version int, note text, tax numeric(10,2), mood app.mood)",
+   "INSERT INTO app.orders SELECT g, (ARRAY['new','old','x'])[g%3+1], 'n'||g, g*1.5, date '2024-01-01'+g, g, CASE WHEN g%2=0 THEN 'open' ELSE 'closed' END, g*2, g*3, g%4+1, 0.1*g, 'k'||g, g, g, g%5, g%2=0, g, 'l'||g, 'h'||g, 1, NULL, g*0.2, 'calm' FROM generate_series(1,20) g",
+   "CREATE TABLE app.customer(id int PRIMARY KEY, name text, status text, balance numeric(10,2), discount numeric(4,2), age int, email text)",
+   "INSERT INTO app.customer SELECT g,'c'||g,'active',g*10,0.05*g,20+g,'c'||g||'@x.y' FROM generate_series(1,4) g",
+   "CREATE TABLE app.audit(id int GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, what text, amount numeric(10,2))",
+   "CREATE INDEX ix_low ON app.customer (lower(name))",
+   "CREATE INDEX ix_part ON app.orders (customer) WHERE status = 'open'",
+   "CREATE STATISTICS app.stx (dependencies) ON customer, status FROM app.orders",
+   "ALTER TABLE app.orders ADD CONSTRAINT ck CHECK (value >= 0 AND length(name) > 0)",
+   "CREATE VIEW app.v_open AS SELECT id, type, value, date, count, total FROM app.orders WHERE status='open'",
+   "CREATE FUNCTION app.total(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('total'); RETURN 1; END $$",
+   "CREATE FUNCTION app.status(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('status'); RETURN 1; END $$",
+   "CREATE FUNCTION app.balance(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('balance'); RETURN 1; END $$",
+   "CREATE FUNCTION app.price(x int, y int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('price'); RETURN 1; END $$",
+   "CREATE FUNCTION app.discount(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('discount'); RETURN 1; END $$",
+   "CREATE FUNCTION app.level() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('level'); RETURN 1; END $$",
+   "CREATE FUNCTION app.note(x text) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('note'); RETURN 1; END $$",
+   "CREATE FUNCTION app.tax(x numeric) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('tax'); RETURN 1; END $$",
+   "CREATE FUNCTION app.conflict(a int, b int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('conflict'); RETURN 1; END $$",
+   "CREATE FUNCTION app.rate(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('rate'); RETURN 1; END $$",
+   "CREATE FUNCTION app.notify_all() RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('notify_all'); RETURN 1; END $$",
+   "CREATE FUNCTION app.customer(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('customer'); RETURN 1; END $$",
+   "CREATE FUNCTION app.result(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('result'); RETURN 1; END $$",
+   "CREATE FUNCTION app.amount(x int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN PERFORM act.go('amount'); RETURN 1; END $$",
+   "CREATE FUNCTION public.value(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_value'); END $$",
+   "CREATE FUNCTION public.email(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_email'); END $$",
+   "CREATE FUNCTION public.version_of(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_version_of'); END $$",
+   "CREATE FUNCTION public.age_of(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_age_of'); END $$",
+   "CREATE FUNCTION public.list(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_list'); END $$",
+   "CREATE FUNCTION public.hash(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_hash'); END $$",
+   "CREATE FUNCTION public.key(x int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN act.go('pub_key'); END $$",
+   "CREATE FUNCTION app.w01(k int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN UPDATE app.orders SET total = total + 1, status = 'closed' WHERE id = k; RETURN k; END $$",
+   "CREATE FUNCTION app.w02(k int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN INSERT INTO app.audit(what, amount) SELECT status, total FROM app.orders WHERE id = k; RETURN k; END $$",
+   "CREATE FUNCTION app.w03(k int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN UPDATE app.customer c SET balance = c.balance - o.price FROM app.orders o WHERE o.customer = c.id AND o.id = k; RETURN k; END $$",
+   "CREATE FUNCTION app.w04(k int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN DELETE FROM app.orders WHERE status = 'open' AND level = k; RETURN k; END $$",
+   "CREATE FUNCTION app.w05(k int) RETURNS int LANGUAGE plpgsql  AS $$  BEGIN INSERT INTO app.customer(id, name, status, balance) VALUES (k+100, 'x', 'new', 0) ON CONFLICT (id) DO UPDATE SET status = excluded.status; RETURN k; END $$",
+   "CREATE FUNCTION app.w06(k int) RETURNS numeric LANGUAGE plpgsql  AS $$ DECLARE total numeric; BEGIN UPDATE app.orders SET note = 'a', value = 1 WHERE id = k RETURNING orders.total INTO total; RETURN total; END $$",
+   "CREATE PROCEDURE app.w07(k int) LANGUAGE plpgsql AS $$ DECLARE status text := 'done'; BEGIN UPDATE app.orders SET status = 'done' WHERE id = k; END $$"
+  ]
+ }
+]

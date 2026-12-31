@@ -407,15 +407,39 @@ class OracleEngine(Engine):
         synonyms of code, and the routines of the Oracle-supplied packages the application's texts name
         (`builtins.Supplied`). When a query fails, the names in `builtins` are used instead (and more is left
         out)."""
-        from ..builtins import Supplied
+        from ..builtins import UNNOTED, Supplied
         from ..plsql import calls_in
         r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM sys.all_synonyms WHERE owner IN %s" % sin)
         _need(r)
         for syn, town, tname, link in r.rows:
+            to = ("@" + link if link else town or "", tname or "")
+            if cat.synonyms.get(syn.lower(), to) != to:  # each of two schemas read has one: which is meant is not known
+                cat.unsure[syn.lower()] = ("uses the synonym %s, which leads to %s.%s in one of the schemas read and to %s.%s in "
+                                           "another" % (syn, *cat.synonyms[syn.lower()], *to))
             if link:
                 cat.synonyms[syn.lower()] = ("@" + link, tname or "")
             elif town and tname:
                 cat.synonyms[syn.lower()] = (town, tname)
+        r = self.run("SELECT object_owner || '.' || object_name, statstype_schema || '.' || statstype_name FROM sys.all_associations "
+                     "WHERE statstype_name IS NOT NULL AND object_owner IN %s AND statstype_schema NOT IN (SELECT username FROM "
+                     "sys.all_users WHERE oracle_maintained = 'Y')" % sin)
+        _need(r)
+        if r.rows:
+            raise RuntimeError("the statistics of %s are computed by the type %s (ASSOCIATE STATISTICS), whose code runs when a "
+                               "statement is planned and is not read: nothing was read or called on either side" % tuple(r.rows[0]))
+        for view, cols in (("policies", "object_owner || '.' || object_name || ' (' || pf_owner || '.' || function || ')' FROM sys.%s WHERE enable "
+                            "= 'YES' AND object_owner IN "), ("audit_policies", "object_schema || '.' || object_name || ' (' || pf_schema || '.' "
+                                                              "|| pf_function || ')' FROM sys.%s WHERE enabled = 'YES' AND pf_function IS NOT "
+                                                              "NULL AND object_schema IN ")):
+            r = self.run("SELECT " + cols % ("all_" + view) + sin + " ORDER BY 1")
+            cat.policies += [x[0] for x in r.rows] if r.ok else []
+            if not r.ok:  # the second view is for few accounts
+                cat.policies_unseen += "; " * bool(cat.policies_unseen) + "SELECT " + cols % ("dba_" + view) + sin
+        for name in UNNOTED - set(cat.units) - set(cat.synonyms):
+            r = self.run("SELECT COUNT(*) FROM sys.dba_objects WHERE object_name = %s" % self.string_literal(name.upper()))
+            if not r.ok or _i(r.rows[0][0]):
+                cat.unsure[name] = ("calls %s, by which Oracle runs a function of the application where it has one, which "
+                                    "this account cannot tell" % name.upper())
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}
@@ -426,6 +450,11 @@ class OracleEngine(Engine):
                       "o.oracle_maintained FROM sys.all_synonyms s LEFT JOIN sys.all_objects o ON o.owner = s.table_owner "
                       "AND o.object_name = s.table_name AND o.object_type IN ('PACKAGE', 'FUNCTION', 'PROCEDURE') "
                       "WHERE s.owner = 'PUBLIC' AND (s.db_link IS NOT NULL OR o.object_type IS NOT NULL)")
+        r = self.run("SELECT s.synonym_name FROM sys.all_synonyms s WHERE s.owner = 'PUBLIC' AND s.synonym_name IN %s AND NOT EXISTS (SELECT "
+                     "1 FROM sys.all_objects o WHERE o.owner = s.table_owner AND o.object_name = s.table_name AND o.object_type IN "
+                     "('TABLE', 'VIEW', 'SEQUENCE'))" % sin)
+        _need(r)
+        sup.over = {x[0].lower() for x in r.rows}
         if not (r1.ok and r2.ok and r3.ok):
             log.warning("the catalog of Oracle-supplied code could not be read (%s); its names are used instead",
                         (r1.error or r2.error or r3.error)[:200])
@@ -460,6 +489,26 @@ class OracleEngine(Engine):
             for pkg, proc in r.rows:
                 sup.routines.setdefault(pkg.lower(), set()).add(proc.lower())
         sup.known = True
+        self._lob_writers(sup)
+
+    def _lob_writers(self, sup: Any) -> None:
+        """Of Oracle's own code that the tool lets run: what takes a LOB, or what may hold one, as OUT or IN OUT (`lobs`)."""
+        from ..builtins import PURE_PACKAGES, PURE_ROUTINES, PURE_TYPES
+        from ..lobs import PLAIN
+        run = sorted({*PURE_PACKAGES, *PURE_ROUTINES} - {"dbms_db_version"})  # that one holds constants
+        plain = "data_type NOT IN (%s) AND data_type NOT LIKE 'TIME%%' AND data_type NOT LIKE 'INTERVAL%%'" % ", ".join(
+            self.string_literal(x) for x in PLAIN)
+        r = self.run("SELECT package_name, MAX(CASE WHEN in_out <> 'IN' AND position > 0 AND %s THEN object_name END) FROM sys.all_arguments "
+                     "WHERE owner = 'SYS' AND package_name IN (%s) GROUP BY package_name, object_name" % (plain, ", ".join(
+                         self.string_literal(x.upper()) for x in run)))
+        _need(r)
+        sup.lob_out = {x[1].lower() for x in r.rows if x[1]}
+        sup.lob_unseen = set(run) - {x[0].lower() for x in r.rows}
+        r = self.run("SELECT DISTINCT method_name FROM sys.all_method_params WHERE type_name IN (%s) AND param_mode <> 'IN' AND param_name "
+                     "<> 'SELF' AND %s" % (", ".join(self.string_literal(x.upper()) for x in sorted(PURE_TYPES)), plain.replace(
+                         "data_type", "param_type_name")))
+        _need(r)
+        sup.lob_out |= {x[0].lower() for x in r.rows}
 
     def _unread(self, cat: Catalog, sin: str, src: dict) -> None:
         """What the code of the schemas read depends on and this account cannot read (`builtins.Unread`): an Oracle
@@ -492,7 +541,7 @@ class OracleEngine(Engine):
             un.indexes.setdefault((town.lower(), tab.lower()), []).append(("%s.%s" % (own, name), text or ""))
         for own, name, kind_of, text in code:
             for to in re.findall(r'"([^"]+)"\."([^"]+)"(?=\s*[(.])', text or ""):
-                typ = [t for t in ("PACKAGE", "TYPE") if t in un.objects.get(to, {})] or ["FUNCTION"]
+                typ = [t for t in ("PACKAGE", "TYPE", "OPERATOR") if t in un.objects.get(to, {})] or ["FUNCTION"]
                 un.refs.setdefault((own, name, kind_of), []).append((*to, typ[0], ""))
         r = self.run("SELECT owner, type_name, methods FROM sys.all_types WHERE owner IS NOT NULL")
         _need(r)
@@ -839,10 +888,10 @@ class OracleEngine(Engine):
         # DDL and system triggers (on a schema or the database): listed, never compared
         r = self.run("SELECT owner, trigger_name, base_object_type, triggering_event FROM sys.all_triggers WHERE owner IN "
                      "%s AND base_object_type NOT IN ('TABLE', 'VIEW') ORDER BY owner, trigger_name" % sin)
-        if r.ok:
-            for own, name, base, event in r.rows:
-                cat.other_triggers.append({"name": "%s.%s" % (own, name), "what": "a trigger on the %s, on %s" % (
-                    (base or "?").strip().lower(), " OR ".join(x.strip() for x in (event or "").split(" OR ")))})
+        _need(r)
+        for own, name, base, event in r.rows:
+            cat.other_triggers.append({"name": "%s.%s" % (own, name), "what": "a trigger on the %s, on %s" % (
+                (base or "?").strip().lower(), " OR ".join(x.strip() for x in (event or "").split(" OR ")))})
         r = self.run("SELECT c.owner, c.table_name, cc.column_name FROM sys.all_constraints c JOIN sys.all_cons_columns cc ON "
                      "cc.owner = c.owner AND cc.constraint_name = c.constraint_name WHERE c.constraint_type = 'P' AND "
                      "c.owner IN %s ORDER BY c.owner, c.table_name, cc.position" % sin)
@@ -898,15 +947,17 @@ class OracleEngine(Engine):
 
     def _server_writes(self, cat: Catalog, sin: str) -> None:
         """The tables that the server writes by itself with a table of these schemas: its materialized view log, the log
-        of an updatable materialized view, a view refreshed on statement, the tables of a vector index, a child
-        partitioned by reference (its rows move with the parent's). Where a trigger or an index on a function hangs on
-        one, or the account cannot see whether one does, what writes the table is left out (`TableFacts.server_writes`)."""
+        of an updatable materialized view, a view refreshed on statement, the storage of a nested table, the tables of an
+        index, a child partitioned by reference (its rows move with the parent's). Where a trigger, an index on a function
+        or a column with code hangs on one, or the account cannot see whether one does, what writes the table is left out
+        (`TableFacts.server_writes`). Where code hangs on a table that is none a routine writes by name, and the catalog
+        does not say with which it is written, what writes any table is left out."""
         def ask(sql: str, need: bool = True) -> tuple[list, bool]:
             r = self.run(sql.replace("{v}", "sys.dba"))
             if r.ok:
                 return r.rows, True
             r = self.run(sql.replace("{v}", "sys.all"))
-            if need:
+            if need or "ORA-00904" not in r.error and "ORA-00942" not in r.error:  # an earlier version has no such column or view
                 _need(r)
             return (r.rows if r.ok else []), False
         by: dict[tuple, dict] = {}  # table -> {the table the server writes with it: what that is}
@@ -915,6 +966,7 @@ class OracleEngine(Engine):
         for own, tab, log_table in ask("SELECT owner, mview_name, update_log FROM {v}_mviews WHERE owner IN %s AND update_log IS "
                                        "NOT NULL" % sin)[0]:
             by.setdefault((own, tab), {})[(own, log_table)] = "the log of the updatable materialized view"
+        logged = set(by)  # the tables whose log the account sees
         for town, tab, own, name in ask(
                 "SELECT d.detailobj_owner, d.detailobj_name, m.owner, m.container_name FROM {v}_mviews m JOIN {v}_mview_detail_"
                 "relations d ON d.owner = m.owner AND d.mview_name = m.mview_name WHERE m.refresh_mode = 'STATEMENT' AND "
@@ -925,6 +977,13 @@ class OracleEngine(Engine):
                 "LEFT JOIN {v}_tables t ON t.owner = i.owner AND t.table_name LIKE 'VECTOR$' || i.index_name || '$%%' WHERE i.index_type = 'VECTOR' AND "
                 "i.table_owner IN %s" % sin)[0]:
             by.setdefault((town, tab), {})[(own, name)] = "a table of its vector index"
+        for own, tab, name in ask("SELECT owner, parent_table_name, table_name FROM {v}_nested_tables WHERE owner IN %s" % sin)[0]:
+            by.setdefault((own, tab), {})[(own, name)] = "the storage of its nested table"
+        for town, tab, own, name in ask(  # a text index, an XML index: its path table too
+                "SELECT i.table_owner, i.table_name, i.owner, NVL(s.secondary_object_name, i.index_name) FROM {v}_indexes i LEFT JOIN "
+                "{v}_secondary_objects s ON i.owner = s.index_owner AND i.index_name = s.index_name WHERE i.ityp_name IS NOT NULL AND "
+                "i.table_owner IN %s" % sin)[0]:
+            by.setdefault((town, tab), {})[(own, name)] = "a table of its index"
         for town, tab, name in ask(  # Oracle 23 and later
                 "SELECT t.owner, t.table_name, 'SYS_RESERVJRNL_' || o.object_id FROM {v}_tables t JOIN {v}_objects o ON o.owner = "
                 "t.owner AND o.object_name = t.table_name AND o.object_type = 'TABLE' WHERE t.has_reservable_column = 'YES' AND "
@@ -933,11 +992,18 @@ class OracleEngine(Engine):
         for town, tab, name in ask("SELECT owner, table_name, 'DT$_' || table_name FROM {v}_tab_cols WHERE column_name LIKE 'CDRTS$%%' "
                                    "AND owner IN %s" % sin)[0]:
             by.setdefault((town, tab), {})[(town, name)] = "its table of deleted rows for automatic conflict resolution"
-        kids = ask("SELECT p.owner, p.table_name, c.owner, c.table_name FROM {v}_part_tables t JOIN {v}_constraints c ON c.owner = "
+        kids, all_kids = ask("SELECT p.owner, p.table_name, c.owner, c.table_name FROM {v}_part_tables t JOIN {v}_constraints c ON c.owner = "
                    "t.owner AND c.constraint_name = t.ref_ptn_constraint_name JOIN {v}_constraints p ON p.owner = c.r_owner AND "
-                   "p.constraint_name = c.r_constraint_name WHERE t.partitioning_type = 'REFERENCE' AND p.owner IN %s" % sin)[0]
+                   "p.constraint_name = c.r_constraint_name WHERE t.partitioning_type = 'REFERENCE' AND p.owner IN %s" % sin)
         for town, tab, own, name in kids:
             by.setdefault((town, tab), {})[(own, name)] = "a table partitioned by reference to it"
+        # a child that is not shown moves with the rows of a partitioned table: whatever refers to that table may be one
+        for own, tab in [] if all_kids else ask("SELECT owner, table_name FROM {v}_part_tables WHERE owner IN %s" % sin)[0]:
+            f = cat.facts.get((own.lower(), tab.lower()))
+            if f and (f.unseen_children or any(child not in cat.tables for child, _, _ in f.referred_by)):
+                f.unseen_parts = ("changes %s.%s, a partitioned table: whether a table partitioned by reference to it moves with its rows, "
+                                  "and what hangs on that one, is unknown to this account (GRANT READ ON SYS.DBA_PART_TABLES and "
+                                  "SYS.DBA_CONSTRAINTS shows it)" % (own, tab))
         user = self.run("SELECT USER FROM sys.dual")
         _need(user)
         rows, all_triggers = ask("SELECT table_owner, table_name FROM {v}_triggers WHERE base_object_type = 'TABLE' AND "
@@ -945,6 +1011,10 @@ class OracleEngine(Engine):
         fires = {tuple(x) for x in rows}
         rows, all_indexes = ask("SELECT table_owner, table_name, column_expression FROM {v}_ind_expressions")
         calls = {(own, tab) for own, tab, text in rows if re.search(r'"[^"]+"\."[^"]+"\s*[(.]', text or "")}
+        columns = {tuple(x) for x in ask(  # a virtual column, a CHECK, a default
+            "SELECT owner, name FROM {v}_dependencies WHERE type = 'TABLE' AND referenced_type IN ('FUNCTION', 'PACKAGE', 'OPERATOR') "
+            "AND owner IN %s AND referenced_owner NOT IN (SELECT username FROM sys.all_users WHERE oracle_maintained = 'Y')" % sin)[0]}
+        found: set = set()
 
         def same(k: tuple, x: tuple) -> bool:  # NAME$%: of the tables of another schema's index only the beginning is known
             return k == x or k[1].endswith("$%") and k[0] == x[0] and x[1].startswith(k[1][:-1])
@@ -955,25 +1025,55 @@ class OracleEngine(Engine):
                 k = next(iter(todo))
                 seen[k] = todo.pop(k)
                 todo.update({x: w for y in by if same(k, y) for x, w in by[y].items() if x not in seen})
+            found |= {x for x in fires | calls | columns if any(same(k, x) for k in seen)}
             for k, what in seen.items():
                 hangs = "an index on a function" if any(same(k, x) for x in calls) else "a trigger" if any(
-                    same(k, x) for x in fires) and k not in {x[2:] for x in map(tuple, kids)} else ""
+                    same(k, x) for x in fires) and k not in {x[2:] for x in map(tuple, kids)} else \
+                    "a column with code" if k in columns else ""
                 if hangs or k[0] != user.rows[0][0] and not (all_triggers and all_indexes):
                     cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).server_writes = (
                         "writes %s.%s, and with it the server writes %s.%s (%s), %s" % (own, tab, *k, what, (
                             "which has %s: that code is not read" % hangs) if hangs else "of which this account cannot see what "
                             "hangs on it (GRANT READ ON SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)"))
                     break
+        # tables no routine writes by name, or whose name says that it may be so
+        odd = {tuple(x) for x in ask("SELECT owner, table_name FROM {v}_all_tables WHERE owner IN %s AND (nested = 'YES' OR secondary = "
+                                     "'Y' OR iot_type IN ('IOT_OVERFLOW', 'IOT_MAPPING'))" % sin)[0]}
+        odd |= {k for k in fires | calls | columns if k[0] in cat.schemas and re.match(
+            r"\w*\$_|(?:DR|AW|DM|CR|SYS|BIN|VECTOR)\$|SYS_\w*\$", k[1])}  # as Oracle names its own: LOG$T is a table like any other
+        odd |= {tuple(x) for x in ask("SELECT table_owner, table_name FROM {v}_xml_out_of_line_tables", need=False)[0]}
+        # one that the account is not shown: DBA_OBJECTS alone says whether it is of that kind
+        rows, all_objects = ask("SELECT owner, object_name FROM {v}_objects WHERE secondary = 'Y' AND owner IN %s" % sin)
+        odd |= {tuple(x) for x in rows}
+        if not all_objects:
+            odd |= {k for k in fires | calls | columns if k[0] in cat.schemas} - {
+                tuple(x) for x in ask("SELECT owner, table_name FROM {v}_all_tables WHERE owner IN %s" % sin)[0]}
+        internal = self.run("SELECT DISTINCT table_name, internal_trigger_type FROM sys.all_internal_triggers")
+        _need(internal)
+        found |= {k for tab, _ in internal.rows for k in odd if k[1] == "MLOG$_" + tab}  # a log not shown: its table is told below
+        for k in sorted((fires | calls | columns) & odd - found)[:1]:
+            for key, t in cat.tables.items():
+                cat.facts.setdefault(key, TableFacts()).server_writes = (
+                    "writes %s.%s: code hangs on the table %s.%s (%s), which the server writes by itself, and the catalog does not say "
+                    "with which table" % (t.schema, t.name, *k, "a trigger" if k in fires else "an index on a function" if k in calls
+                                          else "a column with code"))
         from ..plsql import tokens
+        for own, tab, name, town, tname in ask(
+                "SELECT table_owner, table_name, index_name, ityp_owner, ityp_name FROM {v}_indexes WHERE ityp_name IS NOT NULL AND "
+                "table_owner IN %s AND ityp_owner NOT IN (SELECT username FROM sys.all_users WHERE oracle_maintained = 'Y')" % sin)[0]:
+            cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).server_writes = (
+                "writes %s.%s, and with it runs the routines of the index type %s.%s (index %s), which are not read" % (
+                    own, tab, town, tname, name))
         # a crossedition trigger of a later edition fires here, and the views of this edition do not show it
         rows, seen_all = ask("SELECT owner, name, text FROM {v}_source_ae WHERE type = 'TRIGGER' AND edition_name <> SYS_CONTEXT("
-                             "'USERENV', 'CURRENT_EDITION_NAME') ORDER BY owner, name, edition_name, line", need=False)
+                             "'USERENV', 'CURRENT_EDITION_NAME') ORDER BY owner, name, edition_name, line")
         texts: dict = {}
         for own, name, line in rows:
             texts[(own, name)] = texts.get((own, name), "") + (line or "")
         crossing = {k: {x.v.upper() for x in tokens(t)} for k, t in texts.items() if re.search(r"(?i)\bcrossedition\b", t)}
         editions = self.run("SELECT edition_name FROM sys.all_editions")
-        blind = not seen_all and editions.ok and len(editions.rows) > 1
+        _need(editions)
+        blind = not seen_all and len(editions.rows) > 1
         for key, t in cat.tables.items():
             by_name = [k for k, words in crossing.items() if t.name.upper() in words]
             if by_name or blind and t.schema != user.rows[0][0]:
@@ -982,10 +1082,9 @@ class OracleEngine(Engine):
                     if by_name else "and this account cannot see whether a crossedition trigger of another edition fires with it "
                     "(GRANT READ ON SYS.DBA_SOURCE_AE shows it)"))
         # a log this account does not see: Oracle names the tables whose writes it follows, without their owner
-        r = self.run("SELECT DISTINCT table_name, internal_trigger_type FROM sys.all_internal_triggers")
-        for tab, kind in r.rows if r.ok else []:
+        for tab, kind in internal.rows:
             for key, t in cat.tables.items():
-                if t.name == tab and (t.schema, t.name) not in by:
+                if t.name == tab and (t.schema, t.name) not in logged:
                     cat.facts.setdefault(key, TableFacts()).server_writes = (
                         "writes %s.%s, and with it the server writes a table that this account cannot see (%s): what hangs on it "
                         "is unknown (GRANT READ ON SYS.DBA_MVIEW_LOGS, SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)" % (

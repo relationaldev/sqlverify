@@ -490,8 +490,7 @@ def test_the_source_reads_at_connecting_are_marked_read_only() -> None:
     ep = parse("postgresql://u@h:5432/d", "NO_SUCH_ENV")
     assert ep.read_only_source is False
     src = open(os.path.join(ROOT, "src", "sqlverify", "engines", "postgres.py"), encoding="utf-8").read()
-    assert 'read = self._read_only if getattr(self, "read_only", False) or getattr(ep, "read_only_source", False)' \
-        in src
+    assert "read = self._read_only\n" in src
     run_src = open(os.path.join(ROOT, "src", "sqlverify", "runner.py"), encoding="utf-8").read()
     assert "src_ep.read_only_source = True" in run_src
 
@@ -1067,9 +1066,9 @@ def test_a_statement_word_is_no_call_of_a_routine_of_that_name(door: bool) -> No
     ("BEGIN RETURN QUERY SELECT * FROM archive(p0) AS a(n); END", ["archive"]),
     ("BEGIN DELETE FROM app.log WHERE msg = p0; UPDATE app.log SET msg = 'x'; END", []),
     ("BEGIN CREATE TABLE app.t (a int); CREATE TRIGGER g AFTER INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION "
-     "app.send(); INSERT INTO app.log (msg) VALUES (p0); END", []),
-    ("BEGIN DROP FUNCTION IF EXISTS app.read(text); CREATE INDEX ON app.log (send); END", []),
-    ("SELECT p0::numeric(10, 2), count(*) FILTER (WHERE send IS NULL) FROM app.log", []),
+     "app.send(); INSERT INTO app.log (msg) VALUES (p0); END", ["send"]),  # a name before "(" counts, whatever it is
+    ("BEGIN DROP FUNCTION IF EXISTS app.read(text); CREATE INDEX ON app.log (send); END", ["read"]),
+    ("SELECT p0::numeric(10, 2), count(*) FILTER (WHERE send IS NULL) FROM app.log", ["filter"]),
 ])
 def test_what_a_postgresql_text_calls(text: str, calls: list) -> None:
     from sqlverify.sources import Units
@@ -1106,6 +1105,26 @@ def test_two_schemas_with_routines_of_one_name_are_not_confused() -> None:
     assert closure(scat, "postgres")["f_either"] == []  # its own search path names b only
     modes, left = _keyword_run(routines, door=False)
     assert modes.get("b.f_b") == "phase 1" and left["a.f_a"].startswith("dynamic SQL"), (modes, left)
+
+
+def test_two_routines_of_one_name_or_of_one_text_are_read_each_for_itself() -> None:
+    from sqlverify import pg_builtins
+    from sqlverify.engines.base import Hidden, View
+    same = "BEGIN RETURN helper(1); END"
+    routines = {("a", "helper"): ("integer", "BEGIN EXECUTE p0; RETURN 1; END"),
+                ("b", "helper"): ("integer", "BEGIN RETURN 1; END"), ("a", "f_a"): ("integer", same), ("b", "f_b"): ("integer", same)}
+    cat, _ = _keyword_cats(routines)
+    for f in cat.functions:  # one text, two paths
+        if f.name in ("f_a", "f_b"):
+            f.config = ["search_path=" + f.schema]  # type: ignore[attr-defined]
+    for n, called in (("v_a", "a.helper(1)"), ("v_b", "b.helper(1)"), ("w_a", "a.f_a()"), ("w_b", "b.f_b()"), ("both", "b.f_b() + a.f_a()")):
+        cat.views[("a", n)] = View("a", n, "SELECT %s AS x" % called)
+    cat.hidden = [Hidden("the default of a.t", "select (b.f_b()); ", tables={("a", "t")}, when="write"),
+                  Hidden("the default of a.u", "select (a.f_a()); ", tables={("a", "u")}, when="write")]
+    cat.runs_when_read = None
+    views, places, _ = pg_builtins._runs(cat)
+    assert sorted(views) == ["both", "v_a", "w_a"] and all("a.helper" in why for why in views.values()), views
+    assert [h.what for h, _ in places] == ["the default of a.u"], places
 
 
 def test_on_other_engines_a_statement_word_is_no_call_either() -> None:

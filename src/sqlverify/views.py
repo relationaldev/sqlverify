@@ -224,8 +224,9 @@ def _compare_view(src: Engine, tgt: Engine, sv: View, tv: View, volatile: bool, 
     t0 = time.time()
     rec: dict[str, Any] = {"kind": "view", "source": "%s.%s" % (sv.schema, sv.name),
                            "target": "%s.%s" % (tv.schema, tv.name), "ways": []}
-    sd = src.run("SELECT * FROM %s WHERE 1 = 0" % src.qname(sv.schema, sv.name))
-    tdsc = tgt.run("SELECT * FROM %s WHERE 1 = 0" % tgt.qname(tv.schema, tv.name))
+    # `read`: the server puts the text of an SQL function that the view calls into the plan, under the path in force then
+    sd = src.read("SELECT * FROM %s WHERE 1 %s 0" % (src.qname(sv.schema, sv.name), src.op("=")))
+    tdsc = tgt.read("SELECT * FROM %s WHERE 1 %s 0" % (tgt.qname(tv.schema, tv.name), tgt.op("=")))
     s, ssql = _read(src, sv, sd, tdsc)
     s_done = time.monotonic()
     t, tsql = _read(tgt, tv, tdsc, sd)

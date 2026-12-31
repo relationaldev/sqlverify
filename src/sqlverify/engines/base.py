@@ -79,6 +79,7 @@ class View:
     kind: str = "view"
     valid: bool = True
     status: str = ""
+    options: str = ""  # PostgreSQL: security_invoker, security_barrier .. (`fingerprint.sign`)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -108,6 +109,7 @@ class Function:
     kind: str = "function"
     package: str = ""  # Oracle: the package that declares the routine ('' for a standalone function)
     config: list = field(default_factory=list)  # PostgreSQL: the routine's own settings (SET clause, proconfig)
+    header: str = ""  # PostgreSQL: volatility, STRICT, SECURITY DEFINER, PARALLEL, LEAKPROOF, the parameters' defaults
 
     @property
     def key(self) -> tuple[str, str]:
@@ -164,6 +166,7 @@ class TableFacts:
     primary_key: list = field(default_factory=list)  # column names, in key order
     referred_by: list = field(default_factory=list)  # [(referring table key, delete rule, update rule)]
     unseen_triggers: str = ""  # why a trigger of this table may exist without being seen
+    unseen_parts: str = ""  # why a table partitioned by reference to this one may exist without being seen (Oracle)
     unseen_children: str = ""  # why a table that a foreign key makes refer to this one may exist without being seen
     server_writes: str = ""  # why a write to it runs code on a table that the server writes by itself, or may (Oracle)
     defaults: dict = field(default_factory=dict)  # column name (lower) -> default expression (lower case)
@@ -194,6 +197,8 @@ class Hidden:
     view: tuple = ()
     body: bool = False  # `text` is a routine's whole text (a trigger's), not an expression of the catalog
     not_read: str = ""  # why the text says nothing of what it runs
+    # of an operator of an extension that no path leads to (`PostgresEngine._paths_set`): only a text that names its schema uses it
+    schema: str = ""
 
 
 @dataclass
@@ -207,15 +212,31 @@ class Catalog:
     func_deps: dict = field(default_factory=dict)  # (schema, name) of a function -> set of keys it reads
     sources: list = field(default_factory=list)  # [(name, unit type, text)]: functions, procedures, packages, triggers
     packages: dict = field(default_factory=dict)  # Oracle: (schema, name) lower case -> Package
+    unsure: dict = field(default_factory=dict)  # Oracle: a name, lower case, that two objects have -> the reason
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
+    policies_unseen: str = ""  # Oracle: the query for a user who can see the policies that this account cannot
+    policies: list = field(default_factory=list)  # Oracle: the tables with a row policy or a handler of an audit policy, named
     unread: Any = None  # Oracle: builtins.Unread, what the code depends on and the account cannot read
     # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,
     # extension)], None when they are not known; (schema, name) of those declared to change nothing
     outside_routines: dict | None = None
-    by_case: set = field(default_factory=set)  # PostgreSQL: names of tables and views that two hold but for upper and lower case
+    schemas_by_case: set = field(default_factory=set)  # PostgreSQL: names, lower case, that two schemas have, one of them read
+    role_schemas: set = field(default_factory=set)  # PostgreSQL: the schemas that have the name of a role
+    session_path: list = field(default_factory=list)  # PostgreSQL: the schemas of the session's search_path, as the server says
+    # PostgreSQL: the schemas, lower case, that a search_path in force while a text runs may name (`PostgresEngine._paths_set`); None: any
+    path_schemas: set | None = None
+    # PostgreSQL: names of tables and views, lower case, that two hold but for upper and lower case -> the one read, '' if both are
+    by_case: dict = field(default_factory=dict)
+    # (schema, name) of such a routine -> how x.name can call it: "row" (x may be a row), "value", "" (not at all)
+    outside_fields: dict = field(default_factory=dict)
     steady_routines: set = field(default_factory=set)
+    # PostgreSQL: (schema, name) of the routines of an extension with an overload in SQL or PL/pgSQL -> the texts of these; those
+    # declared VOLATILE, which only other code of an extension may call; those harmless by their texts (`pg_builtins.harmless_code`)
+    extension_code: dict = field(default_factory=dict)
+    extension_volatile: set = field(default_factory=set)
+    harmless_code: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
     hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name
     above: dict = field(default_factory=dict)  # PostgreSQL: a partition or a table that inherits -> the tables above it
@@ -282,8 +303,16 @@ class Engine:
         """One statement in autocommit; the whole result fetched."""
         raise NotImplementedError
 
+    def op(self, symbol: str) -> str:
+        """An operator of the engine's own in a text that runs where the application's names are found too."""
+        return symbol
+
+    def fn(self, name: str) -> str:
+        """The same for a function."""
+        return name
+
     def read(self, sql: str) -> Result:
-        """One read of a view."""
+        """One read of a view, or of rows by a condition that holds literals of the application's types."""
         return self.run(sql)
 
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:

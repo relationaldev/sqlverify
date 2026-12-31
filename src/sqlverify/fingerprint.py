@@ -24,14 +24,21 @@ value: `clock`) keeps only what is stable: a function its calls with a stable on
 fails and its error (`stable_items`), nothing of its rows (`of_variable_view`). Objects UNDEFINED ON THIS DATA or CANNOT TELL, and objects in
 agreement, get none. A view also keeps the short hashes of its differing rows (up to MAX_ROW_HASHES), so that Since the
 last run can say how many rows differ that did not before.
+
+`sign` gives every object that an entry of the acceptance file can accept a mark of its code (`signed`, 16 characters): over
+the definitions, on both sides, of the object (for the triggers of a table: of each of them and its function) and of all code
+of the schemas read that they name, to any depth. An entry that holds another one is not for this code.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
+import re
 from typing import Any
 
 from .compare import normalize
+from .verdicts import DIFFERS
 
 FOUND = ("differs", "error_source", "error_target", "not_comparable")
 MAX_ROW_HASHES = 20000  # differing rows of a view whose short hashes are kept; beyond, only the fingerprint
@@ -129,5 +136,44 @@ def of_error(side: str, error: str) -> dict:
     return {"sha256": _digest(items), "items": 1, "of": "an error on one side"}
 
 
-__all__ = ["of_calls", "of_rows", "of_error", "of_variable_view", "found_calls", "stable_items", "call_item", "FOUND",
+def _definitions(cats: tuple) -> dict[str, set]:
+    """Lower-case name (of a trigger: its table's too) -> the definitions of that name in the catalogs of one side."""
+    out: dict[str, set] = {}
+    for cat in cats:
+        for x in [*cat.functions, *cat.views.values(), *cat.packages.values(), *cat.triggers]:
+            text = "\n".join(str(getattr(x, f.name)) for f in dataclasses.fields(x) if f.name not in (
+                "overload", "valid", "status", "spec_status", "body_status", "routines", "pipelined"))
+            for n in {x.name.lower(), *([x.table[1]] if hasattr(x, "table") else [])}:
+                out.setdefault(n, set()).add(text)
+    return out
+
+
+def _named(text: str, words: set, odd: list) -> set:
+    """The names of `words` that stand in a text (lower case); odd: those that hold a blank, a hyphen .., looked for as they are."""
+    return set(re.findall(r"[\w$#]+", text)) & words | {n for n in odd if n in text or n.replace('"', '""') in text}
+
+
+def sign(objs: list[dict], source: tuple, target: tuple) -> None:
+    objs = [o for o in objs if o.get("strict", o).get("verdict") in DIFFERS or o.get("verdict") in DIFFERS or o.get("every_statement_failed")]
+    sides = [_definitions(c) for c in (source, target)] if objs else []
+    odd = [[n for n in s if re.search(r"[^\w$#]", n)] for s in sides]
+    names: dict[tuple, set] = {}  # the names in a definition, read once
+    for o in objs:
+        items: list[str] = []
+        for side, known, others in zip(("source", "target"), sides, odd):
+            todo = sorted(_named(str(o.get(side) or o["name"]).lower(), known.keys(), others))
+            seen = set(todo)
+            for n in todo:  # grows while it is read
+                for t in sorted(known.get(n, ())):
+                    if (side, t) not in names:
+                        names[side, t] = _named(t.lower(), known.keys(), others)
+                    items.append(side + "\n" + t)
+                    new = names[side, t] - seen
+                    seen |= new
+                    todo += sorted(new)
+        if items:
+            o["signed"] = _digest(items)[:SHORT]
+
+
+__all__ = ["sign", "of_calls", "of_rows", "of_error", "of_variable_view", "found_calls", "stable_items", "call_item", "FOUND",
            "MAX_ROW_HASHES"]

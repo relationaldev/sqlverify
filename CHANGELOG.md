@@ -2,59 +2,144 @@
 
 ## 0.4.2 (2026-12-31): safety repairs
 
-This release repairs cases in which 0.4.1 called code that acts outside the database, or that no rollback takes
-back, and cases in which it called a run clean without ground. Each repair closes: what the tool cannot follow is left out
-with the reason, so a run may leave out more than with 0.4.1. No option is new, and the exit codes mean what they meant. The
-cases are described in `docs/KNOWN_ISSUES.md`.
+This release repairs cases in which 0.4.1 called code that acts outside the database, or that no rollback takes back,
+and cases in which it called a run clean without ground. Each repair closes: what the tool cannot follow is left out
+with the reason, so a run may leave out more than with 0.4.1. No option is new, and the exit codes mean what they
+meant. The cases are described in `docs/KNOWN_ISSUES.md`.
+
+**A run that was "Clean for sign-off" with 0.4.1 may now ask.** With `--compare-effects`, a table on which every test
+statement was refused by both sides, often by the application's own check of who is logged in, was called clean
+although its triggers were never compared. Now it is `CANNOT TELL`, and the run is not clean. One line at the top of
+the report says how many such tables there are and which message was the commonest. The way out: give the account that
+the tool logs in with its row in the application's own user table on both copies, or make a row that the check lets
+through. Where neither is possible, accept each one in the acceptance file, which `--write-acceptance` prepares.
+
+A run takes longer. A large PostgreSQL application (943 functions, triggers and views compared) took 5,595 seconds with
+0.4.1 and 6,105 with 0.4.2 on the same computer, measured once each, the second time beside other work.
+
+### Changed: the acceptance file
+
+- `--write-acceptance` writes a `fingerprint` into every entry: 16 characters for the code that is accepted, on both
+  sides, with its attributes (`STRICT`, `SECURITY DEFINER`, volatility, `SET`; the options of a view) and, for a table
+  and event, all its triggers and their functions. When that code changes, the entry no longer fits and the object
+  counts again. Before, an accepted difference stayed accepted whatever the code became.
+- An entry without a fingerprint, as earlier versions wrote it, accepts as before. One line of the report and on the
+  screen says how many there are; `--accept FILE --write-acceptance NEW` writes a file in which each has one.
+- The new key `cannot_tell` accepts a table and event of which every statement was refused, and nothing else.
+- A file written by 0.4.2 cannot be read by 0.4.1. The next version will reckon the fingerprint in another way: it
+  will read such a file and ask once more for each entry.
 
 ### Fixed: PostgreSQL, code that was called without being read
 
 - `TREAT(x AS name)` is read as a call of the function `name`.
+- An own function named like a word of SQL is followed wherever that word stands before a bracket: `substring(x)` and
+  `overlay(x)` call it. A routine that runs or reads what a text names (`pg_input_is_valid`, `crosstab`) is
+  not called through an own operator either, nor written `(text).crosstab`.
+- `IMMUTABLE` and `STABLE` are taken from an extension only for its compiled code. A function that was added to an
+  extension, or put in place of one of its own, is judged by its text, as every function of an extension that is written in
+  SQL or PL/pgSQL; the default of a parameter belongs to that text, also for a compiled function. The same holds for an
+  operator of an extension where a `search_path` can lead to it or the text names its schema. A path counts wherever it is
+  set: in another routine, a view, a rule, a default, a check, a policy or the condition of a trigger.
+- A function of the application whose number an object of an extension has too, which can happen after `pg_upgrade`, is
+  read and compared. It was neither, and what calls it ran.
+- The question that picks values for the arguments of a call no longer runs a `concat_ws` of the application's own.
+- An own function named like a harmless one of PostgreSQL's counts behind a dot too: `(x).upper` calls `public.upper`.
 - A routine whose `search_path` names a schema that differs only by capitals from one that is read is left out.
-- PostgreSQL 14: the triggers of a partition that come from its partitioned table are read and compared, as on 15 and
-  later. A run on 14 has entries for partitions that it did not have before.
-- When PostgreSQL's own functions, operators, types or relations were changed, or run code of somebody else, the run ends
-  before anything is read or called: exit code 2, with the names. A default set on a type of PostgreSQL's own (`ALTER
-  DOMAIN information_schema.character_data SET DEFAULT ...`) counts.
+- PostgreSQL 14 and older: the triggers of a partition that come from its partitioned table are read and compared, as on
+  15 and later. A run on such a server has entries for partitions that it did not have before, and with
+  `--compare-effects` it makes test statements on those partitions that 0.4.1 did not make.
+- When PostgreSQL's own functions, operators, types or relations were changed, or run code of somebody else, the run
+  ends before anything is read or called: exit code 2, with the names. A default set on a type of PostgreSQL's own
+  (`ALTER DOMAIN information_schema.character_data SET DEFAULT ...`) counts, and so does a function added to
+  `pg_catalog` that SQL calls without its name (`TRIM`, `AT TIME ZONE`, `LIKE ... ESCAPE`).
+- With `--compare-effects`: a default that a view gives its column is followed when a routine writes through the view.
 - An own cast from or to an array, a range or a multirange of a type is followed like one of the type.
 - An own cast from the row type of a partition is followed when a routine writes to the parent table.
-- With `--compare-effects`: a routine that updates or deletes through a view whose `INSTEAD OF` trigger is not for that event
-  is left out. The same on Oracle.
-- With `--compare-effects`: a routine whose `search_path` leads to a table of the same name in another schema is left out.
-- With `--compare-effects`: a table with a rule that writes is not written. The ways through a foreign key to a partition or
-  to a table that inherits, and through the trigger of a partition, are followed.
+- With `--compare-effects`: a routine that updates or deletes through a view whose `INSTEAD OF` trigger is not for
+  that event is left out. The same on Oracle.
+- With `--compare-effects`: a routine whose `search_path` leads to a table of the same name in another schema is left
+  out.
+- With `--compare-effects`: a table with a rule that writes is not written. The ways through a foreign key to a
+  partition or to a table that inherits, and through the trigger of a partition, are followed.
 - An own function and an own operator class in a partition key are followed, for the table and for its partitions.
-- Calls that were not seen: functions named `hash`, `list` or `range`, a function in `ON` behind a column named `index`, a
-  function written as a field, an own overload of a built-in on the routine's own path, code in an index or in `CREATE
-  STATISTICS` that runs while a query is planned, `TRUNCATE"t"`, a dollar quote with an emoji in its tag.
+- Calls that were not seen: functions named `hash`, `list` or `range`, a function in `ON` behind a column named
+  `index`, a function written as a field, an own overload of a built-in on the routine's own path, code in an index or
+  in `CREATE STATISTICS` that runs while a query is planned, `TRUNCATE"t"`, a dollar quote with an emoji in its tag.
 - What uses the name of a table or view that another one has but for upper and lower case is left out.
 - `--copy-rows` stops before it changes anything when another table inherits from one that is to be copied.
+- `--copy-rows` stops too for a trigger or a rule set to `ENABLE REPLICA`, and for an event trigger that a refresh
+  fires. A materialized view whose code writes is not refreshed, and a table with statistics that run code of the
+  application is not copied. Where the account may not set `session_replication_role`, the message says which right it
+  needs.
+- The tool's own questions to the catalogs, also those of a run without the two options, are read by the server under
+  `pg_catalog` alone. An operator or function of the application that fits the catalogs' types better is no longer
+  taken. Statements in the report show this as `OPERATOR(pg_catalog.=)`.
+- Every name before a parenthesis is a call, whatever stands around it, unless PostgreSQL's grammar allows none there,
+  and a function called as a field is found behind functions and fields too, and before another field: `(x).f.a`.
+- A routine whose `search_path` holds `"$user"` where a schema is named like a role, or whose path is put together, is
+  left out. So is every routine that puts the name of a setting together, also a harmless one that 0.4.1 called:
+  `set_config('app.' || k, v, true)`. With the name in one plain text, `set_config('app.k', v, true)`, it is called.
+- Tables written by code in a rule, a `CHECK`, a `WHEN` or a `DEFAULT`, and partitions in other schemas, are followed
+  with their triggers. `ON DELETE SET NULL` and `ON CONFLICT DO UPDATE` are followed as updates, and the operators of
+  a foreign key are read.
+- What was added to `pg_catalog` after the server was made is read as code of the application. Where the tool's own
+  questions could run it, the run ends with exit code 2 and its name: a function or an aggregate under a name that the
+  tool calls itself (`count(text)`, `lower(name)`, `hashtextextended(text, integer)`), or an operator or a cast over the
+  types of the catalogs' own columns, brought by no extension. To get on, rename or drop what was added, on both copies.
+- The tool makes no text of a number, a time or a row by a cast in its own statements: a cast of `bigint` to `text` that
+  somebody has added no longer runs in them.
+- `DO '...'` behind a name `case`, and in an SQL function with a cursor, is found.
 - With `standard_conforming_strings` off, a text value can no longer end a statement of the tool.
+
+**Implicit casts to text by a script.** A database that holds the script of implicit casts to text for applications of
+PostgreSQL 8.2 and older (functions `pg_catalog.text(integer)` and so on, each with a `CREATE CAST .. AS IMPLICIT`) is now
+left out whole, with exit code 2: any comparison may run these functions, and no one has read them. Version 0.4.1 compared
+it. On both copies replace each cast: `DROP CAST (integer AS text); CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT;`.
+The text is the same, and no function runs. Drop `pg_catalog.text(oid)` too, if the script made it.
 
 ### Fixed: Oracle, code that was called without being read
 
-- With `--compare-effects`: a trigger that uses an operator of the application is left out, or, where the account cannot see
-  what a name in its SQL is, left out with the grant that shows it (`READ ON SYS.DBA_OBJECTS`).
-- With `--compare-effects`: a table is not written when a trigger or an index on a function hangs on a table that the server
-  writes with it (a materialized view log, a view refreshed on statement, the tables of a vector index, a child
+- With `--compare-effects`: a trigger that uses an operator of the application is left out, or, where the account
+  cannot see what a name in its SQL is, left out with the grant that shows it (`READ ON SYS.DBA_OBJECTS`).
+- With `--compare-effects`: a table is not written when a trigger or an index on a function hangs on a table that the
+  server writes with it (a materialized view log, a view refreshed on statement, the tables of a vector index, a child
   partitioned by reference, the journal of a `RESERVABLE` column, the table of deleted rows of `ADD_AUTO_CDR`), when a
   crossedition trigger of another edition fires with it, or when the account cannot see whether one does.
-- The tool's own statements name `SYS.` in front of Oracle's packages, so a package of the application with the same name
-  no longer runs.
-- A routine that changes a LOB it is handed is left out unless the LOB is a variable of its own: the change of a table's
-  CLOB through `DBMS_LOB` or a JSON type (`j.TO_CLOB(c)`) was not seen, and a port that forgot it was reported as the same.
-- A name with a dollar that begins like a word of SQL is a name: `OPEN c FOR select$x` is dynamic SQL, and `INSERT ALL INTO a
-  (x$select) ... INTO t` writes `t` too.
-- A text that holds an `oradb` address, by which an XPath or XQuery reads a table or a view, is left out.
+- The tool's own statements name `SYS.` in front of Oracle's packages, so a package of the application with the same
+  name no longer runs.
+- A routine is left out when it takes a LOB from a table, changes or locks rows, and hands a LOB to a routine of
+  Oracle's that may write into it: the change of a table's CLOB through `DBMS_LOB` or a JSON type (`j.TO_CLOB(c)`) was
+  not seen, and a port that forgot it was reported as the same. Which of Oracle's routines may write is asked of
+  `ALL_ARGUMENTS`. Routines that read LOBs, or build one and store it, are compared.
+- A name with a dollar that begins like a word of SQL is a name: `OPEN c FOR select$x` is dynamic SQL, and `INSERT ALL
+  INTO a (x$select) ... INTO t` writes `t` too.
+- A text that holds an `oradb` address, by which an XPath or XQuery reads a table or a view, is left out, and so is
+  whatever runs a stylesheet, or an XPath or XQuery that is not one plain text, in the body of a type too, also in `UPDATEXML`, `DELETEXML` and
+  the other functions that change XML, and in a text quoted as `q'[...]'`.
+- What the catalog does not show is a reason to leave out, with the grant that shows it: an unknown type of object, a
+  name that was not read, a question that failed. Whose an operator is comes from its owner, not from its name.
+- Analytic views, hierarchies and property graphs, storage tables of nested tables and path tables, types of
+  `ASSOCIATE STATISTICS` and of indexes, packages named like Oracle's but for capitals or like their schema, and
+  synonyms written with their schema or public ones are followed or left out. Where a public synonym to a package has the
+  name of a schema that is read, Oracle takes the package in `SCHEMA.NAME`: the routines of that schema are left out.
+- What names `ORA_IS_COLUMN_AUTHORIZED` is left out unless `DBA_OBJECTS` shows that no object has that name: in a query
+  Oracle runs the application's function of that name, and `ALL_DEPENDENCIES` does not say so.
+- A row policy (`DBMS_RLS`) on a table of the source, and the handler of an audit policy that the account can see, is
+  named at the top of the report, and the run is not clean for sign-off. Its code still runs. Where the account cannot
+  see the audit policies, one line says so and gives the query for a user who can.
 
 ### Fixed: a run called clean without ground
 
-- With `--compare-effects`: a table and event whose statements all failed on both sides is `CANNOT TELL`, and the run is not
-  clean for sign-off. A partition whose triggers are the server's copies of those that its parent table compares does not
-  count against it; both entries say so.
-- A parameter that the texts compare with more than 12 constants is called with the others too, after all other calls,
-  until they have taken 2.5 seconds on one side. Constants left are named, and the run is then not clean for sign-off. A
-  signed acceptance file stays valid where nothing changed.
+- With `--compare-effects`: a table and event whose statements all failed on both sides is `CANNOT TELL`, and the run
+  is not clean for sign-off. A partition whose triggers are the server's copies of those that its parent table
+  compares does not count against it when a statement that both sides took there changed rows in that partition; both
+  entries say so.
+- A parameter is called with every literal of the two texts that it can take, whatever the text does with it, after
+  all other calls, until they have taken 2.5 seconds on one side. Before, at most 12 were tried, and only where the
+  text compares the parameter itself. Those left are named, and the run is then not clean for sign-off. Two parameters
+  that must hold two certain values at the same time are still found only while the lists are short.
+- PostgreSQL: a routine or a view whose text may set `extra_float_digits` is left out: numbers would be printed with
+  fewer digits, and a difference would not be seen. The setting in a routine's own header does no harm.
 
 ## 0.4.1 (2026-12-28): repairs
 

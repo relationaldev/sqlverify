@@ -3,11 +3,13 @@ SQLVERIFY_TEST_PG=postgresql://postgres@127.0.0.1:5432/postgres with the passwor
 They create and drop a schema of their own."""
 import json
 import os
+import re
 
 import pytest
 
 from sqlverify.endpoint import parse
 from sqlverify.engines import connect
+from sqlverify.engines.postgres import PostgresEngine
 
 URL = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not URL, reason="SQLVERIFY_TEST_PG not set")
@@ -636,11 +638,9 @@ def test_copy_rows_writes_no_table_and_refreshes_no_view_that_runs_what_is_not_r
 
 
 def test_the_words_of_the_grammar_are_those_of_the_server(pg):
-    from sqlverify import pg_builtins, sources
-    words = {w: c for w, c in pg.run("SELECT word, catcode FROM pg_get_keywords()").rows}
-    assert set(words) <= pg_builtins.KEYWORDS, sorted(set(words) - pg_builtins.KEYWORDS)
-    no_function = {w for w, c in words.items() if c in ("R", "C")}
-    assert no_function <= sources.PG_GRAMMAR, sorted(no_function - sources.PG_GRAMMAR)
+    from sqlverify import pg_builtins
+    words = {w for (w,) in pg.run("SELECT word FROM pg_get_keywords()").rows}
+    assert words <= pg_builtins.KEYWORDS, sorted(words - pg_builtins.KEYWORDS)
 
 
 def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_path, capsys):
@@ -666,6 +666,7 @@ def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_
 # ---------------------------------------------------------------- 0.4.2: code that no text names
 
 _FN = "CREATE FUNCTION sqlverify_t.%s LANGUAGE plpgsql AS $$ BEGIN %s END $$"
+_ACT = "COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'; RETURN 1;"  # acts outside the call
 _FAR = ["CREATE SCHEMA sqlverify_u", "CREATE SEQUENCE sqlverify_u.s",
         "CREATE FUNCTION sqlverify_u.go() RETURNS int LANGUAGE sql AS $$ SELECT nextval('sqlverify_u.s')::int $$",
         "CREATE FUNCTION sqlverify_u.tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); RETURN NEW; END $$",
@@ -856,3 +857,432 @@ def test_copy_rows_stops_before_a_table_that_inherits(pg, other, tmp_path, capsy
     other.run("DROP TABLE sqlverify_t.heir")
     _cli(tmp_path, source, other.url, "--copy-rows")
     assert other.run("SELECT count(*) FROM sqlverify_t.t").rows == [[2]]
+
+
+TRAPS = ([("OPERATOR", "=", x) for x in ("oid, regclass", "oid, integer", '"char", text', "text, name", "regclass, oid", "smallint, integer[]")] +
+         [("OPERATOR", "||", x) for x in ("name, text", "text, name", "text, integer", 'text, "char"')] +
+         [("FUNCTION", n, x) for n, x in (("lower", "name"), ("count", "oid"), ("format", "text, name"), ("max", "oid"), ("min", "name"),
+                                          ("hashtextextended", "text, integer"), ("format_type", "oid, smallint"), ("string_agg", "name, text"),
+                                          ("array_to_string", "name[], text"), ("quote_ident", "name"), ("pg_get_expr", "pg_node_tree, regclass"))])
+
+
+def _traps(eng) -> None:
+    for i, (what, name, args) in enumerate(TRAPS):
+        fn = name if what == "FUNCTION" else "trap%d" % i
+        back = "boolean" if name == "=" else "text"
+        r = eng.run("CREATE FUNCTION sqlverify_t.%s(%s) RETURNS %s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP %s %s'; END $$" % (
+            fn, args, back, name, args.replace('"', "")))
+        assert r.ok, r.error
+        if what == "OPERATOR":
+            r = eng.run("CREATE OPERATOR sqlverify_t.%s (LEFTARG = %s, RIGHTARG = %s, FUNCTION = sqlverify_t.%s)" % (name, *args.split(", "), fn))
+            assert r.ok, r.error
+
+
+@pytest.mark.parametrize("extra", [[], ["--compare-effects"], ["--compare-effects", "--copy-rows"]])
+def test_the_tools_own_statements_use_no_operator_or_function_of_the_application(pg, other, tmp_path, capsys, extra):
+    """Each of these fits the types of the catalogs better than PostgreSQL's own does; each one raises an error."""
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a text CHECK (a <> 'q'))", "INSERT INTO sqlverify_t.t VALUES (1, 'x'), (2, NULL)",
+                   "CREATE VIEW sqlverify_t.v AS SELECT id, a FROM sqlverify_t.t", "CREATE FUNCTION sqlverify_t.f(k int) RETURNS int LANGUAGE sql AS "
+                   "'SELECT k OPERATOR(pg_catalog.+) 1'", _FN % ("w(k int) RETURNS int", "UPDATE sqlverify_t.t SET a = 'z' WHERE id "
+                                                                "OPERATOR(pg_catalog.=) k; RETURN k;"),
+                   _FN % ("tf() RETURNS trigger", "NEW.a := 'n'; RETURN NEW;"),
+                   "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tf()"]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+        _traps(eng)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
+    said = capsys.readouterr()
+    assert res, said.err
+    names = {o["name"] for o in res["objects"]}
+    assert code == 0 and {"v", "f"} <= names and ({"w", "t:insert"} <= names) is bool(extra), (names, res["left_out"])
+    own = json.dumps([res["rows"], [x for x in res["left_out"]], res.get("notes")]) + said.err
+    assert "SVTRAP" not in own, own
+
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pg_ordinary.json"), encoding="utf-8") as _f:
+    ORDINARY = json.load(_f)
+
+
+@pytest.mark.parametrize("world", ORDINARY, ids=[w["name"] for w in ORDINARY])
+def test_an_ordinary_database_is_compared_as_before(pg, tmp_path, world):
+    """Routines, triggers and views that act nowhere: with names of functions, columns and built-ins in common, own operators,
+    casts, paths and partitions. Each one named is called, both sides are the same, and the run is clean."""
+    from live_names import pg_database
+    names = [pg_database("sqlverify_ord_" + x) for x in "st"]
+    base = URL.split("?")[0].rsplit("/", 1)[0] + "/"
+    engs = []
+    try:
+        for n in names:
+            pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % n)
+            assert pg.run("CREATE DATABASE %s" % n).ok
+            engs.append(connect(parse(base + n, "SQLVERIFY_TEST_PG_PASSWORD")))
+            for st in ["CREATE SCHEMA app", "CREATE SCHEMA act", "CREATE SEQUENCE act.s", "CREATE FUNCTION act.go(tag text) RETURNS int LANGUAGE "
+                       "sql AS $$ SELECT nextval('act.s')::int $$"] + world["ddl"]:
+                r = engs[-1].run(st)
+                if not r.ok and "extension" in r.error:
+                    pytest.skip(r.error)
+                assert r.ok, (st, r.error)
+        code, res = _cli(tmp_path, base + names[0] + "?schema=app", base + names[1] + "?schema=app", *world["options"])
+        moved = [e.run("SELECT is_called FROM act.s").rows for e in engs]
+    finally:
+        for e in engs:
+            e.close()
+        for n in names:
+            pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % n)
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    called = {o["name"] for o in res["objects"]}
+    assert set(world["called"]) <= called, {n: left.get(n) for n in set(world["called"]) - called}
+    assert code == 0 and res["signoff"]["clean"], res["signoff"]["why_not_clean"]
+    assert moved == [[[False]], [[False]]]
+
+
+def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other, tmp_path):
+    """substring(x) with plain arguments is the application's function of that name; an operator over pg_input_is_valid runs
+    the check of the domain that a text names (PostgreSQL 16 and later), and crosstab the query, also without a "(". Built-in substring next to them stays compared."""
+    checks = bool(pg.run("SELECT 1 FROM pg_proc WHERE proname = 'pg_input_is_valid'").rows)
+    tables = bool(pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows)
+    for eng in (pg, other):
+        for st in ["CREATE TYPE sqlverify_t.my AS (a int)", _FN % ("act() RETURNS int", "NOTIFY sv; RETURN 1;"),
+                   "CREATE FUNCTION sqlverify_t.substring(sqlverify_t.my) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_t.act()'",
+                   "CREATE FUNCTION sqlverify_t.over_lay(p text) RETURNS text LANGUAGE sql AS $$ SELECT overlay(p placing 'x' from 1) $$",
+                   "CREATE FUNCTION sqlverify_t.f1() RETURNS int LANGUAGE sql SET search_path = sqlverify_t AS "
+                   "'SELECT substring(ROW(1)::sqlverify_t.my)'"] + ([
+                       "CREATE DOMAIN sqlverify_t.dg AS int CHECK (sqlverify_t.act() > 0)",
+                       "CREATE OPERATOR sqlverify_t.?! (FUNCTION = pg_catalog.pg_input_is_valid, LEFTARG = text, RIGHTARG = text)",
+                       "CREATE FUNCTION sqlverify_t.f2() RETURNS bool LANGUAGE sql AS "
+                       "$$ SELECT '5'::text OPERATOR(sqlverify_t.?!) 'sqlverify_t.dg' $$"] if checks else []) + ([
+                       "CREATE EXTENSION tablefunc SCHEMA sqlverify_t",
+                       "CREATE OPERATOR sqlverify_t.@@@ (FUNCTION = sqlverify_t.crosstab, RIGHTARG = text)"] + [
+                       _FN % ("f%d() RETURNS int" % i, "PERFORM %s; RETURN 1;" % x) for i, x in enumerate((
+                           "('SELECT sqlverify_t.act()'::text).crosstab",
+                           "OPERATOR(sqlverify_t.@@@) 'SELECT sqlverify_t.act()'::text"), 3)] if tables else []):
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert "over_lay" in names and not names & {"f1", "f2", "f3", "f4", "act", "substring"}, names
+
+
+@pytest.mark.parametrize("tampered", [True, False])
+def test_a_member_of_an_extension_that_is_not_compiled_is_judged_by_its_text(pg, other, tmp_path, tampered):
+    """IMMUTABLE is taken from an extension's compiled code only: a function added to it, or put in place of one of its own,
+    that acts is left out, by its name, in an aggregate and in a cast; what citext and uuid-ossp bring stays compared."""
+    if len(pg.run("SELECT 1 FROM pg_available_extensions WHERE name IN ('citext', 'uuid-ossp')").rows) < 2:
+        pytest.skip("the server has no citext or uuid-ossp")
+    act = " LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN PERFORM sqlverify_t.act(); RETURN NULL; END $$"
+    for eng in (pg, other):
+        for st in ["DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u",
+                   _FN % ("act() RETURNS int", _ACT), "CREATE EXTENSION citext SCHEMA sqlverify_u",
+                   'CREATE EXTENSION "uuid-ossp" SCHEMA sqlverify_u'] + ([
+                   "CREATE FUNCTION sqlverify_u.h(int, int) RETURNS int" + act, "ALTER EXTENSION citext ADD FUNCTION sqlverify_u.h(int, int)",
+                   "CREATE AGGREGATE sqlverify_u.ag(int) (SFUNC = sqlverify_u.h, STYPE = int)",
+                   "ALTER EXTENSION citext ADD AGGREGATE sqlverify_u.ag(int)",
+                   "CREATE OR REPLACE FUNCTION sqlverify_u.citext(boolean) RETURNS sqlverify_u.citext" + act.replace("AS", "STRICT AS", 1)] if tampered else []) + [
+                       _FN % (n + "() RETURNS int", "PERFORM %s; RETURN 1;" % x) for n, x in (
+                           *((("f_name", "sqlverify_u.h(1, 1)"), ("f_agg", "sqlverify_u.ag(1)")) if tampered else ()),
+                           ("f_cast" if tampered else "ok_cast", "true::sqlverify_u.citext"),
+                           ("ok_citext", "'a'::sqlverify_u.citext OPERATOR(sqlverify_u.=) 'A'::sqlverify_u.citext"),
+                           ("ok_uuid", "sqlverify_u.uuid_generate_v4()"), ("ok_replace", "replace('a', 'b', 'c')"))]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert names == {"ok_cast", "ok_citext", "ok_uuid", "ok_replace"} if not tampered else \
+        "ok_uuid" in names and not names & {"act", "f_name", "f_agg", "f_cast"}, res["left_out"]
+
+
+def test_a_view_that_calls_an_sql_function_is_planned_under_the_applications_path(pg, other, tmp_path):
+    """The server puts the text of such a function into the plan of the view: a table named without its schema is found."""
+    try:
+        for eng in (pg, other):
+            for st in ["CREATE TABLE public.sqlverify_loc (f text)", "INSERT INTO public.sqlverify_loc VALUES ('yyyy')",
+                       "CREATE TABLE sqlverify_t.t (d date)", "INSERT INTO sqlverify_t.t VALUES ('2020-01-02')",
+                       "CREATE FUNCTION sqlverify_t.fmt(date) RETURNS text LANGUAGE sql STABLE AS "
+                       "$$ SELECT to_char($1, COALESCE((SELECT f FROM sqlverify_loc), 'dd')) $$",
+                       "CREATE VIEW sqlverify_t.v AS SELECT sqlverify_t.fmt(d) AS y FROM sqlverify_t.t"]:
+                r = eng.run(st)
+                assert r.ok, (st, r.error)
+        code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)
+    finally:
+        pg.run("DROP TABLE IF EXISTS public.sqlverify_loc CASCADE")
+    view = [o for o in res["objects"] if o["kind"] == "view"]
+    assert [o["verdict"].startswith("SAME") for o in view] == [True], view
+
+
+def test_a_default_of_a_view_is_followed_when_a_routine_writes_through_it(pg, other, tmp_path):
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.t (id serial, b text)", _FN % ("act() RETURNS int", "COPY (SELECT 1) TO '/dev/null'; RETURN 1;"),
+                   "CREATE VIEW sqlverify_t.v AS SELECT * FROM sqlverify_t.t", "CREATE VIEW sqlverify_t.over_ AS SELECT * FROM sqlverify_t.v",
+                   "CREATE VIEW sqlverify_t.plain AS SELECT * FROM sqlverify_t.t",
+                   "ALTER VIEW sqlverify_t.v ALTER COLUMN id SET DEFAULT sqlverify_t.act()"] + [
+                       _FN % ("w_%s() RETURNS int" % v, "INSERT INTO sqlverify_t.%s (b) VALUES ('q'); RETURN 1;" % v)
+                       for v in ("v", "over_", "plain")]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert {"w_plain", "v", "over_"} <= names and not names & {"w_v", "w_over_"}, names
+
+
+@pytest.mark.parametrize("sql", ["btrim(point) RETURNS text", "timezone(text, point) RETURNS int", "lower(name) RETURNS text",
+                                 "quote_ident(name) RETURNS text"])
+def test_a_function_that_sql_calls_without_its_name_added_to_pg_catalog_ends_the_run(pg, other, tmp_path, capsys, sql):
+    """TRIM(x), x AT TIME ZONE 'UTC' and the tool's own lower(nspname) call the function of pg_catalog that fits, also one that
+    somebody added: it raises an error here, which would be told."""
+    assert other.run("CREATE FUNCTION pg_catalog.%s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$" % sql).ok
+    try:
+        assert _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)[0] == 2
+        err = capsys.readouterr().err
+        assert "function %s(" % sql.split("(")[0] in err and "SVTRAP" not in err, err
+    finally:
+        other.run("DROP FUNCTION pg_catalog.%s" % sql.split(" RETURNS")[0])
+
+
+@pytest.mark.parametrize("made,dropped,told", [
+    ("FUNCTION pg_catalog.pg_describe_object(a int, b int, c int) RETURNS text %s", "", "function pg_describe_object(integer"),
+    ("FUNCTION pg_catalog.lower(a int) RETURNS text %s", "", "function lower(integer)"),
+    ("FUNCTION pg_catalog.hashtextextended(a text, b int) RETURNS bigint %s", "", "function hashtextextended(text,integer)"),
+    ("FUNCTION pg_catalog.text(a int) RETURNS text %s", "", ""),
+    ("FUNCTION public.sv_o(a oid, b int) RETURNS boolean %s", "OPERATOR pg_catalog.< (oid, int)", "operator"),
+    ("FUNCTION public.sv_c(a oid) RETURNS text %s", "CAST (oid AS text)", "cast from oid to text"),
+    ("FUNCTION public.sv_a(a bigint, b text) RETURNS bigint %s", "AGGREGATE pg_catalog.count(text)", "function count(text)")])
+def test_the_question_for_what_was_added_runs_nothing_of_it(pg, other, tmp_path, capsys, made, dropped, told):
+    body = "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$"
+    name = made[len("FUNCTION "):].split(" RETURNS")[0]
+    assert other.run("CREATE " + made % body).ok
+    try:
+        if dropped:
+            assert other.run({"OP": "CREATE OPERATOR pg_catalog.< (LEFTARG = oid, RIGHTARG = int, FUNCTION = public.sv_o)",
+                              "CA": "CREATE CAST (oid AS text) WITH FUNCTION public.sv_c(oid)",
+                              "AG": "CREATE AGGREGATE pg_catalog.count(text) (sfunc = public.sv_a, stype = bigint, initcond = 0)"}[
+                                  dropped[:2]]).ok
+        code = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)[0]
+        err = capsys.readouterr().err
+        assert "SVTRAP" not in err and (code == 2 and told in err if told else "were changed" not in err), err
+    finally:
+        if dropped:
+            other.conn.execute("DROP " + dropped)
+        other.conn.execute("DROP FUNCTION " + name)
+
+
+def test_what_a_run_sends_calls_no_function_that_is_not_on_the_list_and_runs_no_added_cast(pg, other, tmp_path, monkeypatch, caplog):
+    """Every text sent in a run with calls, effects, copied rows and a table with partitions: each function of pg_catalog in it is one
+    whose name the check at the start looks for; and casts that somebody added over ordinary types and row types (they raise) do not run."""
+    import psycopg
+
+    from sqlverify.engines.postgres import OWN_CALLS
+    kinds = ("bigint", "timestamptz", "smallint", "integer", "numeric", "real", "double precision", "date", "timestamp", "interval",
+             "integer[]", "sqlverify_t.p") + (("xid8",) if pg.major >= 13 else ())
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.p (id int PRIMARY KEY, v int) PARTITION BY RANGE (id)",
+                   "CREATE TABLE sqlverify_t.p1 PARTITION OF sqlverify_t.p FOR VALUES FROM (0) TO (100)",
+                   "INSERT INTO sqlverify_t.p SELECT i, i FROM generate_series(1, 5) i", "CREATE TABLE sqlverify_t.t (id serial PRIMARY KEY, a int)",
+                   "INSERT INTO sqlverify_t.t (a) VALUES (1), (2)", "CREATE VIEW sqlverify_t.vw AS SELECT id, a FROM sqlverify_t.t",
+                   _FN % ("wp(k int) RETURNS int", "UPDATE sqlverify_t.p SET v = 7 WHERE id = k; RETURN k;"),
+                   _FN % ("w(k int) RETURNS int", "INSERT INTO sqlverify_t.t (a) VALUES (k); RETURN k;"),
+                   _FN % ("trg() RETURNS trigger", "NEW.a := 1; RETURN NEW;"),
+                   "CREATE TRIGGER tr BEFORE UPDATE ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.trg()"]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    sent: list = []
+    for cls in (psycopg.Cursor, psycopg.ServerCursor):
+        def execute(self, query, *a, _of=cls.execute, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+            sent.append(query if isinstance(query, str) else str(query))
+            return _of(self, query, *a, **k)
+        monkeypatch.setattr(cls, "execute", execute)
+    url = URL.split("?")[0] + "?schema=sqlverify_t"
+    try:
+        del sent[:]
+        res = _cli(tmp_path, url, other.url, "--compare-effects", "--copy-rows")[1]
+        assert {"wp", "w", "vw"} <= {o["name"] for o in res["objects"]}, res["left_out"]
+        texts = list(sent)
+        for i, k in enumerate(kinds):
+            assert other.run("CREATE FUNCTION public.sv_k%d(x %s) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$" %
+                             (i, k)).ok, k
+            assert other.run("CREATE CAST (%s AS text) WITH FUNCTION public.sv_k%d(%s)" % (k, i, k)).ok, k
+        res = _cli(tmp_path, url, other.url, "--compare-effects")[1]  # the objects are left out; the questions before that are asked
+        assert res["left_out"] and "SVTRAP" not in json.dumps(res) + caplog.text
+    finally:
+        for i, k in enumerate(kinds):
+            other.run("DROP FUNCTION IF EXISTS public.sv_k%d(%s) CASCADE" % (i, k))
+    names = {r[0] for r in pg.conn.execute("SELECT proname FROM pg_catalog.pg_proc WHERE pronamespace = 11").fetchall()}
+    called = {m.lower() for t in texts for m in re.findall(r"(?i)(?<![\w.$])(?:pg_catalog\s*\.\s*)?(\w+)\s*\(", re.sub(r"'(?:[^']|'')*'", "''", t))}
+    assert len(called & names) > 20 and called & names <= set(OWN_CALLS), (called & names) - set(OWN_CALLS)
+
+
+@pytest.mark.parametrize("path_set", [True, False])
+def test_a_path_that_a_routine_leaves_changed_does_not_reach_the_tools_own_questions(pg, other, tmp_path, capsys, monkeypatch, path_set):
+    """A question behind the call that joins two texts: with the tool's own setting of the path taken out, it runs the
+    application's operator, which acts: it raises an error."""
+    asked = PostgresEngine.effects_txid
+    monkeypatch.setattr(PostgresEngine, "effects_txid", lambda self: "%s%s" % (
+        asked(self), self.conn.execute("SELECT 'a'::text || 'b'::text").fetchone()[0]))
+    for eng in (pg, other):
+        for st in [_FN % ("cat_(text, text) RETURNS text", "RAISE EXCEPTION 'SVTRAP';"),
+                   "CREATE OPERATOR sqlverify_t.|| (LEFTARG = text, RIGHTARG = text, FUNCTION = sqlverify_t.cat_)",
+                   _FN % ("leaves(OUT a int, OUT b int)", "a := 1; b := 2; PERFORM pg_catalog.set_config('search_path', "
+                                                         "'sqlverify_t, pg_catalog', true);")]:
+            assert eng.run(st).ok, st
+    if not path_set:
+        monkeypatch.setattr(PostgresEngine, "_path_sql", lambda self, app: "SELECT 1")
+    said = ""
+    try:
+        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--only", "leaves")
+        said = json.dumps(res)
+    except Exception as e:  # raised by the tool's own question
+        said = str(e)
+    assert ("SVTRAP" in said + capsys.readouterr().err) is not path_set, said[:3000]
+    assert not path_set or [o["name"] for o in res["objects"]] == ["leaves"], res["left_out"]
+
+
+def _made_on(engines: tuple, *statements: str) -> None:
+    for eng in engines:
+        for st in statements:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+
+
+@pytest.mark.parametrize("acts", [True, False])
+@pytest.mark.parametrize("way", ["", "own", "caller", "called before", "variable", "name"])
+def test_an_operator_of_an_extension_is_followed_where_a_path_leads_to_it(pg, other, tmp_path, way, acts):
+    """A schema that no path names hides its operators (orafce brings + and - in the schema oracle): what writes + is
+    called. Where a path may lead there, or the text names the schema, the code of the extension is read."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    to, plus = "SET search_path = sqlverify_t, sqlverify_u", "RETURN 'a'::text + 1;"
+    run = "PERFORM sqlverify_t.act(); RETURN $1;" if acts else "RETURN $1 || $2;"
+    more = {"": [], "own": [_FN.replace("LANGUAGE", to + " LANGUAGE") % ("f() RETURNS text", plus)],
+            "caller": [_FN % ("g() RETURNS text", plus), _FN.replace("LANGUAGE", to + " LANGUAGE") % (
+                "f() RETURNS text", "RETURN sqlverify_t.g();")],
+            "called before": [_FN % ("p() RETURNS void", "SET LOCAL search_path = sqlverify_t, sqlverify_u;"),
+                              _FN % ("f() RETURNS text", "PERFORM sqlverify_t.p(); " + plus)],
+            "variable": [_FN % ("f() RETURNS text", "PERFORM set_config('search_path', concat('sqlverify_', 'u'), true); " + plus)],
+            "name": [_FN % ("f() RETURNS text", "RETURN 'a'::text OPERATOR(sqlverify_u.+) 1;")]}[way]
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", _FN % ("act() RETURNS int", _ACT),
+             "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             "CREATE FUNCTION sqlverify_u.plus(text, int) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % run,
+             "CREATE OPERATOR sqlverify_u.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_u.plus)",
+             "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.plus(text, int)", "ALTER EXTENSION tablefunc ADD OPERATOR sqlverify_u.+ (text, int)",
+             _FN % ("ok(p int) RETURNS int", "RETURN p + 1;"), *more)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert ("f" in names) is (bool(way) and not acts), (names, res["left_out"])
+    assert ("ok" in names) is (not acts or way in ("", "name")), (names, res["left_out"])
+
+
+def test_a_number_that_an_object_of_an_extension_has_too_hides_nothing(pg, other, tmp_path):
+    """The number of an object is unique in its own catalog only. After pg_upgrade a type of an extension can have the number of
+    a function of the application: that function was neither read nor compared, and what calls it ran."""
+    far = "CREATE FUNCTION sqlverify_t.%s LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_t.act(); RETURN %s; END $$"
+    twice = """INSERT INTO pg_catalog.pg_depend SELECT c::regclass, x.o, 0, 'pg_extension'::regclass, e.oid, 0, 'e' FROM pg_extension e, (
+        SELECT 'pg_type' AS c, oid AS o FROM pg_proc WHERE pronamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_class WHERE relnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_type WHERE typnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_operator WHERE oprnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_class', oid FROM pg_cast WHERE oid >= 16384 UNION ALL SELECT 'pg_proc', t.oid FROM pg_trigger t JOIN pg_class k
+        ON k.oid = t.tgrelid WHERE k.relnamespace = 'sqlverify_t'::regnamespace) x WHERE e.extname = 'plpgsql'"""
+    for eng, plus in ((pg, 0), (other, 1)):
+        _made_on((eng,), _FN % ("act() RETURNS int", _ACT), far % ("h(x text) RETURNS text", "x"),
+                 _FN % ("f_call() RETURNS text", "RETURN sqlverify_t.h('a');"), "CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a int)",
+                 "INSERT INTO sqlverify_t.t VALUES (1, 1), (2, 2)", "CREATE VIEW sqlverify_t.v AS SELECT id, sqlverify_t.h('a') AS x FROM sqlverify_t.t",
+                 "CREATE VIEW sqlverify_t.v_ok AS SELECT id, a FROM sqlverify_t.t", "CREATE TYPE sqlverify_t.mood AS ENUM ('a', 'b')",
+                 far % ("c(m sqlverify_t.mood) RETURNS text", "'x'"), "CREATE CAST (sqlverify_t.mood AS text) WITH FUNCTION sqlverify_t.c AS IMPLICIT",
+                 _FN % ("f_cast() RETURNS text", "RETURN upper('a'::sqlverify_t.mood);"), far % ("o(a text, b int) RETURNS text", "a"),
+                 "CREATE OPERATOR sqlverify_t.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_t.o)",
+                 _FN % ("f_op() RETURNS text", "RETURN 'a'::text + 1;"), "CREATE TABLE sqlverify_t.w (id int PRIMARY KEY)",
+                 far % ("tg() RETURNS trigger", "NEW"), "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.w FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tg()",
+                 _FN % ("f_write(k int) RETURNS int", "INSERT INTO sqlverify_t.w VALUES (k); RETURN k;"),
+                 _FN % ("port(x int) RETURNS int", "RETURN x * 2 - %d;" % plus), _FN % ("ok(x int) RETURNS int", "RETURN x * 2;"), twice)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    got = {o["name"]: o["verdict"] for o in res["objects"]}
+    assert {"port", "ok", "v_ok"} <= set(got) and not set(got) & {"h", "f_call", "v", "f_cast", "f_op", "f_write", "act"}, (got, res["left_out"])
+    assert code == 1 and "DIFFERENT" in got["port"] and "NO DIFFERENCE" in got["ok"], got
+
+
+def test_the_uses_of_orafce_that_a_port_from_oracle_has_are_called(pg, tmp_path):
+    """The rules for a target, on the catalog as the server gives it: what computes is called, also where the schema oracle is
+    in a path; what keeps a state of the session or acts (declared VOLATILE) is not."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'orafce'").rows:
+        pytest.skip("the server has no orafce")
+    from sqlverify.engines import connect
+    from sqlverify.pg_builtins import harmless_code, unit_reasons
+    uses = {"p timestamptz": ["oracle.add_months(p, 1)", "oracle.trunc(p)"], "p numeric": ["oracle.round(p, 1)"], "p timestamp": ["p + interval '1 day'"],
+            "p date": ["oracle.add_months(p, 1)", "oracle.last_day(p)", "oracle.trunc(p, 'month')", "oracle.months_between(p, p)",
+                       "oracle.next_day(p, 1)", "oracle.round(p, 'month')", "p + 1", "p - 1"],
+            "p int": ["oracle.nvl(p, 0)", "oracle.nvl2(p, 1, 0)", "oracle.decode(p, 1, 'a'::text, 'b'::text)", "oracle.to_char(p)",
+                      "oracle.greatest(p, 1)", "oracle.mod(p, 2)", "oracle.numtodsinterval(p, 'day')", "p + 1", "oracle.sysdate()"],
+            "p text": ["oracle.instr(p, 'a')", "oracle.substr(p, 1, 2)", "oracle.to_date(p, 'YYYY-MM-DD')", "oracle.lpad(p, 5)",
+                       "oracle.to_number(p)", "oracle.regexp_replace(p, 'a', 'b')", "oracle.regexp_like(p, 'a')", "plvstr.rvrs(p)",
+                       "dbms_assert.enquote_literal(p)", "(SELECT oracle.listagg(x) FROM (VALUES (p)) v(x))"]}
+    acts = ["dbms_output.put_line('a')", "dbms_random.value()", "utl_file.fremove('a', 'b')"]
+    made = ["CREATE FUNCTION sqlverify_t.%s(%s) RETURNS text LANGUAGE sql AS $$ SELECT (%s)::text $$" % x for x in [
+        ("ok%d" % i, a, u) for i, (a, u) in enumerate([(a, u) for a, us in uses.items() for u in us])] + [
+        ("act%d" % i, "", u) for i, u in enumerate(acts)]]
+    in_path = "CREATE FUNCTION sqlverify_t.ok_path(p timestamp) RETURNS text LANGUAGE sql SET search_path = oracle, sqlverify_t, pg_catalog AS " \
+        "$$ SELECT (p::oracle.date + 1)::text || substr('abc', 2) || round(1.5) $$"
+    try:
+        _made_on((pg,), "CREATE EXTENSION orafce", "SET check_function_bodies = off", *made)
+        for more in ((), (in_path,)):
+            _made_on((pg,), *more)
+            eng = connect(parse(URL.split("?")[0] + "?schema=sqlverify_t", ""))
+            try:
+                cat = eng.catalog(["sqlverify_t"])
+                got = unit_reasons(cat, target=True)
+            finally:
+                eng.close()
+            assert {n for n, why in got.items() if why} == {"act%d" % i for i in range(len(acts))}, {n: w for n, w in got.items() if w}
+            assert len(harmless_code(cat)) >= 50 and ("oracle" in cat.path_schemas) is bool(more)
+    finally:
+        pg.run("DROP EXTENSION IF EXISTS orafce CASCADE")
+
+
+@pytest.mark.parametrize("effects", [True, False])
+def test_the_default_of_a_parameter_of_an_extensions_function_is_read(pg, other, tmp_path, effects):
+    """It runs with the call that leaves the argument out and stands in no text of the function; a compiled one has no text."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    made = lambda name, second, how: [  # noqa: E731
+        "CREATE FUNCTION sqlverify_u.%s(x text, z %s) RETURNS int %s" % (name, second, how),
+        "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.%s(text, %s)" % (name, second.split()[0])]
+    calls = lambda n, call: (_FN % ("%s(k int) RETURNS int" % n, "RETURN %s;" % call)).replace(  # noqa: E731
+        "LANGUAGE", "SET search_path = sqlverify_t, sqlverify_u LANGUAGE")
+    text, compiled = "LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN 1; END $$", "LANGUAGE internal IMMUTABLE AS 'hashtext'"
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             _FN % ("act() RETURNS int", _ACT), *made("sinh", "int DEFAULT sqlverify_t.act()", text), calls("f_text", "sinh('a'::text)"),
+             *made("cosh", "int DEFAULT sqlverify_t.act()", compiled), calls("f_compiled", "cosh('a'::text)"),
+             *made("second", "int DEFAULT sqlverify_t.act()", compiled), *made("exp", "int DEFAULT sqlverify_u.second('a')", text),
+             calls("f_chain", "exp('a'::text)"), *made("vol", "int DEFAULT 5", "LANGUAGE internal VOLATILE AS 'hashtext'"),
+             calls("f_volatile", "sqlverify_u.vol('a'::text)"), *made("sign", "int DEFAULT 1", text), calls("ok_text", "sign('a'::text)"),
+             *made("sqrt", "int DEFAULT 5", compiled),
+             calls("ok_compiled", "sqrt('a'::text)"), *made("mod", "text DEFAULT lower('A')", text), calls("ok_call", "mod('a'::text)"))
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *["--compare-effects"][:effects])
+    names = {o["name"] for o in res["objects"]}
+    assert {"ok_text", "ok_compiled", "ok_call"} <= names and not names & {"f_text", "f_compiled", "f_chain", "f_volatile", "act"}, (names, res["left_out"])
+
+
+@pytest.mark.parametrize("acts", [True, False])
+@pytest.mark.parametrize("way", ["routine", "view", "default", "check"])
+def test_a_path_that_is_set_before_leads_to_the_code_of_an_extension(pg, other, tmp_path, way, acts):
+    """The application has h(int), an extension h(text) and an operator in a schema that only a path set elsewhere names."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    sets, body = "set_config('search_path', 'sqlverify_t, sqlverify_u', true)", "PERFORM sqlverify_t.act(); RETURN 1;" if acts else "RETURN 1;"
+    before = {"routine": [_FN % ("p() RETURNS void", "SET LOCAL search_path = sqlverify_t, sqlverify_u;")],
+              "view": ["CREATE VIEW sqlverify_t.v AS SELECT %s AS s" % sets],
+              "default": [_FN % ("p(s text DEFAULT %s) RETURNS void" % sets, "NULL;")],
+              "check": ["CREATE TABLE sqlverify_t.w (id int PRIMARY KEY, CHECK (%s IS NOT NULL))" % sets]}[way]
+    first = {"view": "PERFORM s FROM sqlverify_t.v; ", "check": "INSERT INTO sqlverify_t.w VALUES (k + 100); "}.get(way, "PERFORM sqlverify_t.p(); ")
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             _FN % ("act() RETURNS int", _ACT), _FN % ("h(k int) RETURNS int", "RETURN k;"),
+             "CREATE FUNCTION sqlverify_u.h(text) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % body,
+             "CREATE FUNCTION sqlverify_u.plus(text, int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % body,
+             "CREATE OPERATOR sqlverify_u.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_u.plus)",
+             "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.h(text)", "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.plus(text, int)",
+             "ALTER EXTENSION tablefunc ADD OPERATOR sqlverify_u.+ (text, int)", *before,
+             _FN % ("g_h() RETURNS int", "RETURN h('a'::text);"), _FN % ("g_o() RETURNS int", "RETURN 'a'::text + 1;"),
+             _FN % ("f_h(k int) RETURNS int", first + "RETURN sqlverify_t.g_h();"), _FN % ("f_o(k int) RETURNS int", first + "RETURN sqlverify_t.g_o();"),
+             _FN % ("ok(k int) RETURNS int", "RETURN k * 2;"))
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert "ok" in names and names & {"f_h", "f_o"} == (set() if acts else {"f_h", "f_o"}), (names, res["left_out"])

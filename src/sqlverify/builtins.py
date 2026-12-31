@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 
 from .plsql import Site, call_sites, tokens, wrapped
-from .sources import strip_comments
+from .sources import _closing, literal_end, split_args, strip_comments
 
 # Oracle-supplied packages whose every routine changes no data and acts nowhere outside the call
 PURE_PACKAGES = {
@@ -64,6 +64,9 @@ PURE_ROUTINES = {
 }
 # Oracle-supplied standalone functions that public synonyms name and that SQL itself defines as its own functions
 PURE_STANDALONE = {"xmlagg": "SQL's XMLAGG aggregate", "collect": "SQL's COLLECT aggregate",
+                   # as ALL_DEPENDENCIES names XMLAGG, COLLECT, XMLSEQUENCE and XMLTABLE
+                   "sys_ixmlagg": "XMLAGG", "sys_nt_collect": "COLLECT", "xmlsequencefromxmltype": "XMLSEQUENCE, XMLTABLE",
+                   "xqsequencefromxmltype": "XMLTABLE", "xmlsequencefromrefcursor2": "XMLSEQUENCE of a cursor",
                    "sys_xmlagg": "SQL's SYS_XMLAGG aggregate"}
 # Oracle-supplied packages whose calls act outside the call or its transaction (jobs, files, the network, pipes,
 # alerts, queues, locks, statistics, sessions): named as changing data rather than as unknown
@@ -90,15 +93,24 @@ class Supplied:
     standalone: dict = field(default_factory=dict)  # public synonym (lower) -> owner.object, maintained functions
     public: dict = field(default_factory=dict)  # public synonym (lower) -> (owner, object, type, db link) of code
     routines: dict = field(default_factory=dict)  # Oracle-supplied package (lower) -> its routine names (lower)
+    lob_out: set = field(default_factory=set)  # its routines and methods with a LOB, or what may hold one, as OUT or IN OUT
+    lob_unseen: set = field(default_factory=set)  # packages the tool lets run whose arguments the account does not see
+    over: set = field(default_factory=set)  # public synonyms (lower) named like a schema read, to what is no table or view
 
 
+# names of SQL's own functions by which a statement of a unit runs a function of the application of that name without a
+# row in ALL_DEPENDENCIES (asked of every name in V$SQLFN_METADATA and V$RESERVED_WORDS on Oracle 23ai)
+UNNOTED = {"ora_is_column_authorized"}
 # Oracle-supplied object types none of whose methods changes data or acts outside the call; any other type of Oracle's
 # with methods is not known (DBURITYPE reads a view through a text, HTTPURITYPE sends a request)
 PURE_TYPES = frozenset((
     "xmltype anydata anytype anydataset sdo_geometry json_element_t json_object_t json_array_t json_scalar_t "
-    "json_key_list xmlgenformattype").split())
+    "json_key_list xmlgenformattype aggxmlimp sys_nt_collect_imp").split())  # the last two: XMLAGG and COLLECT in a view
 # what a unit may depend on without running code through it (a table's rows, a stored result, a name)
-_NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT")
+_NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT", "EDITION", "XML SCHEMA", "CONTEXT",
+            "DIRECTORY", "DOMAIN")
+# of Oracle's own: a package is judged by the routine that the text calls (`Resolver`), and an operator is SQL's
+_OF_ORACLE = ("PACKAGE", "PACKAGE BODY", "TYPE", "VIEW", "SYNONYM", "OPERATOR", "INDEXTYPE", "DOMAIN", "LANGUAGE")
 # code whose text no catalog view of the tool shows
 _NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "JAVA RESOURCE", "ASSEMBLY",
              "MLE MODULE", "MLE ENVIRONMENT")
@@ -115,54 +127,6 @@ _SQL_OWN = frozenset((
     "and as between by all if elsif while when return using case updating extend next prior").split())
 _SQL_WORD = re.compile(r"\b(?:select|insert|update|delete|merge|open)\b", re.I)
 _GRANTS = "GRANT DEBUG ANY PROCEDURE ON SCHEMA %s, or GRANT READ ON SYS.DBA_OBJECTS,"
-
-
-_LOB_WRITES = frozenset("write writeappend append copy erase trim converttoclob converttoblob".split())
-# what an own LOB may be handed to: these fill no variable of the caller
-_LOB_READS = frozenset("values if elsif while when and or not in return nvl length lengthb substr instr to_char upper lower "
-                       "put_line".split())
-_LOB_VALUES = frozenset("null empty_clob empty_blob to_clob to_nclob".split())
-
-
-@functools.lru_cache(maxsize=256)
-def _own_lobs(text: str) -> set:
-    """The LOB variables of a routine that no table's LOB can stand in: declared here, given only texts, and handed to
-    nothing but DBMS_LOB and functions that read. Default deny: any other use of the name takes it out."""
-    t = tokens(text)
-    lobs, out = ("clob", "nclob", "blob"), set()
-    for i, x in enumerate(t[:-2]):
-        if x.kind == "w" and t[i + 1].v in lobs and t[i + 2].v in (";", ":=", "default"):
-            out.add(x.v)
-    into, calls = False, [""]
-    for i, x in enumerate(t[:-1]):
-        nxt = t[i + 1].v
-        if x.kind == "p" and x.v == "(":
-            before = [y.v for y in t[max(0, i - 3):i]]
-            calls.append("" if not i or t[i - 1].kind == "p" else "dbms_lob" if before[:2] == ["dbms_lob", "."] else before[-1])
-        elif x.kind == "p" and x.v == ")":
-            calls = calls[:-1] or [""]
-        elif x.kind == "p" and x.v == ";" or x.v in ("from", "values", "select", "using", "where"):
-            into = False
-        elif x.v == "into":
-            into = True
-        elif x.v in ("function", "procedure") and t[i + 1].v in _LOB_READS:
-            return set()
-        if x.v not in out or x.kind not in ("w", "q"):
-            continue
-        value = nxt in lobs and 2 or nxt in (":=", "default") and 1  # a declaration, an assignment
-        if value and i + value < len(t) and t[i + value].v in (":=", "default"):
-            end = next((j for j in range(i, len(t)) if t[j].v == ";"), len(t))
-            given = t[i + value + 1:end]
-            depth, joined = 0, False
-            for y in given:
-                depth += (y.v == "(") - (y.v == ")") if y.kind == "p" else 0
-                joined = joined or y.v == "|" and not depth  # a || b is a new value
-            safe = not any(y.kind in ("w", "q") and (y.v == "case" if joined else y.v not in _LOB_VALUES) for y in given)
-        else:
-            safe = not nxt in (":=", "default", "in", "out") and not (nxt in lobs and t[i + 2:i + 3] and t[i + 2].v != ";")
-        if not safe or into or t[max(0, i - 1)].v in (".", ":") or calls[-1] not in _LOB_READS | {"", "dbms_lob"}:
-            out.discard(x.v)
-    return out
 
 
 @dataclass
@@ -190,11 +154,14 @@ class Unread:
         if typ == "TABLE" and owner in self.read and (owner, name) not in self.objects:
             return "reads the table %s, which this account cannot see: whether its rows are the same on both sides, " \
                    "and what its columns run, is unknown" % shown
-        if typ == "TYPE" and owner in self.maintained and self.methods.get((owner, name)) and \
+        if typ == "TYPE" and owner in self.maintained and self.methods.get((owner, name), 1) and \
                 name.lower() not in PURE_TYPES:
             return "uses %s, an Oracle-supplied object type that is not on the list of those known to change no data: " \
                    "%s" % (shown, _UNKNOWN)
-        if owner in self.maintained or typ in _NO_CODE:
+        if owner in self.maintained and typ in ("FUNCTION", "PROCEDURE"):
+            return "" if name.lower() in PURE_STANDALONE else (
+                "calls %s, an Oracle-supplied routine that is not on the list of built-ins known to change no data: %s" % (shown, _UNKNOWN))
+        if typ in _NO_CODE or owner in self.maintained and typ in _OF_ORACLE:
             return ""
         if typ == "SYNONYM":
             return self._synonym(owner, name, shown, hops)
@@ -202,9 +169,9 @@ class Unread:
             return "uses %s (%s), whose code this version does not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if typ == "TYPE" and self.methods.get((owner, name)) == 0:
             return ""  # a collection, or an object type without methods: no code
+        if typ not in _CODE + ("VIEW",):  # an analytic view, a property graph, a kind of a later version
+            return "uses %s (%s), which may run code that this version does not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if owner not in self.read:
-            if typ not in ("FUNCTION", "PROCEDURE", "PACKAGE", "VIEW", "TYPE"):
-                return ""
             return "uses %s, a %s of a schema that is not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if typ in ("FUNCTION", "PROCEDURE", "VIEW"):
             return self._text(owner, name, typ, "the %s %s" % (typ.lower(), shown))
@@ -218,7 +185,7 @@ class Unread:
                 return ""  # there is no body
             return "calls %s, of which this account cannot see whether it has a body, nor its text: %s" % (
                 shown, _UNKNOWN)
-        return ""
+        return _UNKNOWN
 
     def _text(self, owner: str, name: str, typ: str, what: str) -> str:
         if not self.texts.get((owner, name, typ), "").strip():
@@ -244,9 +211,11 @@ class Unread:
         head, *body = re.split(r"(?i)\b(?=declare\b|begin\b|compound\b)", strip_comments(text), maxsplit=1)
         if not re.search(r"(?i)\bwhen\b", head) and not _SQL_WORD.search("".join(body) or head):  # PL/SQL takes no operator
             return []
+        # one schema gives a name once to an operator, a table, a routine ..; an index or a trigger may have it as well
         return sorted({".".join(s.parts) for s in call_sites(text) if s.next == "(" and s.parts[-1] not in _SQL_OWN and not (
-            (owner, s.parts[0].upper()) in self.objects or s.parts[0].upper() in self.maintained or s.parts[0] in PURE_PACKAGES
-            or s.parts[0] in PURE_ROUTINES or s.parts[0] in EFFECT_PACKAGES or SUPPLIED_NAME.match(s.parts[0]))})
+            set(self.objects.get((owner, s.parts[0].upper()), {})) - {"INDEX", "TRIGGER", "OPERATOR"} or len(s.parts) > 1 and (
+                s.parts[0].upper() in self.maintained or s.parts[0] in PURE_PACKAGES or s.parts[0] in PURE_ROUTINES or
+                s.parts[0] in EFFECT_PACKAGES))})
 
     def _synonym(self, owner: str, name: str, shown: str, hops: int) -> str:
         to = self.synonyms.get((owner, name))
@@ -276,7 +245,7 @@ class Unread:
             for own, name in [(key[0].upper(), up[0])] + ([up[:2]] if len(up) > 1 else []) + [("PUBLIC", up[0])]:
                 types = found.get((own, name), ())
                 got += [(own, n, t, "") for n, t in sorted(types) if t != "SEQUENCE" and (own, n, t, "") not in got
-                        and (own, n) != key[:2]]
+                        and (own, n, t) != key]
                 if types:
                     break
         for own, name, typ, _ in got:  # grows
@@ -302,7 +271,7 @@ class Unread:
         out: dict[str, str] = {}
         for (own, name, typ), refs in self.refs.items():
             calls = ["%s.%s();" % x[:2] for x in refs if typ == "TABLE" and x[0] not in self.maintained and
-                     x[2] in ("FUNCTION", "PACKAGE", "TYPE", "SYNONYM")]
+                     x[2] not in _NO_CODE]
             if calls:
                 out[name.lower()] = out.get(name.lower(), "") + "\n".join(calls).lower()
         return out
@@ -344,7 +313,7 @@ class Unread:
         out: dict[str, set] = {}
         for (own, name, typ), refs in self.refs.items():
             if typ in _UNIT_TYPES:
-                got = {r[1].lower() for r in refs if r[2] in _CODE and not r[3] and r[0] in self.read}
+                got = {r[1].lower() for r in refs if r[2] not in _NO_CODE and not r[3] and r[0] in self.read}
                 out.setdefault(name.lower(), set()).update(got)
         return out
 
@@ -354,7 +323,7 @@ class Unread:
         said = {p for s in call_sites(text) for p in s.parts}
         said |= {synonyms[p] for p in said if p in synonyms}
         return sorted({r[1].lower() for t in types for k in self.units_named().get((name, t), [])
-                       for r in self.refs.get(k, []) if r[2] in _CODE and not r[3] and r[0] in self.read} - said)
+                       for r in self.refs.get(k, []) if r[2] not in _NO_CODE and not r[3] and r[0] in self.read} - said)
 
     def units_named(self) -> dict[tuple, list]:
         if not self._named:
@@ -367,10 +336,67 @@ def _up(parts: tuple | list) -> str:
     return ".".join(parts).upper()
 
 
-def _by_address(text: str) -> list[str]:
-    """An XPath or XQuery reads a table or a view, and what that view runs, by its address: oradb:/SCHEMA/NAME."""
-    return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN] \
-        if re.search(r"(?i)oradb", strip_comments(text or "")) else []
+# what an XPath or XQuery may call without reaching an address; any other name before "(" gives a reason
+_XPATH = set("text node comment element attribute processing-instruction count sum avg min max string number boolean not true false position "
+             "last contains starts-with ends-with matches concat substring substring-before substring-after string-length string-join "
+             "normalize-space translate upper-case lower-case name local-name namespace-uri floor ceiling round abs data exists empty "
+             "distinct-values if in return and or then else where satisfies".split())
+_XML_READS = re.compile(r"(?i)(?<![\w$#])((?:[\w$#]+\s*|\)\s*|\"\s*)\.\s*)?\"?(xmltransform|transform|xmlquery|xmltable|xmlexists|existsnode|extract|extractvalue|"
+                        r"updatexml|deletexml|insertchildxml(?:before|after)?|appendchildxml|insertxml(?:before|after))\"?\s*\(")
+_CHAIN = re.compile(r'(?<![\w$#".])((?:"?[\w$#]+"?\s*\.\s*){1,2})$')
+
+
+def _one_quote(text: str) -> str:
+    """The text with each q'[..]' written as a plain literal."""
+    out: list = []
+    i, j = 0, text.find("'")
+    while j >= 0:
+        end, q = literal_end(text, j), re.search(r"(?i)(?<![\w$#])n?q$", text[max(i, j - 3):j])
+        out += [text[i:j - len(q.group())], "'%s'" % text[j + 2:end - 2].replace("'", "''")] if q else [text[i:end]]
+        i, j = end, text.find("'", end)
+    return "".join(out) + text[i:]
+
+
+def _by_address(text: str, own: set = frozenset(), read: set = frozenset()) -> list[str]:
+    """An XPath, XQuery or stylesheet reads a table or a view, and what that view runs, by its address. A stylesheet may stand in
+    a table: whatever runs one gives a reason; whatever runs an XPath or XQuery gives one too, unless that is one plain text
+    that calls nothing but `_XPATH` (own: the names of the application's packages and units, whose own routines of these names
+    are none; read: its schemas)."""
+    t = _one_quote(strip_comments(text or ""))
+    if re.search(r"(?i)oradb", t):
+        return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
+    if re.match(r'(?i)\s*(?:create\s+(?:or\s+replace\s+)?)?(?:(?:non)?editionable\s+)?type\b', t):
+        own = frozenset()  # an attribute, also an inherited one, comes before a unit of its name, and this text does not show it
+    for m in _XML_READS.finditer(t):
+        name, chain = m.group(2).lower(), _CHAIN.search(t[max(0, m.start() - 300):m.end(1)]) if m.group(1) else None
+        path = re.sub(r'["\s]', "", chain.group(1)).lower().split(".")[:-1] if chain else []
+        # PACKAGE.NAME, OWNER.NAME or OWNER.PACKAGE.NAME of the application, where no variable, alias or column has the first name
+        ours = path[-1:] and (path[-1] in own and (len(path) == 1 or path[0] in read) or path[0] in read and len(path) == 1 and name in own)
+        if ours and not re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(path[0]), re.sub(
+                r'(?i)\b(?:package(?:\s+body)?|end)\s+(?:"?[\w$#]+"?\s*\.\s*)?"?%s"?(?=\s*(?:;|(?:is|as|authid)\b))' % re.escape(
+                    path[-1]), " ", t)) or name == "transform" and not m.group(1):
+            continue
+        args = split_args(t[m.end():_closing(t, m.end())])
+        if name == "extract" and not m.group(1) and len(args) == 1:
+            continue  # EXTRACT(YEAR FROM d)
+        if name.endswith("transform"):
+            return ["runs a stylesheet, which may read any table or view by its address: %s" % _UNKNOWN]
+        if name[:3] == "xml":  # the grammar takes texts only
+            paths = re.findall(r"'(?:[^']|'')*'", " ".join(args))
+        elif name == "updatexml":
+            paths = args[1::2]
+        elif name.startswith("insertchild"):  # the third one is a path too
+            paths = args[1:3]
+        else:
+            paths = args[0 if m.group(1) else 1:][:1]
+        if not paths or any(not re.fullmatch(r"\s*'(?:[^']|'')*'\s*", x) or "(:" in x or
+                            set(re.findall(r"([\w.:-]+)\s*\(", x.lower())) - _XPATH for x in paths):
+            return ["runs an XPath or XQuery that is not one plain text of harmless calls and may read any table or view by its "
+                    "address: %s" % _UNKNOWN]
+    return []
+
+
+_JSON_WRITES = re.compile(r"(?i)\.\s*\"?(to_(?:clob|nclob|blob|json)(?=\"?\s*\(\s*[^)\s])|get_(?:clob|nclob|blob|json)(?=\"?\s*\([^;]*,))")
 
 
 class Resolver:
@@ -390,6 +416,9 @@ class Resolver:
         self.unread: Unread | None = None  # what the account that reads the catalog cannot see (`resolver_for`)
         self.hidden: dict[str, str] = {}  # its names (`Unread.names`) -> the reason
         self.views: dict[str, str] = {}  # the views whose reading runs code that must not run (`resolver_for`)
+        # the schemas read whose name a unit or a synonym of the application has too: Oracle takes that one first in S.R
+        self.locks = False  # whether a text of the application locks rows by FOR UPDATE (`resolver_for`)
+        self.shadowed = {s for s in self.read if s in app_names or s in synonyms or s in self.sup.over}
 
     def is_supplied_package(self, name: str) -> bool:
         if name in self.app:
@@ -446,12 +475,18 @@ class Resolver:
     def outside(self, site: Site) -> str | None:
         """What `_outside` says of a name; when it gives no reason, that of an object the account cannot see, or of a
         view whose reading runs code that must not run, under that name."""
+        if len(site.parts) > 1 and site.parts[0] in self.shadowed:
+            return self._shadow(site.parts[0], _up(site.parts))
         why = self._outside(site)
         if why or not (self.hidden or self.views):
             return why
         parts = site.parts
         name = parts[1] if len(parts) > 1 and parts[0] in self.read else parts[0]
         return self.hidden.get(name) or self.views.get(name) or why
+
+    def _shadow(self, schema: str, shown: str) -> str:
+        return "calls or reads %s: %s is the name of a schema and of a package, type or synonym of the application, which Oracle takes " \
+            "first: %s" % (shown, schema.upper(), _UNKNOWN)
 
     def _outside(self, site: Site) -> str | None:
         """For a name the text uses: None when it does not reach outside the application (or is no object at
@@ -462,6 +497,9 @@ class Resolver:
         if site.link:
             return "uses %s@%s over a database link: what it does is unknown" % (shown, site.link.upper())
         a = parts[0]
+        if a in self.read and len(parts) > 1 and parts[1] in self.synonyms and parts[1] not in self.app:  # OWNER.SYNONYM
+            owner, obj = self.synonyms[parts[1]][:2]
+            return self._to(owner, obj, "", parts[2:], shown, "the synonym %s" % parts[1].upper(), nxt)
         if a in self.app or (a in self.read and len(parts) > 1):
             return None
         if a in self.synonyms:
@@ -470,9 +508,9 @@ class Resolver:
         if len(parts) == 1:
             if a in self.sup.standalone and nxt in ("(", ";"):
                 return self.standalone(a, self.sup.standalone[a], shown)
-            if a in self.sup.public and nxt in ("(", ";"):
+            if a in self.sup.public:  # with or without a parenthesis
                 owner, obj, typ, link = self.sup.public[a]
-                if link:
+                if link and nxt in ("(", ";"):
                     return self._to("@" + link, obj, typ, (), shown, "the public synonym %s" % a.upper(), nxt)
                 if typ in ("FUNCTION", "PROCEDURE") and owner.lower() not in self.users:
                     return self._to(owner, obj, typ, (), shown, "the public synonym %s" % a.upper(), nxt)
@@ -501,23 +539,17 @@ class Resolver:
         return None
 
     def unnamed(self, name: str, text: str, types: tuple = ()) -> list[str]:
-        """The reasons of a unit that its text does not show (`Unread.of_unit`)."""
-        return _by_address(text) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
-                                    if self.unread is not None else [])
+        """The reasons of a unit that its text does not show (`Unread.of_unit`), and that of a call by its schema's name."""
+        owners = {k[0].lower() for t in types or _UNIT_TYPES for k in self.unread.units_named().get((name, t), [])} if self.unread and \
+            self.shadowed else set()
+        return [self._shadow(o, "%s.%s" % (o, name)) for o in sorted(owners & self.shadowed)] + _by_address(text, self.app, self.read) + (
+            self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text) if self.unread is not None else [])
 
-    def lob(self, site: Site, text: str) -> str:
-        """The reason of a call in this text that writes into a LOB it is handed, unless that is one of `_own_lobs`:
-        the routines of DBMS_LOB, and j.TO_CLOB(c), j.GET_CLOB(key, c) of Oracle's JSON types."""
-        parts, given = site.parts, ()
-        if parts[-1] in _LOB_WRITES and parts[-2:-1] != ("standard",) and site.args and self.outside(site) == "":
-            given = site.args[:1]
-        elif re.fullmatch(r"(?:to|get)_(?:clob|nclob|blob)", parts[-1]) and (
-                parts[0] not in self.app | self.read or re.search(r"(?i)json_\w+_t\b", text)):
-            given = site.args[:1] if parts[-1].startswith("to") else site.args[1:2]
-        if not given or given[0] in _own_lobs(text) and "dbms_lob" not in self.app:
-            return ""
-        return ("calls %s on a LOB that can be a table's: what it changes there is not followed (a CLOB or BLOB variable of the "
-                "routine that only DBMS_LOB.CREATETEMPORARY or a text fills would be)" % _up(parts))
+    def lob(self, text: str) -> str:
+        """The reason of a call by which one of Oracle's JSON types writes its text into a LOB it is handed, where a text of the
+        application locks rows by FOR UPDATE (what DBMS_LOB writes is told apart with the door only: `lobs`)."""
+        m = _JSON_WRITES.search(text) if self.locks and not self.allow else None
+        return "calls %s on a LOB that can be a table's: what it changes there is not followed" % m.group(1).upper() if m else ""
 
     def reasons(self, text: str) -> list[str]:
         """The reasons a text gives (each once, in order): calls outside the application that are not known to
@@ -525,10 +557,9 @@ class Resolver:
         out: list[str] = []
         if wrapped(text):
             out.append("the text is wrapped: what it does is unknown")
-        out += _by_address(text)
+        out += _by_address(text, self.app, self.read) + [x for x in [self.lob(text)] if x]
         for s in call_sites(text):
             r = self.outside(s)
-            r = self.lob(s, text) or r
             if r and r not in out:
                 out.append(r)
         return out
@@ -542,8 +573,16 @@ def resolver_for(cat: object, other_schemas: set = frozenset(), allow: dict | No
     rv = Resolver(getattr(cat, "supplied", None), set(getattr(cat, "schemas", [])), getattr(cat, "synonyms", {}),
                   app, other_schemas, allow)
     rv.unread = getattr(cat, "unread", None)
+    rv.locks = any(re.search(r"(?i)\bfor\s+update\b", t or "") for t in [*getattr(cat, "units", {}).values(), *(
+        "%s %s" % (pk.spec, pk.body) for pk in getattr(cat, "packages", {}).values())])
     if rv.unread is not None:
         rv.hidden = rv.unread.names()
+    for (_, low), pk in getattr(cat, "packages", {}).items():
+        if pk.name != pk.name.upper() and (low in rv.sup.packages or low in PURE_PACKAGES or low in PURE_ROUTINES or
+                                           low in EFFECT_PACKAGES or SUPPLIED_NAME.match(low)):
+            rv.hidden[low] = "names %s, a package of Oracle's or %s.\"%s\" of the application: %s" % (
+                low.upper(), pk.schema, pk.name, _UNKNOWN)
+    rv.hidden.update({k: "%s: %s" % (w, _UNKNOWN) for k, w in getattr(cat, "unsure", {}).items()})
     if views is None and getattr(cat, "views", None):
         from .packages import views_that_run
         views = views_that_run(cat)
