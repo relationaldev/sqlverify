@@ -250,7 +250,10 @@ def pg_statements(c: str) -> list[tuple[str, str]]:
         """The index of the first of `ends` outside parentheses and CASE ... END; n when there is none."""
         depth = case = 0
         while i < n:
-            if depth <= 0 and case <= 0 and t[i] in ends:
+            if depth <= 0 and (case <= 0 or t[i] == ";") and t[i] in ends:
+                return i
+            if depth <= 0 and t[i] == ";":  # no THEN or LOOP before the statement ends: CASE is a name here
+                out.append(("case", ""))
                 return i
             depth += (t[i] == "(") - (t[i] == ")")
             case += (t[i] == "case") - (t[i] == "end")
@@ -260,7 +263,7 @@ def pg_statements(c: str) -> list[tuple[str, str]]:
         w = t[i]
         if w == "<<":
             i = past(i, (">>",)) + 1
-        elif w == "declare":
+        elif w == "declare" and "begin" in t[i:]:  # without BEGIN it is a cursor of an SQL function
             declared, i = True, i + 1
         elif w == "begin":
             declared, i = False, i + (2 if t[i + 1:i + 2] == ["atomic"] else 1)
