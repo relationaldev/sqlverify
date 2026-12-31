@@ -962,6 +962,24 @@ def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other,
     assert "over_lay" in names and not names & {"f1", "f2", "f3", "f4", "act", "substring"}, names
 
 
+def test_a_view_that_calls_an_sql_function_is_planned_under_the_applications_path(pg, other, tmp_path):
+    """The server puts the text of such a function into the plan of the view: a table named without its schema is found."""
+    try:
+        for eng in (pg, other):
+            for st in ["CREATE TABLE public.sqlverify_loc (f text)", "INSERT INTO public.sqlverify_loc VALUES ('yyyy')",
+                       "CREATE TABLE sqlverify_t.t (d date)", "INSERT INTO sqlverify_t.t VALUES ('2020-01-02')",
+                       "CREATE FUNCTION sqlverify_t.fmt(date) RETURNS text LANGUAGE sql STABLE AS "
+                       "$$ SELECT to_char($1, COALESCE((SELECT f FROM sqlverify_loc), 'dd')) $$",
+                       "CREATE VIEW sqlverify_t.v AS SELECT sqlverify_t.fmt(d) AS y FROM sqlverify_t.t"]:
+                r = eng.run(st)
+                assert r.ok, (st, r.error)
+        code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)
+    finally:
+        pg.run("DROP TABLE IF EXISTS public.sqlverify_loc CASCADE")
+    view = [o for o in res["objects"] if o["kind"] == "view"]
+    assert [o["verdict"].startswith("SAME") for o in view] == [True], view
+
+
 def test_a_default_of_a_view_is_followed_when_a_routine_writes_through_it(pg, other, tmp_path):
     for eng in (pg, other):
         for st in ["CREATE TABLE sqlverify_t.t (id serial, b text)", _FN % ("act() RETURNS int", "COPY (SELECT 1) TO '/dev/null'; RETURN 1;"),
