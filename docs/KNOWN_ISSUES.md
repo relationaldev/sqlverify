@@ -340,6 +340,13 @@ run it against a server with `standard_conforming_strings` off.
   PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
   added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
   fraction on both sides.
+- **Added 2026-12-30, safety: a schema with capital letters in a routine's `search_path` is taken for the one in small
+  letters.** With `SET search_path = "APP", public` the server looks in `"APP"` and then in `public`, and passes over a
+  schema that does not exist; the tool looks in `app`. If `app` and `public` hold a table of the same name, the tool
+  judges the wrong one: in the test the table in `public` had a trigger whose code reaches outside the transaction
+  (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
+  (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
+  double quotes that holds capitals, and leave such routines out.
 - **Added 2026-12-30: a sequence that stands behind the rows of its table is not told.** When rows are loaded with their
   keys and `setval` is forgotten afterwards, the application's first `INSERT` on the target fails with a duplicate key.
   The run is "Clean for sign-off", exit code 0, with and without `--compare-effects` (reproduced with 0.4.1 on
