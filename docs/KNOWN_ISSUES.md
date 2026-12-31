@@ -413,6 +413,12 @@ run it against a server with `standard_conforming_strings` off.
   target: "no difference", "same", "Clean for sign-off", exit code 0. By the way the tool works it is the same from the other
   engines. Until this is repaired, compare the `ORDER BY`s of both sides yourself wherever code takes one row, numbers
   rows or puts rows together into one value.
+- **Added 2026-12-31: a fixed date in the port where the source reads today's date is not told while both give the same
+  today.** With `age(current_date, born)`, or `age(born)`, which reads the date by itself, on the source and the day of the
+  run written as a constant on the target, two views and two functions gave the same rows: "same", "no difference", "Clean
+  for sign-off", exit code 0 (reproduced with 0.4.1 between two PostgreSQL 17 databases); on a later day they differ. Until
+  this is repaired, search the texts of the target for date constants, and compare on both sides which routines and views
+  read the date or the time.
 - **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
   README says that values never tried may still differ; the report does not say which conditions those are, and still
   says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
