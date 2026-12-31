@@ -347,7 +347,7 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   `pg_terminate_backend` and the like) leave a function out too, and so does code that is not read: a routine of a
   schema that the target URL does not name, a routine written in another language than SQL and PL/pgSQL, a routine of
   an extension or of PostgreSQL itself that is neither on the list of harmless routines nor declared to change
-  nothing (`IMMUTABLE`, `STABLE`). When your functions use helpers in a schema of their own, name it too
+  nothing (`IMMUTABLE`, `STABLE`; of an extension that counts for its compiled code only). When your functions use helpers in a schema of their own, name it too
   (`?schema=app,util`): its routines are then read and followed. A view of the target that reaches such code, takes a
   sequence's value or leaves the transaction is not read. A function that reads a foreign table is left out, since the
   read reaches another server. What the reader cannot place leaves the function out, with
@@ -554,8 +554,8 @@ Then each parameter is given, in turn, these values:
   expression) of the function's own package, named unqualified, or of any package read, named `PACKAGE.NAME`, is read
   as that literal. `IF p_direction IN (g_dir_west, g_dir_south)` gives the constants' values as `IN ('W', 'S')` would.
   The same bounds apply as to literals (at most 12 values a parameter, at most 6 pieces of text a function). The
-  constants that a parameter is compared with beyond these 12 are tried after all other calls (The limits of one
-  routine);
+  constants beyond these 12, and every other literal of the two texts that a parameter can take (a text may compare
+  it through a variable, a nested call or an array), are tried after all other calls (The limits of one routine);
 - NULL;
 - by its type: a number 1, 0, -1, 0.5, 1000000, 2147483647 and 123.4567890123456789012345678 (and 999999937 for a
   name ending in "id"); a text an empty string, a single blank, its first value followed by three blanks, a string
@@ -976,8 +976,7 @@ argument that could be a table's LOB, or acts outside the call (files, the netwo
 the call, other sessions, the session's visible settings). When a package mixes such routines with harmless ones,
 only the harmless routines are listed: `DBMS_LOB.WRITE`, `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM` and
 `CONVERTTOCLOB` are not, because the LOB they write into can be a table's; `DBMS_CRYPTO.ENCRYPT` and `DECRYPT` are
-not, because their procedure forms write into a LOB argument (for the same reason a call `j.TO_CLOB(c)` or
-`j.GET_CLOB(key, c)` of Oracle's JSON types is read like one of `DBMS_LOB.WRITE`); `DBMS_APPLICATION_INFO.SET_MODULE` is not, because it
+not, because their procedure forms write into a LOB argument; `DBMS_APPLICATION_INFO.SET_MODULE` is not, because it
 changes what other sessions see. A name of a package on the list that is not one of its routines (a constant such as
 `DBMS_LOB.LOBMAXSIZE`, a type, an exception), as Oracle's catalog lists the package's routines, is no call. When the
 catalog of Oracle-supplied code cannot be read, the names of Oracle's packages (`DBMS_`, `UTL_`, `OWA_`, `CTX_`,
@@ -1139,9 +1138,11 @@ reason, when the tool finds that anything it reaches (`writes.forbidden`):
   `UTL_FILE`, `UTL_HTTP`, `UTL_SMTP`, `UTL_MAIL`, `DBMS_AQ`, `DBMS_PIPE` and every routine not on the list of
   Oracle-supplied code, with one addition for this comparison only: the writing routines of `DBMS_LOB`, `WRITE`,
   `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM`, `CONVERTTOCLOB`, `CONVERTTOBLOB`, `OPEN`, `CLOSE`, which change a LOB
-  only through the transaction, `writes.EFFECTS_ALLOWED`, and only on a CLOB or BLOB variable of the routine that
-  `CREATETEMPORARY`, texts or `||` alone fill: any other LOB can be a table's); on PostgreSQL `dblink`, the server's files, session-level
-  advisory locks, actions on other sessions, and `COPY` to or from a file or a program.
+  only through the transaction, `writes.EFFECTS_ALLOWED`; but a routine that takes a LOB from a table, changes or locks
+  rows, and hands a LOB to one of these or to another routine that may write into it (a LOB as `OUT` or `IN OUT` in
+  `ALL_ARGUMENTS`; `j.TO_CLOB(c)`) is left out, because that changes the table's LOB, which the comparison would not
+  show: `src/sqlverify/lobs.py`); on PostgreSQL `dblink`, the server's files, session-level advisory locks, actions on
+  other sessions, and `COPY` to or from a file or a program.
 
 A routine is also left out, with the reason, when it writes a name the catalog cannot place as a table of the
 schemas read (a view without an `INSTEAD OF` trigger, a table of another schema, a name over a database link: the
@@ -1229,7 +1230,7 @@ its own label says which value it writes and where that value comes from.
 |---|---|
 | calls of a function compared by its values | at least 40 where its parameters allow (one without parameters gets one), at most 240, plus at most 60 from each of the five derived sources (`functions.MAX_PER_SOURCE_FUNCTION`) and at most 12 unusual values (`unusual.MAX_UNUSUAL`): at most 552 (How functions are called); on a PostgreSQL source at most 6 arrays and 12 enum labels on top (Unusual values) |
 | calls of a routine compared by its effects | at most 40 from the data and the fixed values, in turns (`effects.MAX_EFFECT_CALLS`), plus at most 12 from each of the five derived sources (`functions.MAX_PER_SOURCE`) (at most 100, `effects.MAX_ROUTINE_CALLS`), and at most 12 unusual values on top (`unusual.MAX_UNUSUAL`): at most 112 (`effects.MAX_ROUTINE_CALLS_ALL`), each made twice on each side; on a PostgreSQL source at most 6 arrays and 12 enum labels on top (Unusual values) |
-| constants beyond 12 that the texts compare a parameter with | tried on top, after all other calls and the same ones on both sides: at most 240 calls (`functions.MAX_CONSTANT_CALLS`), and no more once one side has spent 2.5 seconds on their first calls (`functions.CONSTANT_SECONDS`; each is made twice). Constants left are named in the report with their number, and the run is not clean for sign-off |
+| constants beyond 12 that the texts compare a parameter with, and every other literal of the texts that it can take | tried on top, after all other calls and the same ones on both sides: at most 240 calls (`functions.MAX_CONSTANT_CALLS`), and no more once one side has spent 2.5 seconds on their first calls (`functions.CONSTANT_SECONDS`; each is made twice). Constants left are named in the report with their number, and the run is not clean for sign-off |
 | statements of a trigger's table and event | at most 80 (`triggers.MAX_STATEMENTS`), plus at most 12 at the declared sizes of character columns and 2 numbers at the edges: at most 94 |
 | runs of each call or statement | two on each side; the second pass starts more than a second after the first always for a routine compared by its effects and a trigger's statement, and for a function only when its texts reach a clock |
 | time limit of one call or statement | `--call-timeout`, 30 seconds by default (for a routine that returns rows, held by the wall clock over all its fetches) |
@@ -1594,17 +1595,17 @@ operator when its sign stands in the text. Name the schema of your helpers in th
 `--compare-effects` a table is not written when a rule of it writes, or when one of its defaults, checks, indexes, rules, column types or trigger
 conditions leads to such code, or a trigger function of it is not written in PL/pgSQL; `--copy-rows` does not copy into it, and a table with such a
 row policy is not read. A routine that runs a query given to it as text (`query_to_xml`, `ts_stat`, `crosstab`) or that
-reads a view or a type named in a text (`table_to_xml`, `pg_input_is_valid`) is not called. An ordinary domain, operator
+reads a view or a type named in a text (`table_to_xml`, `pg_input_is_valid`) is not called. Nor is one whose text may set `extra_float_digits`. An ordinary domain, operator
 or default changes nothing. Where an object of PostgreSQL's own was changed or runs code of somebody else (a replaced
 function, a check or a default set on a type of `information_schema`, an own operator made the negator of one of
-PostgreSQL's), any query may run that code: the run ends before anything is read or called, with exit code 2 and the names.
+PostgreSQL's), any query may run that code: the run ends before anything is read or called, with exit code 2 and the names. So it
+ends when a function was added to `pg_catalog` under a name that SQL calls without writing it: `btrim` for `TRIM(x)`, `timezone` for
+`AT TIME ZONE`, `like_escape` for `LIKE ... ESCAPE`.
 
 Which application routines a text calls (`sources.Units`) is read where a routine's name stands in call position:
-followed by `(` and not a word of the grammar there. `DELETE FROM t`, `CREATE TABLE`, `INSERT INTO t (...)`, `UPDATE
-t SET`, `VALUES (`, `IN (`, `EXISTS (`, `COALESCE(` are no calls of routines named `delete`, `create` and the like; nor
-is a name the statement creates, drops or fills (`CREATE TABLE t (`, `DROP FUNCTION f(`, `EXECUTE FUNCTION f()` of a
-`CREATE TRIGGER`), a cast (`::numeric(10, 2)`) or an alias's columns (`AS t(a, b)`); `"create"(x)`, quoted, is a call;
-a routine that takes one argument, called as `x.f` or `(expression).f`, counts too. When two schemas read hold routines of one
+followed by `(`. On PostgreSQL every name of a routine of the application before a `(` counts, whatever stands around it
+(also `AS t(a, b)` when a routine is named `t`, and `SUBSTRING(` or `VALUES (` when one has that name), except the table of `INSERT INTO t (...)` and the columns of `ON CONFLICT
+(...) DO`; `"create"(x)`, quoted, is a call; a routine that takes one argument, called as `x.f` or `(expression).f`, counts too. When two schemas read hold routines of one
 name, each is read apart (`schema.name` in a reason): a qualified call reaches that schema's, an unqualified one those
 of the schemas of its search path that hold it (the routine's own `SET search_path`, else the schemas read and
 `public`). On Oracle, SQL Server and Db2, where a routine may be called without parentheses, a unit's name anywhere
@@ -1813,7 +1814,7 @@ by = "the database administrator"
 | `kind` | `view`, `function`, `procedure` or `trigger` (a table and an event, `orders:update`); needed only when two objects of other kinds share the name (otherwise the entry names more than one object and accepts nothing) |
 | `columns` | views only: a list of column names, compared ignoring case (`["discount"]` and `["DISCOUNT"]` are the same). The entry then accepts the view only when it is `DIFFERENT` and every column that differs is in the list; a difference in any other column, a `SHAPE` or an `ERROR ON ONE SIDE` is not accepted and counts. Without `columns` the entry accepts any difference of the object |
 | `cannot_tell` | `trigger` only: the entry accepts a table and event of which every statement was refused on both sides (`CANNOT TELL`: the triggers were not compared). It holds the start of that reason, as `--write-acceptance` writes it, and needs a `fingerprint`. No other `CANNOT TELL` can be accepted |
-| `fingerprint` | 16 characters that `--write-acceptance` writes: they stand for the code that was accepted, on both sides, with its attributes (the object's own definition, for a table and event the triggers of the table and their functions, and the code of the schemas read that these name). When that code changes, the entry does not fit any more and the object counts again. An entry without one (a file written before 0.4.2) goes on accepting its object whatever its code becomes; one line of the report and on the screen says how many entries do |
+| `fingerprint` | 16 characters that `--write-acceptance` writes: they stand for the code that was accepted, on both sides, with its attributes (the object's own definition, for a PostgreSQL view its options too, for a table and event the triggers of the table and their functions, and the code of the schemas read that these name). When that code changes, the entry does not fit any more and the object counts again. An entry without one (a file written before 0.4.2) goes on accepting its object whatever its code becomes; one line of the report and on the screen says how many entries do |
 | `reason` | required, not empty: why the difference is accepted |
 | `by` | required, not empty: who accepted it |
 | `until` | a date (`2027-03-31`, or the text `"2027-03-31"`): the last day the entry holds. From the next day, by the date (UTC) on which the run started, it has lapsed and accepts nothing |
@@ -1993,8 +1994,8 @@ The first section of `report.md`, and `signoff` in `report.json`:
 - whether the run is clean for sign-off, and if not, why: it is clean when something was compared, no object differs
   that is not accepted,
   every object paired on both sides was run (no `--recheck`, `--only` or `--exclude`, and `--objects` naming both
-  views and functions), no table changed during the function calls, every constant was tried, and on no table and event
-  every statement was refused on both sides, unless an entry accepts that;
+  views and functions), no table changed during the function calls, every constant was tried, on no table and event
+  every statement was refused on both sides (unless an entry accepts that), and the Oracle source has no row policy;
 - the counts: differences not accepted (in `report.md` the first 30 by name, then "and N more, not named here:
   report.json lists them all (signoff.not_accepted)"; `report.json` lists every one), accepted, and of the accepted
   objects those NEW, CHANGED or APPEARED since the last run (`accepted_changed_since_last_run`, each with its category
