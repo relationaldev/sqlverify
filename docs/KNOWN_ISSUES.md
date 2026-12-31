@@ -386,6 +386,14 @@ run it against a server with `standard_conforming_strings` off.
   exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). A trigger on a partition that calls such code directly is seen,
   and the routine is left out. Before a run look in `pg_cast` for casts whose source type is the row type of a partition
   and whose function is your own, and leave out the routines that write to its parent table.
+- **Added 2026-12-31, safety: Oracle, an operator of the application's own inside a trigger is not followed.** An operator made
+  with `CREATE OPERATOR` runs a function of the application. Where a trigger's text uses one, and the reading account has
+  `DEBUG ANY PROCEDURE` on the schema but no right on the operator, the tool does not say that it knows nothing of it.
+  With `--compare-effects` it called a routine whose `INSERT` fires such a trigger: the function took values of a
+  sequence, in another test it sent messages through `DBMS_PIPE`, neither of which a rollback takes back, and the run was
+  "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Without `--compare-effects` the
+  routine was left out. Before a run look in `DBA_OPERATORS` for operators of your own schemas, and leave out the
+  routines that write to tables whose triggers use them.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
