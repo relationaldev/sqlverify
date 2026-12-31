@@ -214,6 +214,12 @@ SOURCE_ARRAY = "array value"
 SOURCE_ENUM = "enum label"
 MAX_ARRAY_CALLS = 6  # calls with a non-empty array per routine: one, two and three elements, of keys and of values
 MAX_ENUM_CALLS = 12  # calls with a label of an enum (or NULL) per routine
+# the constants the texts compare a parameter with, beyond the first MAX_CONSTANTS of each side: made last, on top of every
+# other call, the same ones on both sides, until one side has spent CONSTANT_SECONDS on their first calls (each is made
+# twice). What is left is named (`constants_not_tried`), and the run is not clean for sign-off
+SOURCE_CONSTANT = "constant"
+MAX_CONSTANT_CALLS = 240
+CONSTANT_SECONDS = 2.5
 JSON_DOCS = ["{}", '{"a": 1}', "[1, 2]"]  # elements of a json or jsonb array (a type that gets no value of its own)
 MAX_PER_SOURCE = 12  # calls each derived source makes at most, per routine compared by its effects
 MAX_DERIVED = MAX_PER_SOURCE * len(DERIVED_SOURCES)  # 60: the derived calls of such a routine at most, all sources
@@ -1056,7 +1062,12 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
         for i, lits in enumerate(compared_constants(literal_text(side_fn), [p.name for p in side_fn.params])):
             if i < len(consts):
                 consts[i] += [x for x in lits if x not in consts[i]]
-    nconst = sum(len(c) for c in consts)
+    every = [list(c) for c in consts]  # and those beyond MAX_CONSTANTS
+    for side_fn in (fp.src, fp.tgt):
+        for i, lits in enumerate(compared_constants(literal_text(side_fn), [p.name for p in side_fn.params], None)):
+            if i < len(every):
+                every[i] += [x for x in lits if x not in every[i]]
+    nconst = sum(len(c) for c in every)
     if nconst:
         notes.append("constants read from the two sources: %d" % nconst)
     edges = {i: integer_edges(p, fp.tgt.params[i]) for i, p in enumerate(params)
@@ -1216,9 +1227,62 @@ def build_tuples(src: Engine, scat: Catalog, identical: set, fp: FnPair, cache: 
             if n_src[src_] < cap[src_] and add(vals, "type", note, [o for o in ors if o in (ORIGIN_ARRAY, ORIGIN_ENUM)],
                                                10 ** 9, src_):
                 n_src[src_] += 1
+    constants: list[tuple] = []  # (parameter's position, value) of every constant that both engines hold
+    around: list[tuple] = []  # numbers one below and one above those beyond MAX_CONSTANTS
+    for j in range(max(len(x) for x in every)):
+        for i, lits in enumerate(every):
+            if j < len(lits):
+                vs = _canon_const(lits[j], k_of[i]) or [x for x in (_enum_labels(rd, params[i].cast_type, cache)
+                                                                    if eng == "postgres" and k_of[i] == "other" else [])
+                                                        if x == lits[j][1]]
+                vs = [v for v in vs if both_hold([v])]
+                constants += [(i, v) for v in vs[:1]]
+                around += [(i, v) for v in vs[1:] if lits[j] not in consts[i]]
+    have = {(i, json.dumps(v, sort_keys=True)) for t in tuples + made + unfit for i, v in enumerate(t["values"])}
+    n = 0
+    for i, v in constants + around:
+        if n < MAX_CONSTANT_CALLS and (i, json.dumps(v, sort_keys=True)) not in have:
+            n += add(base[:i] + [v] + base[i + 1:], "edge", "%s = %s (%s)" % (names[i], _show(v), FROM_SOURCES[2]),
+                     base_or[:i] + [ORIGIN_LITERAL] + base_or[i + 1:], 10 ** 9, SOURCE_CONSTANT)
     if too_long[0]:
         notes.append("%d tuples not called: %s" % (too_long[0], NUMBER_TOO_LONG))
-    return {"tuples": tuples + made + unfit, "data_from": data_from, "notes": notes}
+    return {"tuples": tuples + made + unfit, "data_from": data_from, "notes": notes, "constants": constants}
+
+
+class ConstantTime:
+    """The time the first calls of the constants beyond MAX_CONSTANTS took on each side (`SOURCE_CONSTANT`)."""
+
+    def __init__(self, tuples: list[dict]):
+        self.tids = {t["tid"] for t in tuples if t.get("source") == SOURCE_CONSTANT}
+        self.spent: collections.Counter = collections.Counter()
+        self.left: set = set()  # the calls not made any more
+
+    def last(self, order: list[dict]) -> list[dict]:
+        """The calls in their order, those of the constants after all others."""
+        return [c for c in order if c["tid"] not in self.tids] + [c for c in order if c["tid"] in self.tids]
+
+    def over(self, c: dict) -> bool:
+        """Whether this call is not made: asked before its call on the first side, so that both make the same calls."""
+        if c["tid"] in self.tids and max(self.spent.values(), default=0) >= CONSTANT_SECONDS:
+            self.left.add(c["tid"])
+        return c["tid"] in self.left
+
+    def add(self, c: dict, side: str, seconds: float) -> None:
+        if c["tid"] in self.tids:
+            self.spent[side] += seconds
+
+
+def constants_not_tried(constants: list[tuple], names: list[str], calls: list[dict]) -> list[dict]:
+    """Per parameter, how many of the constants its texts compare it with were passed in no call listed."""
+    passed = {(i, json.dumps(v, sort_keys=True)) for c in calls for i, v in enumerate(c["values"])}
+    out = []
+    for i in sorted({i for i, _ in constants}):
+        mine = {json.dumps(v, sort_keys=True): v for k, v in constants if k == i}
+        left = [v for key, v in mine.items() if (i, key) not in passed]
+        if left:
+            out.append({"parameter": names[i], "tried": len(mine) - len(left), "of": len(mine),
+                        "not_tried": [_show(v) for v in left[:MAX_DATA]]})
+    return out
 
 
 def _pg_array(elements: list) -> str:
@@ -1746,8 +1810,11 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
         c["source_sql"], c["target_sql"] = src.call_sql(fp.src, tp["values"]), tgt.call_sql(fp.tgt, tp["values"])
         calls.append(c)
     made = 0
-    order = in_turns(calls)
+    constant = ConstantTime(tuples)
+    order = constant.last(in_turns(calls))
     for c in order:
+        if constant.over(c):
+            continue
         for side, eng in (("source", src), ("target", tgt)):
             if stop.stopped or refused(src, tgt):  # out of time too often, or a side refused a write: no further call
                 c[side] = {"kind": NOT_MADE}
@@ -1757,10 +1824,14 @@ def run_calls(src: Engine, tgt: Engine, fp: FnPair, tuples: list[dict], timeout_
                     src.reset_package_state()
                 return _outcome(eng.run_rolled_back(c["%s_sql" % side], timeout_s))
             lost: list = []
+            began = time.time()
             c[side] = again_if_lost(once, side, lost)  # the server closed the connection: once more (`timeouts`)
+            constant.add(c, side, time.time() - began)
             _note(c, lost)
             stop.see(c[side])
             made += 1
+    calls = [c for c in calls if c["tid"] not in constant.left]
+    order = [c for c in order if c["tid"] not in constant.left]
     unstable = []
     if fp.volatile and calls and not stop.stopped:
         time.sleep(SECOND_PASS_GAP_S)
@@ -1925,6 +1996,9 @@ def check_function(src: Engine, tgt: Engine, fp: FnPair, tuples: dict, timeout_s
         rec["package"], rec["paired_by"] = fp.package, fp.paired_by
         if fp.state:
             rec["package_state"] = fp.state
+    left = constants_not_tried(tuples.get("constants") or [], [p.name for p in fp.src.params], calls)
+    if left and not fp.stopper.stopped:  # type: ignore[union-attr]  # a stopped routine's calls not made are told already
+        rec["constants_not_tried"] = left
     null_sides = [side for side, e in (("source", src), ("target", tgt)) if getattr(e, "empty_string_is_null", False)]
     if null_sides:
         rec["empty_string_is_null_on"] = null_sides

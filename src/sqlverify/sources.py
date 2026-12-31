@@ -988,9 +988,9 @@ def xml_parsed(src: str, names: list[str]) -> list[bool]:
     return out
 
 
-def compared_constants(src: str, names: list[str]) -> list[list[tuple[str, str]]]:
+def compared_constants(src: str, names: list[str], most: int | None = MAX_CONSTANTS) -> list[list[tuple[str, str]]]:
     """Per parameter (by position), the literals the source compares it with, in the order they first occur, at
-    most MAX_CONSTANTS: `p = lit`, `lit = p` (and <>, !=, <, >, <=, >=, LIKE), `p [NOT] IN (lit, ...)`, `p BETWEEN
+    most `most` (None: all): `p = lit`, `lit = p` (and <>, !=, <, >, <=, >=, LIKE), `p [NOT] IN (lit, ...)`, `p BETWEEN
     lit AND lit`, `CASE p WHEN lit ...`, `DECODE(p, lit, ..., lit, ...)`; `p` may be wrapped in one function such as
     UPPER(p) or NVL(p, lit), whose literal is also taken. Each literal as ('s', text) or ('n', number text)."""
     text = strip_comments(src)
@@ -1033,7 +1033,7 @@ def compared_constants(src: str, names: list[str]) -> list[list[tuple[str, str]]
             if v not in seen:
                 seen.add(v)
                 lits.append(v)
-        out.append(lits[:MAX_CONSTANTS])
+        out.append(lits[:most])
     return out
 
 

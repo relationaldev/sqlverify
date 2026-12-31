@@ -1214,7 +1214,7 @@ def call_path(rp: RPair) -> str:
     return "sql" if rp.mode == ROWS else "plsql"
 
 
-def choose_tuples(tuples: list[dict], mode: str) -> list[dict]:
+def choose_tuples(tuples: list[dict], mode: str, constants: list | None = None) -> list[dict]:
     """The tuples called: every one for a routine not compared by its effects; else the tuples from the data and the
     tool's fixed values (those build_tuples made before the derived sources, with the constants the texts compare a
     parameter with), at most MAX_EFFECT_CALLS, taken in turns over the sources of their values (`functions.in_turns`),
@@ -1222,7 +1222,8 @@ def choose_tuples(tuples: list[dict], mode: str) -> list[dict]:
     at most `functions.MAX_PER_SOURCE`, already bounded by build_tuples) and of the unusual values (`unusual`, at most
     unusual.MAX_UNUSUAL), which take no call from the others. At most MAX_EFFECT_CALLS + functions.MAX_DERIVED calls
     (MAX_ROUTINE_CALLS) and the unusual values on top (MAX_ROUTINE_CALLS_ALL). The tuples chosen keep build_tuples' order;
-    tuples not made because an argument does not fit are kept, to be listed, and count against nothing."""
+    tuples not made because an argument does not fit are kept, to be listed, and count against nothing. constants
+    (`functions.build_tuples`): the tuples that pass one of these to its parameter, where none chosen does, come on top."""
     if mode != EFFECTS:
         return tuples
     made = [(k, t) for k, t in enumerate(tuples) if not t["tid"].startswith("n")]
@@ -1230,13 +1231,22 @@ def choose_tuples(tuples: list[dict], mode: str) -> list[dict]:
     base = [(k, t) for k, t in made if not t.get("source")]
     derived = [(k, t) for k, t in made if t.get("source")]
     chosen = functions.in_turns(base, key=lambda kt: functions.origin_of(kt[1]))[:MAX_EFFECT_CALLS] + derived
+
+    def key(i: int, v: Any) -> tuple:
+        return i, json.dumps(v, sort_keys=True)
+    passed = {key(i, v) for _, t in chosen for i, v in enumerate(t["values"])} if constants else set()
+    for i, v in constants or []:
+        more = next(((k, t) for k, t in base if key(i, t["values"][i]) == key(i, v)), None) if key(i, v) not in passed else None
+        if more is not None:
+            chosen.append((more[0], dict(more[1], source=functions.SOURCE_CONSTANT)))
+            passed |= {key(j, x) for j, x in enumerate(more[1]["values"])}
     return [t for _, t in sorted(chosen, key=lambda kt: kt[0])] + unfit
 
 
 def compare_routine(run: Run, rp: RPair, tuples: dict, rules: Any) -> dict:
     """Call a routine pair with its tuples, twice on each side, and judge it (see the module text)."""
     t0 = time.time()
-    chosen = choose_tuples(tuples["tuples"], rp.mode)
+    chosen = choose_tuples(tuples["tuples"], rp.mode, tuples.get("constants"))
     calls: list[dict] = []
     for tp in chosen:
         c = {"tid": tp["tid"], "origin": tp["origin"], "values": tp["values"], "note": tp.get("note", ""),
@@ -1254,11 +1264,15 @@ def compare_routine(run: Run, rp: RPair, tuples: dict, rules: Any) -> dict:
     if rp.stopper is None:
         rp.stopper = timeouts.Stopper("%s %s" % (rp.kind, rp.name), run.timeout_s)
     stop = rp.stopper
-    order = functions.in_turns(todo)  # made in turns over the sources of their values, listed in the tuples' order
+    constant = functions.ConstantTime(chosen)
+    # made in turns over the sources of their values, listed in the tuples' order
+    order = constant.last(functions.in_turns(todo))
     for pass_ in (1, 2):
         if pass_ == 2 and todo and not stop.stopped:
             time.sleep(PASS_GAP_S)
         for c in order:
+            if constant.over(c) if pass_ == 1 else c["tid"] in constant.left:
+                continue
             for side in ("source", "target"):
                 if pass_ == 2 and (c["tid"], side, 1) not in runs:
                     continue  # not made the first time: the routine was stopped
@@ -1271,9 +1285,12 @@ def compare_routine(run: Run, rp: RPair, tuples: dict, rules: Any) -> dict:
                     continue
                 if functions.refused(run.src, run.tgt):  # a read-only side refused a write: no further call on
                     continue  # either side; the runner leaves the routine out ("writes data")
+                began = time.time()
                 runs[(c["tid"], side, pass_)] = run.call(rp, side, c["values"], "%s %s(%s)" % (
                     rp.kind, rp.name, _values_label(c["values"])))
+                constant.add(c, side, time.time() - began if pass_ == 1 else 0)
                 stop.see(runs[(c["tid"], side, pass_)].outcome)
+    todo, calls = [c for c in todo if c["tid"] not in constant.left], [c for c in calls if c["tid"] not in constant.left]
     aside = set_aside(rp, todo, runs, run)
     for c in todo:
         _judge_call(rp, c, runs, aside, run, rules)
@@ -1282,8 +1299,11 @@ def compare_routine(run: Run, rp: RPair, tuples: dict, rules: Any) -> dict:
     rec["runs"] = sum(1 for _ in runs)
     rec["calls_made"] = len(runs)  # statements sent, as for functions and triggers: one per side and pass
     stopped = stop.record(sum(c.get("outcome") == timeouts.NOT_MADE for c in calls))
+    left = functions.constants_not_tried(tuples.get("constants") or [], [p.name for p in rp.fp.src.params], calls)
     if stopped:
         rec[timeouts.FIELD] = stopped
+    elif left:
+        rec["constants_not_tried"] = left
     _verdict(rec, rp, calls, t0, rules)
     return rec
 

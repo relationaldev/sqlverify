@@ -371,3 +371,18 @@ def test_f6_the_readme_qualifies_the_repair_sentence_and_names_the_review() -> N
 def test_f3_two_values_that_agree_at_15_digits_differ_strictly() -> None:
     c = compare_results([("A", "NUMBER")], [[{"dec": "1.5"}]], [("a", "numeric")], [[{"dec": "1.50000000000000001"}]])
     assert len(c.only_source) == 1
+
+
+def test_a_run_that_did_not_try_a_table_or_a_constant_is_not_clean_and_keeps_its_exit_code() -> None:
+    failed = dict(_view_obj("t:insert", NO_DIFFERENCE), kind="trigger", verdict="CANNOT TELL", verdict_text="CANNOT TELL",
+                  table="t", event="insert", compared_by="statements", every_statement_failed=3, reason="every statement failed on both sides; the "
+                  "commonest error on the source (3 of 3 statements): ORA-12899: too long")
+    few = dict(_view_obj("f", NO_DIFFERENCE), constants_not_tried=[{"parameter": "p", "tried": 240, "of": 300, "not_tried": ["x"]}])
+    for more, said in (([], ""), ([failed], "every statement run on 1 table with triggers failed on both sides, so these triggers "
+                                  "were not compared: t:insert"),
+                       ([few], "not every constant that a parameter is compared with was tried: f (p: 240 of 300)")):
+        res = _res([_view_obj("v_a", NO_DIFFERENCE)] + more)
+        signoff.finish(res, runner.Settings())
+        assert res["exit_code"] == 0 and res["signoff"]["why_not_clean"] == ([said] if said else []), res["signoff"]
+        md = report.markdown(res)
+        assert said in md and ("ORA-12899: too long" in md) is (more == [failed])
