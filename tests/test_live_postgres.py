@@ -809,3 +809,18 @@ def test_a_database_with_code_hung_on_postgresql_itself_is_not_read(pg, other, t
     err = capsys.readouterr().err
     assert code == 2 and not res and "on the target" in err and HUNG[ddl] in err, err
     assert other.run("SELECT is_called FROM sqlverify_u.s").rows == [[False]]
+
+
+def test_copy_rows_stops_before_a_table_that_inherits(pg, other, tmp_path, capsys):
+    for eng in (pg, other):
+        assert eng.run("CREATE TABLE sqlverify_t.t (id int primary key)").ok
+    pg.run("INSERT INTO sqlverify_t.t VALUES (1), (2)")
+    assert other.run("CREATE TABLE sqlverify_t.heir (b int) INHERITS (sqlverify_t.t)").ok
+    other.run("INSERT INTO sqlverify_t.heir VALUES (9, 9)")
+    source = URL.split("?")[0] + "?schema=sqlverify_t"
+    code, _ = _cli(tmp_path, source, other.url, "--copy-rows")
+    assert code == 2 and "sqlverify_t.heir inherits" in capsys.readouterr().err
+    assert other.run("SELECT id FROM sqlverify_t.t").rows == [[9]]
+    other.run("DROP TABLE sqlverify_t.heir")
+    _cli(tmp_path, source, other.url, "--copy-rows")
+    assert other.run("SELECT count(*) FROM sqlverify_t.t").rows == [[2]]

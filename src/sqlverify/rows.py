@@ -163,6 +163,14 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
         tc_stored = [(s, t) for s, t in zip(sc, tc) if not t.computed]
         plan.append((m, st, tt, [s for s, _ in tc_stored], [t for _, t in tc_stored]))
     if plan:  # nothing has been changed yet
+        r = tgt.run("SELECT i.inhparent::regclass::text, i.inhrelid::regclass::text FROM pg_inherits i JOIN pg_class k ON "
+                    "k.oid = i.inhrelid JOIN pg_class c ON c.oid = i.inhparent JOIN pg_namespace n ON n.oid = c.relnamespace WHERE "
+                    "NOT k.relispartition AND k.relkind IN ('r', 'f') AND (n.nspname, c.relname) IN (%s) ORDER BY 1, 2" % ", ".join(
+                        "(%s, %s)" % (tgt.string_literal(tt.schema), tgt.string_literal(tt.name)) for _, _, tt, _, _ in plan))
+        if r.error or r.rows:
+            raise ValueError("--copy-rows: %s; nothing was changed" % (r.error or (
+                "from the target's table %s the table %s inherits, whose rows would be deleted with it; copy the rows yourself"
+                % tuple(r.rows[0]))))
         r = tgt.run("WITH RECURSIVE t(oid) AS (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = "
                     "c.relnamespace WHERE (n.nspname, c.relname) IN (%s) UNION SELECT i.inhrelid FROM pg_inherits i "
                     "JOIN t ON t.oid = i.inhparent) SELECT g.tgname, g.tgrelid::regclass::text FROM pg_trigger g "
