@@ -490,6 +490,12 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   target: "no difference", "same", "Clean for sign-off", exit code 0. By the way the tool works it is the same from the other
   engines. Until this is repaired, compare the `ORDER BY`s of both sides yourself wherever code takes one row, numbers
   rows or puts rows together into one value. **Open in 0.4.2.**
+- **Added 2026-12-31: a fixed date in the port where the source reads today's date is not told while both give the same
+  today.** With `age(current_date, born)`, or `age(born)`, which reads the date by itself, on the source and the day of the
+  run written as a constant on the target, two views and two functions gave the same rows: "same", "no difference", "Clean
+  for sign-off", exit code 0 (reproduced with 0.4.1 between two PostgreSQL 17 databases); on a later day they differ. Until
+  this is repaired, search the texts of the target for date constants, and compare on both sides which routines and views
+  read the date or the time. **Open in 0.4.2.**
 - **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
   README says that values never tried may still differ; the report does not say which conditions those are, and still
   says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
@@ -606,14 +612,18 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   extension it still belongs to the extension, whatever its new text does. The same trust reaches a function of your own made
   part of one with `ALTER EXTENSION ... ADD FUNCTION`, when a cast calls it. In both cases a routine that uses it was called,
   the function wrote a file on the server, and the run ended "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on
-  PostgreSQL 17; the same functions outside an extension are seen). Before a run look at the functions of extensions that are
-  written in a language you can read: `SELECT p.oid::regprocedure, l.lanname FROM pg_proc p JOIN pg_language l ON l.oid =
-  p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
+  PostgreSQL 17; the same functions outside an extension are seen). The text alone does not show everything: when a
+  parameter of such a function has a `DEFAULT` that calls a function of yours, that one runs too, though the text of the
+  extension's function only returns a number (reproduced in the same way). Before a run look at the functions of
+  extensions that are
+  written in a language you can read: `SELECT p.oid::regprocedure, l.lanname, pg_get_expr(p.proargdefaults, 0) FROM pg_proc p JOIN
+  pg_language l ON l.oid = p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND
+  d.deptype = 'e' WHERE l.lanname NOT
   IN ('c', 'internal')`, and leave the routines that use those which do more than compute out with `--exclude`.
   **Repaired in 0.4.2:** only the compiled code of an extension is trusted. Its functions in SQL and PL/pgSQL are
   judged by their text, with everything that they call, also the nine of `citext` that have the name of one of
   PostgreSQL's (`replace`, `split_part`, `strpos` and others); what uses one that acts, or whose text cannot be read,
-  is left out.
+  is left out. The default of a parameter belongs to the text, also for a compiled function.
 - **Added 2026-12-31, safety: PostgreSQL, a function of a schema that is not read, named like a harmless built-in, is not seen
   when it is called with a dot.** With `public.upper(app.t)` beside PostgreSQL's own `upper(text)`, a routine that writes
   `upper(x)` is left out, but one that writes `(x).upper` was called, the function wrote a file on the server, and the run
