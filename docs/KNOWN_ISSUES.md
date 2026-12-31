@@ -322,6 +322,19 @@ servers to live systems, no outgoing network). Do not rely on the
 privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
 run a version before 0.4.2 against a server with `standard_conforming_strings` off.
 
+- **Added 2026-12-31, safety, open in 0.4.2: PostgreSQL, an operator that somebody has added to `pg_catalog` over ordinary
+  types only**, for example `pg_catalog.||` for `text` and `integer`. The run ends when a function, a cast or an operator
+  was added there that fits the types of the catalogs (`name`, `oid`); operators that take ordinary types on both sides are
+  not looked for. The application's own texts that use one are read as calls of its function. Ten such
+  operators, tried on PostgreSQL 18, did not run in the tool's own questions; that is no proof for all.
+  Only a superuser can add one. This query lists every operator added to `pg_catalog` by no extension; if it lists one,
+  look at its function, or drop it on both copies, before you run the tool:
+
+  ```sql
+  SELECT o.oid::regoperator FROM pg_operator o WHERE o.oid >= '16384' AND o.oprnamespace = '11'
+    AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = '2617' AND e.objid = o.oid AND e.deptype = 'e');
+  ```
+
 ## It can report agreement, or a clean sign-off, that is not there
 
 - **Names that differ only in upper and lower case are taken for one** (added 2026-12-30; reproduced with 0.4.1 between
