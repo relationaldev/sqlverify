@@ -416,6 +416,13 @@ class OracleEngine(Engine):
                 cat.synonyms[syn.lower()] = ("@" + link, tname or "")
             elif town and tname:
                 cat.synonyms[syn.lower()] = (town, tname)
+        r = self.run("SELECT object_owner || '.' || object_name, statstype_schema || '.' || statstype_name FROM sys.all_associations "
+                     "WHERE statstype_name IS NOT NULL AND object_owner IN %s AND statstype_schema NOT IN (SELECT username FROM "
+                     "sys.all_users WHERE oracle_maintained = 'Y')" % sin)
+        _need(r)
+        if r.rows:
+            raise RuntimeError("the statistics of %s are computed by the type %s (ASSOCIATE STATISTICS), whose code runs when a "
+                               "statement is planned and is not read: nothing was read or called on either side" % tuple(r.rows[0]))
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}
@@ -965,6 +972,12 @@ class OracleEngine(Engine):
                             "hangs on it (GRANT READ ON SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)"))
                     break
         from ..plsql import tokens
+        for own, tab, name, town, tname in ask(
+                "SELECT table_owner, table_name, index_name, ityp_owner, ityp_name FROM {v}_indexes WHERE ityp_name IS NOT NULL AND "
+                "table_owner IN %s AND ityp_owner NOT IN (SELECT username FROM sys.all_users WHERE oracle_maintained = 'Y')" % sin)[0]:
+            cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).server_writes = (
+                "writes %s.%s, and with it runs the routines of the index type %s.%s (index %s), which are not read" % (
+                    own, tab, town, tname, name))
         # a crossedition trigger of a later edition fires here, and the views of this edition do not show it
         rows, seen_all = ask("SELECT owner, name, text FROM {v}_source_ae WHERE type = 'TRIGGER' AND edition_name <> SYS_CONTEXT("
                              "'USERENV', 'CURRENT_EDITION_NAME') ORDER BY owner, name, edition_name, line", need=False)
