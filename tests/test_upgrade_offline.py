@@ -1107,6 +1107,26 @@ def test_two_schemas_with_routines_of_one_name_are_not_confused() -> None:
     assert modes.get("b.f_b") == "phase 1" and left["a.f_a"].startswith("dynamic SQL"), (modes, left)
 
 
+def test_two_routines_of_one_name_or_of_one_text_are_read_each_for_itself() -> None:
+    from sqlverify import pg_builtins
+    from sqlverify.engines.base import Hidden, View
+    same = "BEGIN RETURN helper(1); END"
+    routines = {("a", "helper"): ("integer", "BEGIN EXECUTE p0; RETURN 1; END"),
+                ("b", "helper"): ("integer", "BEGIN RETURN 1; END"), ("a", "f_a"): ("integer", same), ("b", "f_b"): ("integer", same)}
+    cat, _ = _keyword_cats(routines)
+    for f in cat.functions:  # one text, two paths
+        if f.name in ("f_a", "f_b"):
+            f.config = ["search_path=" + f.schema]  # type: ignore[attr-defined]
+    for n, called in (("v_a", "a.helper(1)"), ("v_b", "b.helper(1)"), ("w_a", "a.f_a()"), ("w_b", "b.f_b()"), ("both", "b.f_b() + a.f_a()")):
+        cat.views[("a", n)] = View("a", n, "SELECT %s AS x" % called)
+    cat.hidden = [Hidden("the default of a.t", "select (b.f_b()); ", tables={("a", "t")}, when="write"),
+                  Hidden("the default of a.u", "select (a.f_a()); ", tables={("a", "u")}, when="write")]
+    cat.runs_when_read = None
+    views, places, _ = pg_builtins._runs(cat)
+    assert sorted(views) == ["both", "v_a", "w_a"] and all("a.helper" in why for why in views.values()), views
+    assert [h.what for h, _ in places] == ["the default of a.u"], places
+
+
 def test_on_other_engines_a_statement_word_is_no_call_either() -> None:
     from sqlverify.sources import Units, closure
     units = {"delete": "BEGIN EXECUTE IMMEDIATE 'x'; END", "f": "BEGIN DELETE FROM t WHERE id = 1; END",
