@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 
 from .plsql import Site, call_sites, wrapped
+from .sources import strip_comments
 
 # Oracle-supplied packages whose every routine changes no data and acts nowhere outside the call
 PURE_PACKAGES = {
@@ -292,6 +293,12 @@ def _up(parts: tuple | list) -> str:
     return ".".join(parts).upper()
 
 
+def _by_address(text: str) -> list[str]:
+    """An XPath or XQuery reads a table or a view, and what that view runs, by its address: oradb:/SCHEMA/NAME."""
+    return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN] \
+        if re.search(r"(?i)oradb", strip_comments(text or "")) else []
+
+
 class Resolver:
     """Whether a name an Oracle text uses reaches code outside the application, and what is known of it."""
 
@@ -421,7 +428,8 @@ class Resolver:
 
     def unnamed(self, name: str, text: str, types: tuple = ()) -> list[str]:
         """The reasons of a unit that its text does not show (`Unread.of_unit`)."""
-        return self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text) if self.unread is not None else []
+        return _by_address(text) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
+                                    if self.unread is not None else [])
 
     def reasons(self, text: str) -> list[str]:
         """The reasons a text gives (each once, in order): calls outside the application that are not known to
@@ -429,6 +437,7 @@ class Resolver:
         out: list[str] = []
         if wrapped(text):
             out.append("the text is wrapped: what it does is unknown")
+        out += _by_address(text)
         for s in call_sites(text):
             r = self.outside(s)
             if r and r not in out:

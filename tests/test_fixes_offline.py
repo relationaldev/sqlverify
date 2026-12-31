@@ -69,6 +69,7 @@ def _left(scat: Catalog, target: Function | None = None, other: set = frozenset(
     ("RETURN SYS.DBMS_XMLSTORE.insertXML(1, 'x');", "", ["SYS.DBMS_XMLSTORE.INSERTXML"]),
     ("DBMS_LOB.WRITEAPPEND(c, 1, 'x'); RETURN 1;", "c CLOB;", ["DBMS_LOB.WRITEAPPEND"]),
     ("DBMS_SCHEDULER.RUN_JOB('J'); RETURN 1;", "", ["changes data: source: calls DBMS_SCHEDULER"]),
+    ("RETURN TO_NUMBER(EXTRACTVALUE(x, 'document(\"OraDB:/APP/V\")/ROWSET'));", "x XMLTYPE;", ["holds an address (oradb)"]),
     ("RETURN remote_f@far_link(p_n);", "", ["REMOTE_F@FAR_LINK over a database link"]),
     ("SELECT COUNT(*) INTO v FROM items@far_link; RETURN v;", "v NUMBER;", ["ITEMS@FAR_LINK"]),
 ])
