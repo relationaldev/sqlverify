@@ -370,6 +370,12 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-31, safety: PostgreSQL 14, a trigger of a partitioned table is not seen when a routine writes to the
+  partition itself.** That version marks the copies of a row trigger on the partitions as internal, and the tool skips
+  internal triggers. A routine with `INSERT INTO` a partition was called with `--compare-effects` although the trigger
+  acts outside the database: a file was written on both servers, and the run was "Clean for sign-off", exit code 0
+  (reproduced with 0.4.1 on PostgreSQL 14). An `INSERT` into the partitioned table is refused as it should be. Before a
+  run on such a server look for them: `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgparentid <> 0`.
 - **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
   followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
   `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
