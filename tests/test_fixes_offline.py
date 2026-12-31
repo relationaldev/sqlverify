@@ -1493,3 +1493,11 @@ def test_an_operator_is_asked_for_in_every_trigger_without_an_entry() -> None:
     un.texts = {("APP", "TG", "TRIGGER"): "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT op_x(1) INTO v FROM dual; END;"}
     eng._bodies(un)
     assert un.refs[("APP", "TG", "TRIGGER")] == [("APP", "OP_X", "OPERATOR", "")]
+
+
+@pytest.mark.parametrize("setting,text,literal", [
+    ("off", "\\'; x", "E'\\\\''; x'"), ("on", "\\'; x", "'\\''; x'"), ("off", "it's", "'it''s'")])
+def test_a_backslash_ends_no_literal_where_the_strings_do_not_conform(setting: str, text: str, literal: str) -> None:
+    eng = PostgresEngine(None)
+    eng.conn = type("C", (), {"info": type("I", (), {"parameter_status": staticmethod(lambda k: setting)})})()
+    assert eng.string_literal(text) == literal

@@ -144,6 +144,11 @@ class PostgresEngine(Engine):
     engine = "postgres"
     dialect = "postgres"
     statement_timeout_s = 120
+
+    def string_literal(self, s: str) -> str:
+        """Where standard_conforming_strings is off, a backslash in '...' would take the quote behind it for a character."""
+        off = "\\" in s and hasattr(self, "conn") and self.conn.info.parameter_status("standard_conforming_strings") == "off"
+        return "E" + super().string_literal(s.replace("\\", "\\\\")) if off else super().string_literal(s)
     limit_in_force_s: int | None = None  # the time limit of the transaction in force (a call's), else the statement's
 
     def open(self) -> None:
