@@ -24,10 +24,11 @@ package's routines) are not calls and need no listing.
 """
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
-from .plsql import Site, call_sites, wrapped
+from .plsql import Site, call_sites, tokens, wrapped
 from .sources import strip_comments
 
 # Oracle-supplied packages whose every routine changes no data and acts nowhere outside the call
@@ -114,6 +115,54 @@ _SQL_OWN = frozenset((
     "and as between by all if elsif while when return using case updating extend next prior").split())
 _SQL_WORD = re.compile(r"\b(?:select|insert|update|delete|merge|open)\b", re.I)
 _GRANTS = "GRANT DEBUG ANY PROCEDURE ON SCHEMA %s, or GRANT READ ON SYS.DBA_OBJECTS,"
+
+
+_LOB_WRITES = frozenset("write writeappend append copy erase trim converttoclob converttoblob".split())
+# what an own LOB may be handed to: these fill no variable of the caller
+_LOB_READS = frozenset("values if elsif while when and or not in return nvl length lengthb substr instr to_char upper lower "
+                       "put_line".split())
+_LOB_VALUES = frozenset("null empty_clob empty_blob to_clob to_nclob".split())
+
+
+@functools.lru_cache(maxsize=256)
+def _own_lobs(text: str) -> set:
+    """The LOB variables of a routine that no table's LOB can stand in: declared here, given only texts, and handed to
+    nothing but DBMS_LOB and functions that read. Default deny: any other use of the name takes it out."""
+    t = tokens(text)
+    lobs, out = ("clob", "nclob", "blob"), set()
+    for i, x in enumerate(t[:-2]):
+        if x.kind == "w" and t[i + 1].v in lobs and t[i + 2].v in (";", ":=", "default"):
+            out.add(x.v)
+    into, calls = False, [""]
+    for i, x in enumerate(t[:-1]):
+        nxt = t[i + 1].v
+        if x.kind == "p" and x.v == "(":
+            before = [y.v for y in t[max(0, i - 3):i]]
+            calls.append("" if not i or t[i - 1].kind == "p" else "dbms_lob" if before[:2] == ["dbms_lob", "."] else before[-1])
+        elif x.kind == "p" and x.v == ")":
+            calls = calls[:-1] or [""]
+        elif x.kind == "p" and x.v == ";" or x.v in ("from", "values", "select", "using", "where"):
+            into = False
+        elif x.v == "into":
+            into = True
+        elif x.v in ("function", "procedure") and t[i + 1].v in _LOB_READS:
+            return set()
+        if x.v not in out or x.kind not in ("w", "q"):
+            continue
+        value = nxt in lobs and 2 or nxt in (":=", "default") and 1  # a declaration, an assignment
+        if value and i + value < len(t) and t[i + value].v in (":=", "default"):
+            end = next((j for j in range(i, len(t)) if t[j].v == ";"), len(t))
+            given = t[i + value + 1:end]
+            depth, joined = 0, False
+            for y in given:
+                depth += (y.v == "(") - (y.v == ")") if y.kind == "p" else 0
+                joined = joined or y.v == "|" and not depth  # a || b is a new value
+            safe = not any(y.kind in ("w", "q") and (y.v == "case" if joined else y.v not in _LOB_VALUES) for y in given)
+        else:
+            safe = not nxt in (":=", "default", "in", "out") and not (nxt in lobs and t[i + 2:i + 3] and t[i + 2].v != ";")
+        if not safe or into or t[max(0, i - 1)].v in (".", ":") or calls[-1] not in _LOB_READS | {"", "dbms_lob"}:
+            out.discard(x.v)
+    return out
 
 
 @dataclass
@@ -456,6 +505,20 @@ class Resolver:
         return _by_address(text) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
                                     if self.unread is not None else [])
 
+    def lob(self, site: Site, text: str) -> str:
+        """The reason of a call in this text that writes into a LOB it is handed, unless that is one of `_own_lobs`:
+        the routines of DBMS_LOB, and j.TO_CLOB(c), j.GET_CLOB(key, c) of Oracle's JSON types."""
+        parts, given = site.parts, ()
+        if parts[-1] in _LOB_WRITES and parts[-2:-1] != ("standard",) and site.args and self.outside(site) == "":
+            given = site.args[:1]
+        elif re.fullmatch(r"(?:to|get)_(?:clob|nclob|blob)", parts[-1]) and (
+                parts[0] not in self.app | self.read or re.search(r"(?i)json_\w+_t\b", text)):
+            given = site.args[:1] if parts[-1].startswith("to") else site.args[1:2]
+        if not given or given[0] in _own_lobs(text) and "dbms_lob" not in self.app:
+            return ""
+        return ("calls %s on a LOB that can be a table's: what it changes there is not followed (a CLOB or BLOB variable of the "
+                "routine that only DBMS_LOB.CREATETEMPORARY or a text fills would be)" % _up(parts))
+
     def reasons(self, text: str) -> list[str]:
         """The reasons a text gives (each once, in order): calls outside the application that are not known to
         change no data, database links, and a wrapped text."""
@@ -465,6 +528,7 @@ class Resolver:
         out += _by_address(text)
         for s in call_sites(text):
             r = self.outside(s)
+            r = self.lob(s, text) or r
             if r and r not in out:
                 out.append(r)
         return out
