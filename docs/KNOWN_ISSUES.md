@@ -499,9 +499,14 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   server ran in each case, and the run ended "Clean for sign-off", exit code 0. Under any other name the same function is left
   out. Look for them: `SELECT oid::regprocedure FROM pg_proc WHERE proname IN ('substring', 'overlay') AND pronamespace <>
   'pg_catalog'::regnamespace` and `SELECT oid::regoperator FROM pg_operator WHERE oprcode = 'pg_input_is_valid'::regproc`
-  (PostgreSQL 16 and later), and leave the routines that use them out with `--exclude`.
+  (PostgreSQL 16 and later), and leave the routines that use them out with `--exclude`. The same day, for servers that do
+  not know the newer words of SQL yet (reproduced with 0.4.1 on PostgreSQL 14, same outcome): a function of your own named
+  `json_value`, `json_exists`, `json_query`, `json_table`, `json_scalar`, `json_serialize`, `json_array`, `json_arrayagg`,
+  `json_objectagg`, `merge_action` or `system_user` is an ordinary function there, and the tool takes it for syntax. Look for
+  these names in `pg_proc` as well.
   **Repaired in 0.4.2:** a name before a bracket counts as a call whenever the application has a routine of that
-  name, also where it is a word of SQL; a routine that uses such an operator is left out.
+  name, also where it is a word of SQL in this or a later version of the server; a routine that uses such an operator
+  is left out.
 - **Added 2026-12-31, safety: PostgreSQL, a function that somebody has added to `pg_catalog` is not followed when SQL calls
   it without its name.** `TRIM(x)` calls `btrim`, `x AT TIME ZONE 'UTC'` calls `timezone`, `COLLATION FOR (x)` calls
   `pg_collation_for`, `LIKE x ESCAPE 'c'` calls `like_escape`. When a superuser has made a function of such a name in
