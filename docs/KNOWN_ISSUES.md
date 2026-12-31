@@ -385,6 +385,14 @@ run it against a server with `standard_conforming_strings` off.
   functions of PostgreSQL's own that lean on yours: `SELECT DISTINCT objid::regprocedure FROM pg_depend WHERE classid =
   'pg_proc'::regclass AND objid < 16384 AND refobjid >= 16384`. A changed body without such a dependency is not found by
   this query.
+- **Added 2026-12-31, safety: a default that a superuser has put on a domain of PostgreSQL's own is not seen.** After
+  `ALTER DOMAIN information_schema.character_data SET DEFAULT (...)` a table column of that type takes the default when an
+  `INSERT` does not name the column, and the code in the default runs. When the default is or holds a text that is run
+  (`query_to_xml('SELECT ...', ...)`), the catalog holds no dependency for it, and the tool does not look at it: with
+  `--compare-effects` a routine with such an `INSERT` is called, the code runs on both sides, and the run can end clean
+  with exit code 0 (reproduced with 0.4.1 on PostgreSQL 14 and 18). An ordinary database has no such default. To look for
+  one, on both sides: `SELECT oid::regtype, typdefault FROM pg_type WHERE oid < 16384 AND typdefault IS NOT NULL;` gives
+  one row on an unchanged server, `information_schema.time_stamp`. For any other domain in the answer, `ALTER DOMAIN ... DROP DEFAULT` on the copy removes it.
 - **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
   followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
   `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
