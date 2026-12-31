@@ -353,6 +353,13 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-30: Oracle, a parameter of a PL/SQL type with a limited range is judged the wrong way round.** For a
+  parameter declared `NATURAL`, `POSITIVE`, `SIGNTYPE` or an own subtype with `RANGE`, PL/SQL refuses a value outside
+  the range (ORA-06502), while a call from SQL lets it in. The tool calls from SQL. So a port that refuses such values,
+  as the application's PL/SQL does, is reported with `ERROR ON ONE SIDE`, and a port that forgot the check gets
+  `NO DIFFERENCE`, "Clean for sign-off", exit code 0 (reproduced with 0.4.1, Oracle to PostgreSQL). Search
+  `ALL_ARGUMENTS` (`TYPE_NAME`, `PLS_TYPE`) and the texts for these types, and call such routines by hand with values
+  outside the range, on Oracle from a PL/SQL block.
 - **Added 2026-12-30: a sequence outside the compared schemas moves without being told.** With `--compare-effects` a
   rollback does not move a sequence back, and the report lists the sequences that moved. That list holds only sequences
   of the schemas that are compared. In the test a routine of the compared schema inserted a row into a table whose
