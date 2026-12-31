@@ -521,6 +521,13 @@ run it against a server with `standard_conforming_strings` off.
   it for Oracle's or for the trigger, and its function ran (added the same day, seven forms reproduced with 0.4.1; as the
   owner of the schema the tool left the routine out). Before a run look in `DBA_OPERATORS` for operators of your own
   schemas, and leave out the routines that write to tables whose triggers use them.
+- **Added 2026-12-31, safety: Oracle, a function of your own named `ORA_IS_COLUMN_AUTHORIZED` that the reading account has no
+  right on is not reported.** The tool takes the name for Oracle's own. A function that hands a column to it
+  (`SELECT ORA_IS_COLUMN_AUTHORIZED(c) INTO v FROM t`) was called, Oracle ran the application's function, it sent messages
+  through `DBMS_PIPE`, which no rollback takes back, and the run was "Clean for sign-off", exit code 0 (reproduced with 0.4.1
+  from Oracle to PostgreSQL). With `EXECUTE` on that function, or with `DEBUG ANY PROCEDURE` on the schema as the README
+  asks for, the calling function is left out. Give the account the rights of the README before a run; without them look in
+  `DBA_OBJECTS` for functions of your own schemas whose name begins with `ORA_`.
 - **Added 2026-12-31: a routine that compares a parameter with more than 12 constants is called with 12 of them only, and
   the report does not say so.** The README names the bound (at most 12 values a parameter), the report only counts what
   was taken (`constants read from the two sources: 12`). A function with a `CASE` of 15 arms, wrong in the 14th on one
