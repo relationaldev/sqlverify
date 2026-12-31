@@ -212,6 +212,16 @@ code that acts beyond the call:
 - PostgreSQL, a function of the application's own that has the name of a built-in one and other argument types, in a schema
   that only the routine's own `search_path` names (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 18): `lower(1)`
   was taken for PostgreSQL's `lower`; the function ran, and the run was "Clean for sign-off", exit code 0.
+- PostgreSQL, a name that leads to another object than the tool thinks (added 2026-12-31; each reproduced with 0.4.1 on
+  PostgreSQL 17, "Clean for sign-off", exit code 0): `"$user"` in a routine's `search_path` (also what `SET search_path FROM
+  CURRENT` stores) when a schema is named like the user; `SET LOCAL SCHEMA 'x'` and a `set_config` whose first argument is
+  put together (`'search' || '_path'`); a schema `"APP"` beside `app`, also where the name is written with its schema. The
+  function called, or the table written with its triggers, is the other one, and it was not read.
+- PostgreSQL, with `--compare-effects`, what a function in a hidden place writes (added 2026-12-31; reproduced with 0.4.1 on
+  PostgreSQL 17, exit code 0): a rule, a `CHECK`, the `WHEN` of a trigger or a column's `DEFAULT` calls a function of the
+  application that writes a second table; the triggers of that table run without having been read. The same holds
+  for a partition in a schema that the URL does not name, when the partition has a trigger of its own (usual with
+  partitions made by an extension).
 - Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
   select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
   `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
