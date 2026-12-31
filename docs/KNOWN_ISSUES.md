@@ -374,8 +374,10 @@ run it against a server with `standard_conforming_strings` off.
   partition itself.** That version marks the copies of a row trigger on the partitions as internal, and the tool skips
   internal triggers. A routine with `INSERT INTO` a partition was called with `--compare-effects` although the trigger
   acts outside the database: a file was written on both servers, and the run was "Clean for sign-off", exit code 0
-  (reproduced with 0.4.1 on PostgreSQL 14). An `INSERT` into the partitioned table is refused as it should be. Before a
-  run on such a server look for them: `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgparentid <> 0`.
+  (reproduced with 0.4.1 on PostgreSQL 14). An `INSERT` into the partitioned table is refused as it should be. The table
+  that such a trigger writes is not compared either: with the trigger missing on the target the routine is `NO DIFFERENCE
+  IN n CALLS` (the trigger itself is `ONE SIDE ONLY`, so a run over all objects is not clean), and from 14 to 17 a right
+  port of the routine is `DIFFERENT EFFECTS`. Before a run on such a server look for them: `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgparentid <> 0`.
 - **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
   followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
   `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
@@ -424,7 +426,8 @@ run it against a server with `standard_conforming_strings` off.
   both sides`), `report.md` does not. It was reproduced with 0.4.1 on PostgreSQL with a trigger that is wrong
   on one side and: a text key of one to three characters (the tool's new keys have four), a `CHECK` on the form of the
   key or of a unique column, a key that is also a foreign key, a one-digit key with every value in use, a `DELETE` of
-  rows that other rows refer to. Search `report.json` for `0 with no difference found in their effects` and compare
+  rows that other rows refer to, a partitioned table whose key ends with the partition column (`PRIMARY KEY (id, day)`:
+  the new keys fall into no partition). Search `report.json` for `0 with no difference found in their effects` and compare
   such a trigger by hand.
 - **Added 2026-12-31: Oracle, with `--compare-effects` a change made through a LOB locator is not seen.** A routine that reads
   a table's CLOB with `SELECT .. INTO .. FOR UPDATE` and changes it with `DBMS_LOB.WRITEAPPEND` has no `UPDATE` in its
