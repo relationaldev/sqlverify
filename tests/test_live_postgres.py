@@ -666,6 +666,7 @@ def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_
 # ---------------------------------------------------------------- 0.4.2: code that no text names
 
 _FN = "CREATE FUNCTION sqlverify_t.%s LANGUAGE plpgsql AS $$ BEGIN %s END $$"
+_ACT = "COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'; RETURN 1;"  # acts outside the call
 _FAR = ["CREATE SCHEMA sqlverify_u", "CREATE SEQUENCE sqlverify_u.s",
         "CREATE FUNCTION sqlverify_u.go() RETURNS int LANGUAGE sql AS $$ SELECT nextval('sqlverify_u.s')::int $$",
         "CREATE FUNCTION sqlverify_u.tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); RETURN NEW; END $$",
@@ -964,15 +965,15 @@ def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other,
 
 
 @pytest.mark.parametrize("tampered", [True, False])
-def test_a_member_of_an_extension_that_is_not_compiled_is_code_that_no_one_read(pg, other, tmp_path, tampered):
+def test_a_member_of_an_extension_that_is_not_compiled_is_judged_by_its_text(pg, other, tmp_path, tampered):
     """IMMUTABLE is taken from an extension's compiled code only: a function added to it, or put in place of one of its own,
-    is left out, by its name, in an aggregate and in a cast; what citext and uuid-ossp bring stays compared."""
+    that acts is left out, by its name, in an aggregate and in a cast; what citext and uuid-ossp bring stays compared."""
     if len(pg.run("SELECT 1 FROM pg_available_extensions WHERE name IN ('citext', 'uuid-ossp')").rows) < 2:
         pytest.skip("the server has no citext or uuid-ossp")
     act = " LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN PERFORM sqlverify_t.act(); RETURN NULL; END $$"
     for eng in (pg, other):
         for st in ["DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u",
-                   _FN % ("act() RETURNS int", "NOTIFY sv; RETURN 1;"), "CREATE EXTENSION citext SCHEMA sqlverify_u",
+                   _FN % ("act() RETURNS int", _ACT), "CREATE EXTENSION citext SCHEMA sqlverify_u",
                    'CREATE EXTENSION "uuid-ossp" SCHEMA sqlverify_u'] + ([
                    "CREATE FUNCTION sqlverify_u.h(int, int) RETURNS int" + act, "ALTER EXTENSION citext ADD FUNCTION sqlverify_u.h(int, int)",
                    "CREATE AGGREGATE sqlverify_u.ag(int) (SFUNC = sqlverify_u.h, STYPE = int)",
@@ -1135,9 +1136,6 @@ def test_a_path_that_a_routine_leaves_changed_does_not_reach_the_tools_own_quest
     assert not path_set or [o["name"] for o in res["objects"]] == ["leaves"], res["left_out"]
 
 
-_ACT = "COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'; RETURN 1;"  # acts outside the call
-
-
 def _made_on(engines: tuple, *statements: str) -> None:
     for eng in engines:
         for st in statements:
@@ -1200,3 +1198,40 @@ def test_a_number_that_an_object_of_an_extension_has_too_hides_nothing(pg, other
     got = {o["name"]: o["verdict"] for o in res["objects"]}
     assert {"port", "ok", "v_ok"} <= set(got) and not set(got) & {"h", "f_call", "v", "f_cast", "f_op", "f_write", "act"}, (got, res["left_out"])
     assert code == 1 and "DIFFERENT" in got["port"] and "NO DIFFERENCE" in got["ok"], got
+
+
+def test_the_uses_of_orafce_that_a_port_from_oracle_has_are_called(pg, tmp_path):
+    """The rules for a target, on the catalog as the server gives it: what computes is called, also where the schema oracle is
+    in a path; what keeps a state of the session or acts (declared VOLATILE) is not."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'orafce'").rows:
+        pytest.skip("the server has no orafce")
+    from sqlverify.engines import connect
+    from sqlverify.pg_builtins import harmless_code, unit_reasons
+    uses = {"p timestamptz": ["oracle.add_months(p, 1)", "oracle.trunc(p)"], "p numeric": ["oracle.round(p, 1)"], "p timestamp": ["p + interval '1 day'"],
+            "p date": ["oracle.add_months(p, 1)", "oracle.last_day(p)", "oracle.trunc(p, 'month')", "oracle.months_between(p, p)",
+                       "oracle.next_day(p, 1)", "oracle.round(p, 'month')", "p + 1", "p - 1"],
+            "p int": ["oracle.nvl(p, 0)", "oracle.nvl2(p, 1, 0)", "oracle.decode(p, 1, 'a'::text, 'b'::text)", "oracle.to_char(p)",
+                      "oracle.greatest(p, 1)", "oracle.mod(p, 2)", "oracle.numtodsinterval(p, 'day')", "p + 1", "oracle.sysdate()"],
+            "p text": ["oracle.instr(p, 'a')", "oracle.substr(p, 1, 2)", "oracle.to_date(p, 'YYYY-MM-DD')", "oracle.lpad(p, 5)",
+                       "oracle.to_number(p)", "oracle.regexp_replace(p, 'a', 'b')", "oracle.regexp_like(p, 'a')", "plvstr.rvrs(p)",
+                       "dbms_assert.enquote_literal(p)", "(SELECT oracle.listagg(x) FROM (VALUES (p)) v(x))"]}
+    acts = ["dbms_output.put_line('a')", "dbms_random.value()", "utl_file.fremove('a', 'b')"]
+    made = ["CREATE FUNCTION sqlverify_t.%s(%s) RETURNS text LANGUAGE sql AS $$ SELECT (%s)::text $$" % x for x in [
+        ("ok%d" % i, a, u) for i, (a, u) in enumerate([(a, u) for a, us in uses.items() for u in us])] + [
+        ("act%d" % i, "", u) for i, u in enumerate(acts)]]
+    in_path = "CREATE FUNCTION sqlverify_t.ok_path(p timestamp) RETURNS text LANGUAGE sql SET search_path = oracle, sqlverify_t, pg_catalog AS " \
+        "$$ SELECT (p::oracle.date + 1)::text || substr('abc', 2) || round(1.5) $$"
+    try:
+        _made_on((pg,), "CREATE EXTENSION orafce", "SET check_function_bodies = off", *made)
+        for more in ((), (in_path,)):
+            _made_on((pg,), *more)
+            eng = connect(parse(URL.split("?")[0] + "?schema=sqlverify_t", ""))
+            try:
+                cat = eng.catalog(["sqlverify_t"])
+                got = unit_reasons(cat, target=True)
+            finally:
+                eng.close()
+            assert {n for n, why in got.items() if why} == {"act%d" % i for i in range(len(acts))}, {n: w for n, w in got.items() if w}
+            assert len(harmless_code(cat)) >= 50 and ("oracle" in cat.path_schemas) is bool(more)
+    finally:
+        pg.run("DROP EXTENSION IF EXISTS orafce CASCADE")
