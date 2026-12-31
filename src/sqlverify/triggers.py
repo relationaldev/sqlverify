@@ -1352,6 +1352,8 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
         elif both and not same and not any(all(raised_text(str((c.get(x) or {}).get("error", ""))) for x in (
                 "source", "target")) for c in both):  # no statement ran through, and no trigger raised its own error
             out["every_statement_failed"] = len(both)
+            out["failed_alike"] = all(str((c.get("source") or {}).get("error", "")).split("\n")[0] == str((c.get(
+                "target") or {}).get("error", "")).split("\n")[0] for c in both)
             out.update(verdict=CANNOT, reason=functions.both_failed_text([tuple(str((c.get(x) or {}).get(
                 "error", "")) for x in ("source", "target")) for c in both], noun="", call="statement") + tail + stop_tail)
         elif same or both:
@@ -1420,11 +1422,12 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
 def told_by_parents(objects: list, entries: list) -> None:
     """PostgreSQL copies a partitioned table's row trigger for each partition. Where every statement on a partition failed
     (its new keys fall into another one), and all triggers that fire there are such copies on both sides, of a table whose
-    own entry has statements that both sides took without a difference, they were compared there: said in both entries."""
+    own entry has statements that both sides took without a difference, they were compared there: said in both entries.
+    Not where one of the statements failed with another error on the other side."""
     done, at = {o["name"]: o for o in objects}, {(e.skey, e.tkey, e.event): e for e in entries}
     for e in entries:
         o, up = done.get(e.name, {}), e
-        while up is not None and o.get("every_statement_failed"):
+        while up is not None and o.get("every_statement_failed") and o.get("failed_alike"):
             of = [{t.parent for t in trigs if fires_on(t, e.event)} for trigs in (up.s_trigs, up.t_trigs)]
             up = at.get((*[x.pop() if len(x) == 1 else () for x in of], e.event))
             p = done.get(up.name, {}) if up is not None else {}
