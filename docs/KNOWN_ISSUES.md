@@ -370,6 +370,15 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
+  followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
+  `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
+  and a `CHECK` added to a domain of `information_schema` runs at each cast to that domain. Where the function behind it
+  acts outside the database, the tool called the routine all the same: a file was written on both servers, also without
+  `--compare-effects`, and the run was "Clean for sign-off", exit code 0. Only a superuser or the owner of PostgreSQL's
+  own objects can make either. Before a run look for them: `SELECT oid::regoperator FROM pg_operator WHERE oid < 16384
+  AND (oprnegate >= 16384 OR oprcom >= 16384)`, and `SELECT conname FROM pg_constraint WHERE oid >= 16384 AND contypid
+  BETWEEN 1 AND 16383`.
 - **Added 2026-12-31, safety: an own cast from or to an array type is not followed.** With `CREATE CAST (mood[] AS text) WITH
   FUNCTION ...` a routine that turns an array into a text runs that function without naming it, for example
   `upper(array_agg(m))` over a column of the type `mood`. The tool looks for casts of the types it meets in the code, not
