@@ -340,6 +340,12 @@ run it against a server with `standard_conforming_strings` off.
   PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
   added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
   fraction on both sides.
+- **Added 2026-12-30, safety: `TREAT(x AS name)` is read as a cast, but PostgreSQL calls the function `name`.** A function
+  with `TREAT('..'::text AS pg_create_restore_point)` was called on both copies and wrote restore points into the
+  server's log of changes, which no rollback takes back; with `pg_read_file` the server let it read a file of its own.
+  The run was "Clean for sign-off", exit code 0. The same call written directly is left out (reproduced with 0.4.1 on
+  PostgreSQL 18, connected as a superuser). An ordinary account without rights on such functions cannot run them. Before
+  a run search the texts of your routines for `treat` followed by a bracket, and leave those out that name a function.
 - **Added 2026-12-30, safety: a schema with capital letters in a routine's `search_path` is taken for the one in small
   letters.** With `SET search_path = "APP", public` the server looks in `"APP"` and then in `public`, and passes over a
   schema that does not exist; the tool looks in `app`. If `app` and `public` hold a table of the same name, the tool
