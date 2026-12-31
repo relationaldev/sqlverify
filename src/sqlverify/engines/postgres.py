@@ -753,6 +753,8 @@ class PostgresEngine(Engine):
                 cat.foreign_tables.setdefault(t, cat.foreign_tables["%s.%s" % key])
         k_used = self._CALLS % (self._USED % (("pg_constraint", "x.oid") * 2) +
                                 " UNION SELECT o.oprcode::oid FROM pg_operator o WHERE o.oid = ANY (x.conexclop)")
+        kept = ("pg_partitioned_table x JOIN pg_class c ON c.oid IN (WITH RECURSIVE d(oid) AS (SELECT x.partrelid UNION SELECT "
+                "i.inhrelid FROM pg_inherits i JOIN d ON i.inhparent = d.oid) SELECT d.oid FROM d)")  # a partition keeps the key
         for what, kind, name, text, calls, table, where in (
                 ("the row policy %s of", "read", "x.polname", "pg_catalog.concat_ws(', ', "
                  "pg_catalog.pg_get_expr(x.polqual, x.polrelid), "
@@ -769,8 +771,13 @@ class PostgresEngine(Engine):
                  "ON c.oid = x.indrelid JOIN pg_class i ON i.oid = x.indexrelid",
                  "x.indexprs IS NOT NULL OR x.indpred IS NOT NULL"),
                 ("the partition key of", "plan", "''", "pg_catalog.pg_get_expr(x.partexprs, x.partrelid)",
-                 used("pg_class", "c.oid"), "pg_partitioned_table x JOIN pg_class c ON c.oid = x.partrelid",
+                 used("pg_class", "c.oid"), kept,
                  "x.partexprs IS NOT NULL"),
+                ("the operators of the partition key of", "read", "''", "''", self._CALLS % (
+                    "SELECT o.oprcode::oid FROM pg_opclass k JOIN pg_amop m ON m.amopfamily = k.opcfamily JOIN pg_operator o "
+                    "ON o.oid = m.amopopr WHERE k.oid = ANY (x.partclass)"),
+                 kept, "EXISTS (SELECT 1 FROM "
+                 "pg_catalog.unnest(x.partclass) k WHERE k::oid::int8 >= %d)" % FIRST_OID),
                 ("the rule %s of", "write", "x.rulename", "pg_catalog.pg_get_ruledef(x.oid)", used("pg_rewrite", "x.oid"),
                  "pg_rewrite x JOIN pg_class c ON c.oid = x.ev_class", "x.ev_type <> '1'")):
             for sch, tab, nm, tx, cl in rows(

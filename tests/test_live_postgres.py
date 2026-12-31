@@ -754,6 +754,22 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          "CREATE VIEW sqlverify_t.vv AS SELECT sqlverify_u.go() AS a", 'CREATE VIEW sqlverify_t."Vv" AS SELECT 1 AS a',
          _FN % ("f() RETURNS int", "INSERT INTO tt VALUES (1); RETURN 1;") + " SET search_path = sqlverify_t, sqlverify_u",
          _FN % ("g() RETURNS int", "RETURN (SELECT a FROM sqlverify_t.vv);")], set(), {"f", "g", "vv", "Vv"}),
+    "the operators and the function of a partition key": (
+        ["CREATE FUNCTION sqlverify_t.ge(int, int) RETURNS boolean IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); "
+         "RETURN $1 >= $2; END $$", "CREATE OPERATOR sqlverify_t.>>>= (leftarg = int, rightarg = int, procedure = sqlverify_t.ge)",
+         "CREATE OPERATOR CLASS sqlverify_t.oc FOR TYPE int USING btree AS OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, "
+         "OPERATOR 4 sqlverify_t.>>>=, OPERATOR 5 >, FUNCTION 1 btint4cmp(int, int)",
+         "CREATE FUNCTION sqlverify_t.ke(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); RETURN $1; END $$"] +
+        [x % {"t": t, "k": k} for t, k in (("p", "id sqlverify_t.oc"), ("q", "(sqlverify_t.ke(id))"), ("r", "(abs(id))")) for x in (
+            "CREATE TABLE sqlverify_t.%(t)s (id int) PARTITION BY RANGE (%(k)s)",
+            "CREATE TABLE sqlverify_t.%(t)s1 PARTITION OF sqlverify_t.%(t)s FOR VALUES FROM (1) TO (100000)")] +
+        [_FN % (f + "() RETURNS int", "INSERT INTO sqlverify_t.%s VALUES (5); RETURN 1;" % t)
+         for f, t in (("f", "p1"), ("g", "p"), ("h", "q1"), ("ok", "r1"))], {"ok"}, {"f", "g", "h"}),
+    "an own overload of a built-in on the routine's path": (
+        ["CREATE FUNCTION sqlverify_u.lower(int) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_u.go()'",
+         "CREATE FUNCTION sqlverify_t.f() RETURNS int LANGUAGE sql SET search_path = sqlverify_u AS 'SELECT lower(1)'",
+         "CREATE FUNCTION sqlverify_t.ok(t text) RETURNS text LANGUAGE sql SET search_path = sqlverify_t AS 'SELECT lower(t)'"],
+        {"ok"}, {"f"}),
     "code that runs when a query is planned": (
         ["CREATE TABLE sqlverify_t.%s (id int PRIMARY KEY, b int)" % t for t in ("d", "s", "calm")] +
         ["CREATE FUNCTION sqlverify_t.k(character varying) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN RETURN 1; END $$",
