@@ -365,6 +365,8 @@ def _by_address(text: str, own: set = frozenset(), read: set = frozenset()) -> l
     t = _one_quote(strip_comments(text or ""))
     if re.search(r"(?i)oradb", t):
         return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
+    if re.match(r'(?i)\s*(?:create\s+(?:or\s+replace\s+)?)?(?:(?:non)?editionable\s+)?type\b', t):
+        own = frozenset()  # an attribute, also an inherited one, comes before a unit of its name, and this text does not show it
     for m in _XML_READS.finditer(t):
         name, chain = m.group(2).lower(), _CHAIN.search(t[max(0, m.start() - 300):m.end(1)]) if m.group(1) else None
         path = re.sub(r'["\s]', "", chain.group(1)).lower().split(".")[:-1] if chain else []

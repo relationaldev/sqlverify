@@ -537,11 +537,17 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   `pg_catalog.quote_ident(name)` that a superuser had added, the function ran and wrote its file although no routine of the
   application calls it, and the run ended clean, exit code 0. If the list holds a function with the name of one of
   PostgreSQL's own and no extension you know brought it, drop it on the copy before a run.
+  A cast that somebody has added between two of the server's own types does the same: with a `CREATE CAST (bigint AS text)`
+  that calls a function of somebody's own, the tool's first questions ran that function. That run compared nothing and ended with
+  exit code 2, but the function had run and written its file. List them with `SELECT castsource::regtype,
+  casttarget::regtype, castfunc::regprocedure FROM pg_cast WHERE oid >= 16384 AND castfunc <> 0`, and drop those you do not
+  know on the copy, or make them again `WITH INOUT`.
   **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, or a function or an aggregate
   under any name that the tool calls itself (`count(text)`), or an operator or a cast over the types of the catalogs'
   own columns (`name`, `oid`), and no extension brought it, the run ends before anything is read or called, with exit
-  code 2 and its name; the question that finds it cannot run it. A function of another name added there is a reason
-  to leave out what calls it.
+  code 2 and its name; the question that finds it cannot run it. A cast from a number, a time or a row to text that
+  somebody has added no longer runs either: the tool reads such values as they are; its routines are then left out
+  where the cast can run in them. A function of another name added there is a reason to leave out what calls it.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
@@ -792,12 +798,14 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   `INSERTXMLBEFORE`, and in the third argument, the child's path, of `INSERTCHILDXMLBEFORE` and
   `INSERTCHILDXMLAFTER`. (9) An address in `XMLQUERY` with a letter written as a character reference (`or&#97;db:`),
   also in a
-  text quoted as `q'[...]'`. Before a run search the source for these
+  text quoted as `q'[...]'`. (10) In the body of an object type, `X.EXTRACT(..)` with an address that is put together, where
+  `X` is an attribute inherited from the supertype and a function `X` stands alone in the same schema: the tool takes the
+  attribute for that function (tried as the owner only). Before a run search the source for these
   forms, and leave out the routines that use them.
   **Repaired in 0.4.2:** (1), (2) and (3) are looked for, and where the account cannot see them the reason names the
-  grant; (4), (7), (8) and (9) whatever runs a stylesheet, or an XQuery or XPath that is not one plain text, is left
-  out; (5) such a name is ambiguous, also when a public synonym has it, and the routine is left out; (6) the table is
-  taken as written.
+  grant; (4), (7), (8), (9) and (10) whatever runs a stylesheet, or an XQuery or XPath that is not one plain text, is
+  left out, in the body of a type also where a unit of the application has the attribute's name; (5) such a name is
+  ambiguous, also when a public synonym has it, and the routine is left out; (6) the table is taken as written.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
@@ -895,7 +903,7 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
 - **`--call-timeout 0` means no time limit**, without a message; the stop after three time limits then never
   comes.
 
-## It can leave a whole database out
+## It can leave out what could be compared
 
 - **Added 2026-12-31, new in 0.4.2: PostgreSQL, the script of implicit casts to text.** Many databases that came from
   PostgreSQL 8.2 or older hold functions `pg_catalog.text(integer)`, `pg_catalog.text(bigint)` and so on, each with a
@@ -904,6 +912,9 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   both copies replace each cast: `DROP CAST (integer AS text); CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT;`, the
   other types alike. The text is the same, and no function runs. If the cast to text of `oid` is among them, drop its
   function `pg_catalog.text(oid)` too.
+- **Added 2026-12-31, new in 0.4.2: Oracle, the old outer join on a table that has the name of its schema.** With a table
+  `SALES` in the schema `SALES`, a routine or a view that writes `SALES.C (+)` is left out: the tool takes this for a call of
+  a unit `C`, and says so in the reason. 0.4.1 compared it. Written with `LEFT JOIN`, it is compared.
 
 ## It can take hours, or seem to hang
 

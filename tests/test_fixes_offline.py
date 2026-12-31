@@ -1582,6 +1582,11 @@ def test_what_writes_such_a_table_is_left_out() -> None:
     ("SELECT XMLQUERY(q'[(\"'\", /a/b)]' PASSING y RETURNING CONTENT) INTO x FROM dual;", (), False),
     ("x := etl.transform(1);", ("etl",), False), ("x := app.transform(1);", ("transform",), False),
     ("x := app.etl.transform(1);", ("etl",), False), ("x := app.transform(1);", (), True), ("x := t.etl.transform(1);", ("etl",), True),
+    ("TYPE BODY tb IS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END; END;", ("x",), True),  # x: perhaps inherited
+    ("-- a word\nCREATE OR REPLACE /* b */ TYPE BODY \"tb\" AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END; END;", ("x",), True),
+    ("CREATE OR REPLACE NONEDITIONABLE TYPE tb FORCE UNDER ta (g NUMBER); v := x.EXTRACT(p);", ("x",), True),
+    ("TYPE BODY tb IS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT('/a/b'); END; END;", ("x",), False),
+    ("FUNCTION f RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END;", ("x",), False),
     ("etl XMLTYPE; x := etl.transform(y);", ("etl",), True), ("app XMLTYPE; x := app.transform(y);", ("transform",), True),
     ("PACKAGE BODY app.etl IS FUNCTION g RETURN NUMBER IS BEGIN RETURN etl.transform(1); END; END etl;", ("etl",), False)])
 def test_what_reads_by_an_address_in_a_text_of_oracle(text: str, own: tuple, told: bool) -> None:

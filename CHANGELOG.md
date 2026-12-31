@@ -107,7 +107,7 @@ The text is the same, and no function runs. Drop `pg_catalog.text(oid)` too, if 
 - A name with a dollar that begins like a word of SQL is a name: `OPEN c FOR select$x` is dynamic SQL, and `INSERT ALL
   INTO a (x$select) ... INTO t` writes `t` too.
 - A text that holds an `oradb` address, by which an XPath or XQuery reads a table or a view, is left out, and so is
-  whatever runs a stylesheet, or an XPath or XQuery that is not one plain text, also in `UPDATEXML`, `DELETEXML` and
+  whatever runs a stylesheet, or an XPath or XQuery that is not one plain text, in the body of a type too, also in `UPDATEXML`, `DELETEXML` and
   the other functions that change XML, and in a text quoted as `q'[...]'`.
 - What the catalog does not show is a reason to leave out, with the grant that shows it: an unknown type of object, a
   name that was not read, a question that failed. Whose an operator is comes from its owner, not from its name.
