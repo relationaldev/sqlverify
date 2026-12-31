@@ -114,6 +114,8 @@ _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FR
         AND k.contypid > 0
     UNION ALL SELECT 1259, k.conrelid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.conrelid < {o}
         AND k.conrelid > 0 AND k.contype IN ('c', 'x')
+    UNION ALL SELECT 1247, y.oid, 0, 0, 0 FROM pg_catalog.pg_type y WHERE y.oid < {o} AND (y.typdefault IS NOT NULL OR
+        y.typdefaultbin IS NOT NULL) AND (y.typname <> 'time_stamp' OR y.typdefault IS NULL OR y.typdefault <> 'CURRENT_TIMESTAMP(2)')
     UNION ALL SELECT 0, 0, 0, 2620, t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= {o} AND t.tgrelid < {o}
     UNION ALL SELECT 0, 0, 0, 2604, a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= {o} AND a.adrelid < {o}
     UNION ALL SELECT 0, 0, 0, 3256, p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= {o} AND p.polrelid < {o}
@@ -222,7 +224,8 @@ class PostgresEngine(Engine):
                     return ["pg_catalog.pg_describe_object"]
                 own, other = read("SELECT %s, %s" % tuple(
                     "pg_catalog.pg_describe_object(%d, %d, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
-                out.append("%s uses %s" % (own, other) if own and other else other or "%s has a changed body" % own)
+                out.append("%s uses %s" % (own, other) if own and other else other or "%s has a changed %s" % (
+                    own, "default" if a == 1247 else "body"))
             return out + (["%d more" % (len(found) - 3)] if len(found) > 3 else [])
         finally:
             self.conn.execute("ROLLBACK")
