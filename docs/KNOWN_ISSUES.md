@@ -82,9 +82,9 @@ With default options in 0.4.0; since 0.4.1 only once both databases are stated t
   `/*` inside a string, the rest of the routine is not seen. A routine that writes or commits further down can
   then be called on the source. **Repaired in 0.4.1.**
 - **One Oracle call path has no commit barrier:** a function whose text result is longer than 4000 bytes is
-  called a second time from a PL/SQL block without it.
+  called a second time from a PL/SQL block without it. **Open in 0.4.2.**
 - **Locks are not treated as writes.** A routine that runs `LOCK TABLE` is called and holds its lock for up to
-  the call timeout, call after call. So is `SELECT ... FOR UPDATE` on the path of the item above.
+  the call timeout, call after call. So is `SELECT ... FOR UPDATE` on the path of the item above. **Open in 0.4.2.**
 - **Views of a PostgreSQL target:** when a view differs it is read again outside a rolled-back transaction. A
   view that calls a function that writes then leaves rows on the target (added 2026-12-28: also when the view does
   not differ). A sequence moves on any read. **Repaired in 0.4.1:** every read of a view is rolled back, and a view
@@ -138,10 +138,11 @@ With default options in 0.4.0; since 0.4.1 only once both databases are stated t
 - **Oracle: a trigger `AFTER SERVERERROR` fires for errors the tool causes** (added 2026-12-28). A function is also
   called with values that make it fail. When the database or the schema has such a trigger, it runs for each of these
   errors, and what it writes stays. Before a run, look into `DBA_TRIGGERS` for the event `ERROR`, and disable such
-  triggers on the copy.
+  triggers on the copy. **Open in 0.4.2.**
 - **`--copy-rows` refreshes every materialized view of the target schemas** (added 2026-12-28; by reading the code),
   also those that read no copied table: their queries run, with the functions they call. **Since 0.4.1** a view whose
   query runs code that must not run (a sequence, another database, code that is not read) is not refreshed.
+  **Open in 0.4.2.**
 - **Oracle: row security policies run at every read of their table** (added 2026-12-28; reproduced on Oracle). The
   function of a policy (`DBMS_RLS`) that writes and commits does so when the tool reads the
   table, as it does for every other reader. The tool does not look for such policies. The same holds for the handler
@@ -150,7 +151,7 @@ With default options in 0.4.0; since 0.4.1 only once both databases are stated t
   **Told since 0.4.2, still open:** where the source has such a policy the report names the table and the function at
   the top, and the run is not clean for sign-off; the handler of an audit policy only when the account can read
   `ALL_AUDIT_POLICIES`: where it cannot, one line of the report says so and gives the query to run as a user who can,
-  and the run can be clean. The code still runs.
+  and the run can be clean. The code still runs. **Open in 0.4.2.**
 - **PostgreSQL: code reached without a call by its name was not seen** (added 2026-12-28): through an operator, a cast,
   a domain's check, a parameter's default, `(row).function`, an aggregate, a name written `U&"..."`, or a query given
   as text (`query_to_xml`). What it wrote through `dblink` or into a file stayed. **Repaired in 0.4.1** (README, What
@@ -189,6 +190,31 @@ With default options in 0.4.0; since 0.4.1 only once both databases are stated t
   space or the euro sign. The function or view is then run although it calls code that writes. **Repaired in 0.4.1.**
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses. **Repaired in 0.4.1.**
+- **Added 2026-12-31, safety: PostgreSQL, after `pg_upgrade` a function of the application can be taken for a part of an
+  extension, and is then neither read nor compared.** PostgreSQL's object numbers are unique only within one catalog. The
+  tool leaves out functions that belong to an extension, and looks for them by the number alone. If a type or an operator
+  of an extension has the same number as a function of yours, that function is missing in the report ("not on the target" when
+  it happens on one side, no word when it happens on both), and the run can be "Clean for sign-off", exit code 0, although
+  the function differs. Worse, when it happens on both sides (both databases are copies of one upgraded server), routines and
+  views that call it are taken for harmless and are run, also without `--compare-effects`: in the test a file was written.
+  A server that was made new gives a number twice only after billions of objects, but `pg_upgrade` keeps some numbers and
+  gives others anew: after an upgrade from 14 to 17 with the extensions `citext`, `pg_trgm` and `hstore` six of 304
+  functions had such a number.
+  In 0.4.1 and, by its code, in every earlier version. Before a run, ask in both databases:
+  `SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'e' AND d.classid <>
+  'pg_proc'::regclass`. It should return nothing. A function that it returns gets a new number when it is dropped and created
+  again on the copy.
+  **Repaired in 0.4.2:** the members of an extension are looked for among the functions only.
+- **Added 2026-12-31, safety: PostgreSQL, a function `concat_ws` of your own can still be run by the tool itself.** The
+  repair in 0.4.1 covered the questions to the catalogs, but not the one that picks values for the arguments of a call: it
+  asks for `concat_ws('|', (column)::text)` without a schema. An own `public.concat_ws(text, text)` fits that better than
+  PostgreSQL's, so it runs for each row read (reproduced with 0.4.1 on PostgreSQL 17, with both databases stated to be
+  copies, with and without `--compare-effects`: a file was written, and the run was "Clean for sign-off", exit code 0). The
+  same can happen with more `text` parameters. An own `concat_ws(text, varchar)` alone was not run. Before a run look for
+  it: `SELECT oid::regprocedure FROM pg_proc WHERE proname = 'concat_ws' AND oid >= 16384`; if it returns a function that
+  acts outside the database, drop or rename it on the copies.
+  **Repaired in 0.4.2:** every statement of the tool's own names PostgreSQL's functions and operators with their
+  schema, this one too.
 
 **Known to be missed in 0.4.1** (added 2026-12-28; each reproduced, on Oracle AI Database 26ai Free or between
 PostgreSQL 17.12 and 18.7; 0.4.0 misses them too). The function, view or procedure is called or read although it reaches
@@ -310,8 +336,10 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   **Repaired in 0.4.2:** it is read as a name.
 - `--plan-only` reads the rows of the tables, without the two options: the row policies (Oracle, PostgreSQL) and virtual
   columns (Oracle) of these tables run for it as for any reader, except those the tool finds and leaves out.
+  **Open in 0.4.2.**
 - Connecting is an event: an Oracle trigger `AFTER LOGON` or `AFTER SERVERERROR` (the tool asks for catalog views that
   the account may not have) and a PostgreSQL event trigger on `login` run also when only the catalogs are read.
+  **Open in 0.4.2.**
 
 The other direction, a loss and no harm: on Oracle a schema that is not read and is named like a table leaves out the
 routines that name a column's type (`orders.status%TYPE`).
@@ -343,7 +371,7 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   not say so. A view or a column that differed was reported as the same, "Clean for sign-off", exit code 0, with both
   sources; between PostgreSQL servers a table's rows too. Which of two views is read depends, in PostgreSQL, on the
   order in which they were created. Functions `"G"` and `g` are each compared with both, so a correct port is reported
-  as `DIFFERENT`. To find such names in PostgreSQL, run on both sides (no row: none was found):
+  as `DIFFERENT`. **Open in 0.4.2.** To find such names in PostgreSQL, run on both sides (no row: none was found):
 
   ```sql
   SELECT n.nspname, lower(c.relname), count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -358,7 +386,7 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   say that the column was not compared. Reproduced between PostgreSQL servers; an Oracle source goes through the same
   comparison and was not run for this entry. A column that is text on both sides is compared: the same procedure is
   then reported as different. Meanwhile: for every procedure, trigger or function that returns a cursor,
-  check by hand the columns whose type changed to an enum, a boolean or another kind of type.
+  check by hand the columns whose type changed to an enum, a boolean or another kind of type. **Open in 0.4.2.**
 
 - **Added 2026-12-23: with `--compare-effects`, a change written in an unusual form is not seen, and the report says that
   no call changed a row.** The tool reads from the text of a procedure which tables it writes, and misses
@@ -399,11 +427,12 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   compared, and the run is clean.
   Reproduced with 0.4.1 between PostgreSQL 17 databases, the last case also from Oracle to PostgreSQL 18. Until the next
   release, search the ported routines for these words, and look at the list of sequences that moved.
+  **Open in 0.4.2.**
 - **Added 2026-12-30: a result too long to be read is not named when a tolerance rule applies to another result of the
   same call.** The tool reads up to 100,000 rows of one call. Beyond that it says `CANNOT TELL`, as it should. When the
   acceptance file holds a rule in `[rules]` (`trailing_blanks` in the test), and another result of the call agrees only
   under that rule, the report says `NO DIFFERENCE`, "Clean for sign-off", exit code 0, and has no word about the rows that
-  were not compared. Reproduced with 0.4.1 from PostgreSQL 16 to 18, with a cursor of 100,001 rows.
+  were not compared. Reproduced with 0.4.1 from PostgreSQL 16 to 18, with a cursor of 100,001 rows. **Open in 0.4.2.**
 - **Added 2026-12-30: Oracle, the tool itself can call a package of the application named like one of Oracle's.** Its own
   statements call `DBMS_SESSION`, and with `--compare-effects` also `DBMS_TRANSACTION` and `DBMS_LOB`, without `SYS.` in
   front. When the tool connects as the owner of a schema that has a package with such a name, that package runs. In the
@@ -436,10 +465,11 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   trigger do not write one, unless the trigger's text compares with `''`. Three ordinary mistakes therefore end with `NO
   DIFFERENCE IN n STATEMENTS`, "Clean for sign-off", exit code 0: `NVL(:NEW.s, 'none')` ported as
   `COALESCE(NEW.s, 'none')`, `LENGTH(:NEW.s)` ported as `length(NEW.s)`, and `DECODE(:NEW.s, :NEW.t, 1, 0)` ported as
-  `NEW.s = NEW.t`. Reproduced with 0.4.1 from Oracle to PostgreSQL 17. Until the next release, look in ported triggers
+  `NEW.s = NEW.t`. Reproduced with 0.4.1 from Oracle to PostgreSQL 17. Until it is repaired, look in ported triggers
   for `coalesce`, `length`, `||` and comparisons of two columns, and write a row with `''` and one with both columns
   `NULL` by hand. The same holds for a statement trigger that counts or joins a column of the table: `COUNT(s)` ported as
   `count(s)`, `LISTAGG(s)` ported as `string_agg(s)`. Oracle leaves out the rows with `''`, PostgreSQL does not.
+  **Open in 0.4.2.**
 - **Added 2026-12-31: from Oracle, with `--compare-effects`, many conditions inside a trigger are never tried, and the
   report does not say so.** The tool makes its statements for a trigger mostly from the rows of the table and does not
   look at which branches of the trigger they reach. In the test eleven triggers were each ported with one mistake in a
@@ -447,7 +477,7 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   inside the other, one value wrong in a list of 20 constants, a condition on `:OLD` being `NULL`, and `DELETE` of a row
   with a negative number, a long text or a time of day that no row of the table had. The run ended with "Clean for
   sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). For each ported trigger write statements by
-  hand that reach every branch, on both copies, and compare the rows.
+  hand that reach every branch, on both copies, and compare the rows. **Open in 0.4.2.**
 - **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
   README says that values never tried may still differ; the report does not say which conditions those are, and still
   says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
@@ -456,24 +486,24 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   value read from JSON or an array, on the counter of a loop, and in an exception handler. All 25 ended with `NO
   DIFFERENCE IN n CALLS`, exit code 0, with `--compare-effects` too (reproduced with 0.4.1 from PostgreSQL to PostgreSQL
   18). For each ported routine, call both copies by hand with values just below, at and just above every limit in its
-  text.
+  text. **Open in 0.4.2.**
 - **Added 2026-12-30: from Oracle, `ADD_MONTHS` ported as `+ interval` can end with no difference.** The two differ only
   at the end of a month: 12 months after 28 February 2027 is 29 February 2028 in Oracle and 28 February in PostgreSQL.
   Such a date was not among the values tried for a procedure in the test: "Clean for sign-off", exit code 0, and the
-  report does not say so. Reproduced with 0.4.1. Until the next release, call such routines by hand with the last day of
-  February, April and a month with 31 days.
+  report does not say so. Reproduced with 0.4.1. Until it is repaired, call such routines by hand with the last day of
+  February, April and a month with 31 days. **Open in 0.4.2.**
 - **Added 2026-12-30: PostgreSQL, rows that a row policy hides from the account are not compared, and the report does not
   say so.** Run by an account that row-level security limits, a view that differs only in hidden rows is reported as the
   same, and so is a routine whose `UPDATE` differs only in rows that the policy for `UPDATE` keeps from the account,
   even when it may read them. Both end clean, with exit code 0; as superuser the same databases show the differences
   (reproduced with 0.4.1 on PostgreSQL 18). Look for tables with policies before a run (`relrowsecurity` in `pg_class`),
   and compare them on the copies with an account that they do not limit (`BYPASSRLS`, or the owner where
-  `relforcerowsecurity` is off).
+  `relforcerowsecurity` is off). **Open in 0.4.2.**
 - **Added 2026-12-30: `NaN` and `Infinity` are never tried as arguments, and the report does not say so.** A function that
   answers differently only for `NaN` (`double precision` and `numeric`) or only for `Infinity` (`double precision`) is
   reported with no difference, also when a table of the application holds these values in a column of the same type
   (both reproduced with 0.4.1 on PostgreSQL 18). Where such values can reach a function, call it with them by hand on
-  both sides.
+  both sides. **Open in 0.4.2.**
 - **Added 2026-12-31: PostgreSQL, a routine that lowers `extra_float_digits` hides a difference between two floating point
   numbers.** The setting decides with how many digits the server prints a `real` or `double precision` value. When the
   routine changes it in its own text (`set_config('extra_float_digits', '-15', true)` or `SET LOCAL`), the tool reads the
@@ -495,13 +525,13 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   for `bit` and `point` even with such a column). In `report.json` look for routines whose `outcomes` hold one call
   besides `not_fit`, and call them by hand with values. For `interval` the tool has values, but a constant of the
   function's own text (`p = '3 days 4 hours'`) is not among them, and the report does not name it: a wrong port was "Clean for
-  sign-off", exit code 0 (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 17).
+  sign-off", exit code 0 (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 17). **Open in 0.4.2.**
 - **Added 2026-12-30: a fraction of a second is never tried unless the data holds one, and the report does not say so.**
   Every value that the tool makes for a `timestamp` or `timestamptz` parameter is a whole second. A function that keeps
   the fraction on one side and cuts or rounds it on the other is reported with no difference (reproduced with 0.4.1 on
   PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
   added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
-  fraction on both sides.
+  fraction on both sides. **Open in 0.4.2.**
 - **Added 2026-12-30, safety: `TREAT(x AS name)` is read as a cast, but PostgreSQL calls the function `name`.** A function
   with `TREAT('..'::text AS pg_create_restore_point)` was called on both copies and wrote restore points into the
   server's log of changes, which no rollback takes back; with `pg_read_file` the server let it read a file of its own.
@@ -545,9 +575,11 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, or a function or an aggregate
   under any name that the tool calls itself (`count(text)`), or an operator or a cast over the types of the catalogs'
   own columns (`name`, `oid`), and no extension brought it, the run ends before anything is read or called, with exit
-  code 2 and its name; the question that finds it cannot run it. A cast from a number, a time or a row to text that
-  somebody has added no longer runs either: the tool reads such values as they are; its routines are then left out
-  where the cast can run in them. A function of another name added there is a reason to leave out what calls it.
+  code 2 and its name; the question that finds it cannot run it. To get on, rename or drop what was added, on both
+  copies, and run again. To get on, rename or drop what was added, on both copies, and run again. A cast from a
+  number, a time or a row to text that somebody has added no longer runs either: the tool reads such values as they
+  are; its routines are then left out where the cast can run in them. A function of another name added there is a
+  reason to leave out what calls it.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
@@ -566,15 +598,10 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   written in a language you can read: `SELECT p.oid::regprocedure, l.lanname FROM pg_proc p JOIN pg_language l ON l.oid =
   p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
   IN ('c', 'internal')`, and leave the routines that use those which do more than compute out with `--exclude`.
-  **Repaired in 0.4.2:** only the compiled code of an extension is trusted, and what uses another function of it is
-  left out: of the extensions that come with PostgreSQL that holds for functions of `earthdistance`, `xml2` and `lo`.
-  **Still open:** nine functions that `citext` itself brings in SQL (`replace`, `split_part`, `translate`, `strpos`,
-  `regexp_match`, `regexp_matches`, `regexp_replace`, `regexp_split_to_array`, `regexp_split_to_table`). A routine
-  that calls `replace(x, y, z)` stays compared where `citext` is installed, so a version of these nine that somebody
-  has rewritten is not seen. This shows their code, which calls functions of `pg_catalog` only: `SELECT
-  pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang JOIN pg_depend d ON d.classid =
-  'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' JOIN pg_extension e ON e.oid = d.refobjid WHERE
-  e.extname = 'citext' AND l.lanname NOT IN ('c', 'internal')`.
+  **Repaired in 0.4.2:** only the compiled code of an extension is trusted. Its functions in SQL and PL/pgSQL are
+  judged by their text, with everything that they call, also the nine of `citext` that have the name of one of
+  PostgreSQL's (`replace`, `split_part`, `strpos` and others); what uses one that acts, or whose text cannot be read,
+  is left out.
 - **Added 2026-12-31, safety: PostgreSQL, a function of a schema that is not read, named like a harmless built-in, is not seen
   when it is called with a dot.** With `public.upper(app.t)` beside PostgreSQL's own `upper(text)`, a routine that writes
   `upper(x)` is left out, but one that writes `(x).upper` was called, the function wrote a file on the server, and the run
@@ -826,40 +853,40 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   `(ts AT TIME ZONE 'UTC')::date` on the source and `ts::date` on the target agree there: "Clean for sign-off", exit
   code 0. With `--time-zone America/New_York` both are reported as different (reproduced with 0.4.1 on PostgreSQL 18).
   Many clients set the zone of the machine they run on. If the code holds times with a time zone, run the tool a second
-  time with the zone that your application's sessions use.
+  time with the zone that your application's sessions use. **Open in 0.4.2.**
 - **Added 2026-12-30: Oracle, a parameter of a PL/SQL type with a limited range is judged the wrong way round.** For a
   parameter declared `NATURAL`, `POSITIVE`, `SIGNTYPE` or an own subtype with `RANGE`, PL/SQL refuses a value outside
   the range (ORA-06502), while a call from SQL lets it in. The tool calls from SQL. So a port that refuses such values,
   as the application's PL/SQL does, is reported with `ERROR ON ONE SIDE`, and a port that forgot the check gets
   `NO DIFFERENCE`, "Clean for sign-off", exit code 0 (reproduced with 0.4.1, Oracle to PostgreSQL). Search
   `ALL_ARGUMENTS` (`TYPE_NAME`, `PLS_TYPE`) and the texts for these types, and call such routines by hand with values
-  outside the range, on Oracle from a PL/SQL block.
+  outside the range, on Oracle from a PL/SQL block. **Open in 0.4.2.**
 - **Added 2026-12-30: a sequence outside the compared schemas moves without being told.** With `--compare-effects` a
   rollback does not move a sequence back, and the report lists the sequences that moved. That list holds only sequences
   of the schemas that are compared. In the test a routine of the compared schema inserted a row into a table whose
   default takes `nextval` from a sequence in another schema: the sequence moved on both copies, the report said
   "Sequences that moved (0)" and "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). With the
   sequence in the compared schema it is listed. If the copies are used again after a run, compare
-  `SELECT schemaname, sequencename, last_value FROM pg_sequences` from before and after it.
+  `SELECT schemaname, sequencename, last_value FROM pg_sequences` from before and after it. **Open in 0.4.2.**
 - **Added 2026-12-30: a sequence that stands behind the rows of its table is not told.** When rows are loaded with their
   keys and `setval` is forgotten afterwards, the application's first `INSERT` on the target fails with a duplicate key.
   The run is "Clean for sign-off", exit code 0, with and without `--compare-effects` (reproduced with 0.4.1 on
   PostgreSQL 18, a `serial` and an identity column). After every data load compare, for each such column,
   `SELECT last_value FROM` its sequence (`pg_get_serial_sequence('schema.table', 'column')` gives the name) with
-  `SELECT max(column)` of the table.
+  `SELECT max(column)` of the table. **Open in 0.4.2.**
 - **Added 2026-12-30: code that only a few rows of a large table reach is often not reached, and the report does not
   say so.** A routine gets at most some dozens of calls. In the test three functions read one row of a table with 3,000
   rows, and three of these rows led to an exception handler (a text that is no number, a division by zero) or to an
   `IF` on a status. All three handled these rows wrongly on the target: `NO DIFFERENCE`, "Clean for sign-off", exit
   code 0 (reproduced with 0.4.1 on PostgreSQL 18; seen from Oracle, too). For routines with handlers or rare states,
-  find such rows with a query and call the routine for them by hand on both sides.
+  find such rows with a query and call the routine for them by hand on both sides. **Open in 0.4.2.**
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
   an error on the target only: `NO DIFFERENCE`, "Clean for sign-off", exit code 0. The same trigger declared
   `INITIALLY IMMEDIATE` was reported as different. Reproduced with 0.4.1 between PostgreSQL 17 databases. Look for such
   triggers with `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tginitdeferred AND NOT tgisinternal`, and check
-  them by hand.
+  them by hand. **Open in 0.4.2.**
 
 - **Added 2026-12-28: a run that compared nothing was called clean, with exit code 0**, for example when the URL
   names a schema without objects, or the account sees none, or when there were only empty tables or only objects that
@@ -872,36 +899,38 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
 - **Added 2026-12-28: a rule that depends on who asks is not seen when the port lost it.** A view or function that
   branches on `USER`, a role or a session's setting returns, for the one account the tool connects with, one branch
   only. If the port lost the other branch, the verdict is still SAME or NO DIFFERENCE. Look for `USER`, `SYS_CONTEXT`
-  and `current_user` in the texts, and check these objects by hand with several accounts.
+  and `current_user` in the texts, and check these objects by hand with several accounts. **Open in 0.4.2.**
 - **Added 2026-12-28: a cursor that fails while its rows are read can end the run** with an unexpected error and exit
   code 2 (PostgreSQL to PostgreSQL, with `--compare-effects`). No report is written; leave the function out with
-  `--exclude`.
+  `--exclude`. **Open in 0.4.2.**
 
 - **"Clean for sign-off" and exit code 0 ignore tables whose rows differ, and the objects left out.** A view or
   routine that was left out (its table's rows differ, it is invalid on one side, it exists on one side only)
   does not make a run unclean. Read the list of objects left out and the rows section before you sign off. **Since 0.4.1**
   the first sentence of the sign-off summary and the last line on the screen give the number of the objects left out.
+  **Open in 0.4.2.**
 - **One call that is not repeatable hides a function's other differences.** If a single call returns another
   value on its second read (a clock, for instance), every differing value of that function is dropped and the
-  verdict is UNDEFINED ON THIS DATA, exit code 0.
+  verdict is UNDEFINED ON THIS DATA, exit code 0. **Open in 0.4.2.**
 - **A time limit reached on one side only is not counted as a difference**, and the calls not made after the
   stop are not named in the verdict. Calls that fail on both sides count as agreeing calls, also when every
-  call fails.
+  call fails. **Open in 0.4.2.**
 - **Parameters the tool has no values for are passed NULL in every call**, and the verdict still reads NO
   DIFFERENCE IN n CALLS: Oracle RAW, INTERVAL, XMLTYPE and object types; PostgreSQL bytea, time, inet, ranges
-  and composite types. The same words are printed when every call returned NULL, or one constant.
+  and composite types. The same words are printed when every call returned NULL, or one constant. **Open in 0.4.2.**
 - **Procedures compared by their effects:** the key of an updated or deleted row is not compared when it is an
-  identity column. Updating another row with the same other values shows no difference.
+  identity column. Updating another row with the same other values shows no difference. **Open in 0.4.2.**
 - **Oracle TIMESTAMP WITH TIME ZONE is compared at the wrong instant.** A value that lost its offset in the
-  migration can read SAME, and a correct one DIFFERENT.
+  migration can read SAME, and a correct one DIFFERENT. **Open in 0.4.2.**
 - **An acceptance entry for named columns also accepts differences in other columns** of the same view. A
   mapping-file entry can be overwritten by a pair of the same name and vanish from the report. Two names that
-  differ only by case are taken for one.
+  differ only by case are taken for one. **Open in 0.4.2.**
 - **A PostgreSQL schema that holds only functions is not read by default.** Name your schemas in the URL.
+  **Open in 0.4.2.**
 - **A view whose number of columns differs between the sides, and that also has a value that changes between
-  reads, ends UNDEFINED ON THIS DATA** with exit code 0, not SHAPE.
+  reads, ends UNDEFINED ON THIS DATA** with exit code 0, not SHAPE. **Open in 0.4.2.**
 - **`--call-timeout 0` means no time limit**, without a message; the stop after three time limits then never
-  comes.
+  comes. **Open in 0.4.2.**
 
 ## It can leave out what could be compared
 
@@ -911,10 +940,11 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   view of such a database, or ends before it reads anything, both with exit code 2. 0.4.1 compared it. **What to do:** on
   both copies replace each cast: `DROP CAST (integer AS text); CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT;`, the
   other types alike. The text is the same, and no function runs. If the cast to text of `oid` is among them, drop its
-  function `pg_catalog.text(oid)` too.
+  function `pg_catalog.text(oid)` too. **Open in 0.4.2.**
 - **Added 2026-12-31, new in 0.4.2: Oracle, the old outer join on a table that has the name of its schema.** With a table
   `SALES` in the schema `SALES`, a routine or a view that writes `SALES.C (+)` is left out: the tool takes this for a call of
   a unit `C`, and says so in the reason. 0.4.1 compared it. Written with `LEFT JOIN`, it is compared.
+  **Open in 0.4.2.**
 
 ## It can take hours, or seem to hang
 
@@ -925,14 +955,14 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   the run was stopped without a result. It also happens without the two options `--source-is-a-copy` and
   `--target-is-a-copy`, and `--exclude` and `--objects` do not avoid it, since all texts are read first. No wrong
   verdict comes from it: the run gives none. Short names, and such letters in comments and quoted texts, are not
-  affected, nor is Oracle code. Until the next release, shorten such names on both copies.
+  affected, nor is Oracle code. Until it is repaired, shorten such names on both copies. **Open in 0.4.2.**
 - Added 2026-12-30, new in 0.4.1 (0.4.0 does not have it): **a PostgreSQL escape string with a long line of dashes
   directly behind it**, for example `v := E'a\t' ----------------------------------------`. The time to read the text
   doubles with every one or two further dashes: with 30 dashes a run of one small function took 3 seconds, with 40 it
   took 21, and with 60 it had not ended after two minutes. It also happens without the two options
   `--source-is-a-copy` and `--target-is-a-copy`. No wrong verdict comes from it: the run gives none. An ordinary string
-  (`'a'`) is not affected, nor are dashes on a line of their own. Until the next release, shorten such lines of dashes on
-  both copies.
+  (`'a'`) is not affected, nor are dashes on a line of their own. Until it is repaired, shorten such lines of dashes on
+  both copies. **Open in 0.4.2.**
 
 ## Secrets and files
 
@@ -946,7 +976,8 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   or the schema of a URL (`postgresql://PASSWORD@host/db`) is taken for that name, shown and stored; and other users of
   the machine can see a command line while it runs.
 - The reports hold row values and call arguments (the README says so), and every file is written readable by
-  all users of the machine. Set `umask 077` before a run, and keep the output folder private.
+  all users of the machine. Set `umask 077` before a run, and keep the output folder private. **Open in 0.4.2.**
 - The row fingerprints in `report.json` can be reversed by guessing for rows of few, guessable values.
+  **Open in 0.4.2.**
 - With `--compare-effects`: a password inside quoted dynamic SQL
-  (`ALTER USER ... IDENTIFIED BY ...`) is quoted into the report.
+  (`ALTER USER ... IDENTIFIED BY ...`) is quoted into the report. **Open in 0.4.2.**

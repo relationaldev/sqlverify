@@ -347,7 +347,7 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   `pg_terminate_backend` and the like) leave a function out too, and so does code that is not read: a routine of a
   schema that the target URL does not name, a routine written in another language than SQL and PL/pgSQL, a routine of
   an extension or of PostgreSQL itself that is neither on the list of harmless routines nor declared to change
-  nothing (`IMMUTABLE`, `STABLE`; of an extension that counts for its compiled code only). When your functions use helpers in a schema of their own, name it too
+  nothing (`IMMUTABLE`, `STABLE`; of an extension that counts for its compiled code only, the rest is judged by its text). When your functions use helpers in a schema of their own, name it too
   (`?schema=app,util`): its routines are then read and followed. A view of the target that reaches such code, takes a
   sequence's value or leaves the transaction is not read. A function that reads a foreign table is left out, since the
   read reaches another server. What the reader cannot place leaves the function out, with

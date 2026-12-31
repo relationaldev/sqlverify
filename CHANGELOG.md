@@ -36,8 +36,11 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
   `overlay(x)` call it. A routine that runs or reads what a text names (`pg_input_is_valid`, `crosstab`) is
   not called through an own operator either, nor written `(text).crosstab`.
 - `IMMUTABLE` and `STABLE` are taken from an extension only for its compiled code. A function that was added to an
-  extension, or put in place of one of its own, is code that is not read. What calls the SQL functions of `earthdistance`,
-  `xml2` and `lo` is left out for it; those of `citext` stay trusted (known issues).
+  extension, or put in place of one of its own, is judged by its text, as every function of an extension that is written in
+  SQL or PL/pgSQL, and an operator of an extension where a `search_path` can lead to it or the text names its schema.
+- A function of the application whose number an object of an extension has too, which can happen after `pg_upgrade`, is
+  read and compared. It was neither, and what calls it ran.
+- The question that picks values for the arguments of a call no longer runs a `concat_ws` of the application's own.
 - An own function named like a harmless one of PostgreSQL's counts behind a dot too: `(x).upper` calls `public.upper`.
 - A routine whose `search_path` names a schema that differs only by capitals from one that is read is left out.
 - PostgreSQL 14: the triggers of a partition that come from its partitioned table are read and compared, as on 15 and
@@ -78,7 +81,7 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - What was added to `pg_catalog` after the server was made is read as code of the application. Where the tool's own
   questions could run it, the run ends with exit code 2 and its name: a function or an aggregate under a name that the
   tool calls itself (`count(text)`, `lower(name)`, `hashtextextended(text, integer)`), or an operator or a cast over the
-  types of the catalogs' own columns, brought by no extension.
+  types of the catalogs' own columns, brought by no extension. To get on, rename or drop what was added, on both copies.
 - The tool makes no text of a number, a time or a row by a cast in its own statements: a cast of `bigint` to `text` that
   somebody has added no longer runs in them.
 - `DO '...'` behind a name `case`, and in an SQL function with a cursor, is found.
