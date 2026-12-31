@@ -17,7 +17,7 @@ from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
 from ..pg_builtins import _RUNS_TEXT
-from ..sources import ADDED, NOT_READ, QUALIFIED, _PG_IDENT, _search_path, clean, path_unknown
+from ..sources import ADDED, NOT_READ, QUALIFIED, WRITTEN, _PG_IDENT, _search_path, clean, path_unknown
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -709,10 +709,14 @@ class PostgresEngine(Engine):
 
     def _outside(self, cat: Catalog, sin: str) -> None:
         """Either side (`pg_builtins`): the routines outside the application (pg_catalog, extensions, schemas not read)
-        by name, those of PostgreSQL and of an extension whose every overload is declared to change nothing (IMMUTABLE
-        or STABLE), and the foreign tables of the database."""
+        by name, those whose every overload is PostgreSQL's or compiled code of an extension and declared to change nothing
+        (IMMUTABLE or STABLE), and the foreign tables of the database."""
         r = self.run("""SELECT p.proname, CASE WHEN n.nspname = 'pg_catalog' AND e.oid IS NULL AND p.oid::int8 >= %d THEN %s ELSE
-            n.nspname::text END, COALESCE(e.extname, ''), pg_catalog.bool_and(p.provolatile <> 'v'),
+            n.nspname::text END, COALESCE(e.extname || CASE WHEN p.prolang NOT IN (12, 13) OR EXISTS (SELECT 1
+              FROM pg_aggregate a JOIN pg_proc g ON g.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
+              a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn) WHERE a.aggfnoid = p.oid AND g.prolang NOT IN
+              (12, 13)) THEN %s ELSE '' END, ''),
+            pg_catalog.bool_and(p.provolatile <> 'v'),
             pg_catalog.max(CASE WHEN p.pronargs = 0 OR p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int > 1 THEN ''
               WHEN EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype IN ('c', 'd', 'p')) THEN 'row'
               ELSE 'value' END), pg_catalog.bool_or(EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = p.proargtypes[0] AND t.typtype
@@ -721,15 +725,19 @@ class PostgresEngine(Engine):
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
             WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % (
-                FIRST_OID, self.string_literal(ADDED), sin))
+                FIRST_OID, self.string_literal(ADDED), self.string_literal(WRITTEN), sin))
         _need(r)
         outside: dict[str, list[tuple[str, str]]] = {}
+        unsteady: set = set()
         for name, sch, ext, steady, how, row in r.rows:
             key = (sch.lower(), name.lower())
             cat.outside_fields[key] = "row" if row else cat.outside_fields.get(key) or how
             outside.setdefault(name.lower(), []).append((sch.lower(), ext or ""))
-            if steady and (ext or sch == "pg_catalog"):
+            if steady and (ext or sch == "pg_catalog") and not ext.endswith(WRITTEN):
                 cat.steady_routines.add((sch.lower(), name.lower()))
+            else:
+                unsteady.add((sch.lower(), name.lower()))
+        cat.steady_routines -= unsteady
         cat.outside_routines = outside
         r = self.run("""SELECT n.nspname, c.relname, s.srvname FROM pg_foreign_table ft JOIN pg_class c
             ON c.oid = ft.ftrelid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -743,15 +751,15 @@ class PostgresEngine(Engine):
         cat.foreign_tables = foreign
         self._hidden(cat, sin)
 
-    # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing and
-    # the constructors the server made for a range type; and those that run or read what a text names
+    # the functions named by a query as calls, but those of PostgreSQL and the compiled ones of an extension declared to
+    # change nothing and the constructors the server made for a range type; and those that run or read what a text names
     _CALLS = """(SELECT pg_catalog.string_agg('select ' || pg_catalog.quote_ident(fn.nspname) || '.' ||
         pg_catalog.quote_ident(f.proname) || '();', ' ')
         FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
         f.proname IN ('""" + "', '".join(sorted(_RUNS_TEXT)) + """') OR (fn.nspname <> 'pg_catalog' OR
         f.oid::int8 >= 16384) AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
-        AND e.objid = f.oid AND e.deptype = 'e')) AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid =
-        'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
+        AND e.objid = f.oid AND e.deptype = 'e' AND f.prolang IN (12, 13))) AND NOT EXISTS (SELECT 1 FROM pg_depend i
+        WHERE i.classid = 'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
     # what an expression kept in the catalog uses: the functions, and those of the operators, of a row of pg_depend
     _USED = """SELECT u.refobjid FROM pg_depend u WHERE u.classid = '%s'::regclass AND u.objid = %s
         AND u.refclassid = 'pg_proc'::regclass UNION SELECT o.oprcode::oid FROM pg_depend u JOIN pg_operator o

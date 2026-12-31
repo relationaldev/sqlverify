@@ -1052,6 +1052,14 @@ def test_a_routine_that_runs_a_statement_given_to_it_as_text_is_not_called_on_a_
                for n in names) and any("crosstab" in x for x in got["u_dot"]), got
 
 
+@pytest.mark.parametrize("where, left", [([("public", "")], True), ([("public", "citext" + sources.WRITTEN)], True),
+                                         ([("public", "citext")], False), ([], False)])
+def test_an_overload_that_no_one_read_beside_a_built_in_is_also_seen_behind_a_dot(where: list, left: bool) -> None:
+    cat = _tcat({"named": "select upper(t) from t", "dotted": "select (t).upper from t"}, upper=[("pg_catalog", ""), *where])
+    got = pg_builtins.unit_reasons(cat)
+    assert bool(got["named"]) is left and bool(got["dotted"]) is left, got
+
+
 # ---------------------------------------------------------------- the gate: both sides stated to be copies, or catalogs only
 
 class _CatalogsOnly:

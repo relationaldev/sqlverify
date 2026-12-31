@@ -39,8 +39,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .sources import (ADDED, ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, _PG_CALL, _PG_IDENT, Units, _closing,
-                      _search_path, _unq, clean, named_calls, sets_path, shortened, split_args, strip_comments, words)
+from .sources import (ADDED, ANY_NAME, CHANGE, COPY, IDENT, NOT_READ, OUTSIDE, QUALIFIED, WRITTEN, _PG_CALL, _PG_IDENT,
+                      Units, _closing, _search_path, _unq, clean, named_calls, sets_path, shortened, split_args, strip_comments, words)
 
 # PostgreSQL-supplied routines (pg_catalog) known to change no data, to act nowhere outside the transaction and to
 # leave nothing behind the rollback, by what they are for. Names absent from a server's version are harmless here.
@@ -219,6 +219,9 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
                        "ts_rewrite pg_input_is_valid pg_input_error_info domain_in domain_recv record_in record_recv "
                        "array_in array_recv range_in range_recv multirange_in multirange_recv crosstab crosstab2 crosstab3 "
                        "crosstab4 crosstab_hash connectby xpath_table".split())
+# the overloads that citext brings, in SQL, for PostgreSQL's harmless functions of these names
+_CITEXT = frozenset("regexp_match regexp_matches regexp_replace regexp_split_to_array regexp_split_to_table replace split_part "
+                    "strpos translate".split())
 # random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
 _RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
            "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
@@ -328,7 +331,12 @@ class Resolver:
             for s, e in self.outside.get(name, []))
 
     def _unread(self, name: str) -> bool:
-        return name not in PURE_NAMES and not self._harmless(name)
+        return name not in PURE_NAMES and not self._harmless(name) or bool(self._beside(name))
+
+    def _beside(self, name: str) -> list[tuple[str, str]]:
+        """The routines of this name that no one read and that an unqualified call may reach."""
+        return [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1] or
+                x[1].endswith(WRITTEN) and not (x[1] == "citext" + WRITTEN and name in _CITEXT)]
 
     def _as_field(self, name: str, row: bool) -> bool:
         """Whether x.name can be the call of a routine not read; row: x is a row for sure."""
@@ -362,17 +370,19 @@ class Resolver:
             return ""
         if qual and qual != "pg_catalog":
             if qual in self.read:  # the application's own code (followed by sources.closure), a table's column list,
-                own = [x for x in self.outside.get(name, []) if x[0] == qual]  # or an extension's routine
-                return self._outside(name, own) if own and name not in self.app else ""
+                own = [x for x in self.outside.get(name, []) if x[0] == qual and (  # or an extension's routine
+                    name not in self.app or x[1].endswith(WRITTEN))]
+                return self._outside(name, own) if own else ""
             hits = [x for x in self.outside.get(name, []) if x[0] == qual]
             if hits:
                 return self._outside(name, hits)
             return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
-            first = [x for x in self.outside.get(name, []) if x[0] in self.path and not (
-                x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
+            first = [x for x in self.outside.get(name, [])
+                     if (x[0] in self.path or x[0] in self.read and x[1].endswith(WRITTEN)) and not (
+                         x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
             return self._outside(name, first) if first else ""
-        own = [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1]]
+        own = self._beside(name)
         if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
             return self._outside(name, own)
         if name in CONDITIONAL:

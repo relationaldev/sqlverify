@@ -962,6 +962,34 @@ def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other,
     assert "over_lay" in names and not names & {"f1", "f2", "f3", "f4", "act", "substring"}, names
 
 
+@pytest.mark.parametrize("tampered", [True, False])
+def test_a_member_of_an_extension_that_is_not_compiled_is_code_that_no_one_read(pg, other, tmp_path, tampered):
+    """IMMUTABLE is taken from an extension's compiled code only: a function added to it, or put in place of one of its own,
+    is left out, by its name, in an aggregate and in a cast; what citext and uuid-ossp bring stays compared."""
+    if len(pg.run("SELECT 1 FROM pg_available_extensions WHERE name IN ('citext', 'uuid-ossp')").rows) < 2:
+        pytest.skip("the server has no citext or uuid-ossp")
+    act = " LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN PERFORM sqlverify_t.act(); RETURN NULL; END $$"
+    for eng in (pg, other):
+        for st in ["DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u",
+                   _FN % ("act() RETURNS int", "NOTIFY sv; RETURN 1;"), "CREATE EXTENSION citext SCHEMA sqlverify_u",
+                   'CREATE EXTENSION "uuid-ossp" SCHEMA sqlverify_u'] + ([
+                   "CREATE FUNCTION sqlverify_u.h(int, int) RETURNS int" + act, "ALTER EXTENSION citext ADD FUNCTION sqlverify_u.h(int, int)",
+                   "CREATE AGGREGATE sqlverify_u.ag(int) (SFUNC = sqlverify_u.h, STYPE = int)",
+                   "ALTER EXTENSION citext ADD AGGREGATE sqlverify_u.ag(int)",
+                   "CREATE OR REPLACE FUNCTION sqlverify_u.citext(boolean) RETURNS sqlverify_u.citext" + act.replace("AS", "STRICT AS", 1)] if tampered else []) + [
+                       _FN % (n + "() RETURNS int", "PERFORM %s; RETURN 1;" % x) for n, x in (
+                           *((("f_name", "sqlverify_u.h(1, 1)"), ("f_agg", "sqlverify_u.ag(1)")) if tampered else ()),
+                           ("f_cast" if tampered else "ok_cast", "true::sqlverify_u.citext"),
+                           ("ok_citext", "'a'::sqlverify_u.citext OPERATOR(sqlverify_u.=) 'A'::sqlverify_u.citext"),
+                           ("ok_uuid", "sqlverify_u.uuid_generate_v4()"), ("ok_replace", "replace('a', 'b', 'c')"))]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert names == {"ok_cast", "ok_citext", "ok_uuid", "ok_replace"} if not tampered else \
+        "ok_uuid" in names and not names & {"act", "f_name", "f_agg", "f_cast"}, res["left_out"]
+
+
 def test_a_view_that_calls_an_sql_function_is_planned_under_the_applications_path(pg, other, tmp_path):
     """The server puts the text of such a function into the plan of the view: a table named without its schema is found."""
     try:
