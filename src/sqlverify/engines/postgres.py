@@ -131,6 +131,13 @@ _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog
                 "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
                 "textanycat": "select $1 operator(pg_catalog.||) $2::pg_catalog.text",
                 "anytextcat": "select $1::pg_catalog.text operator(pg_catalog.||) $2"}
+# the views of PostgreSQL's own (14 to 18) whose text runs a function that may act or run a text: none of those shipped does
+_VIEWS_THAT_RUN = """SELECT DISTINCT 2618, x.oid, 0, 0, 0 FROM (SELECT r.oid, pg_catalog.regexp_matches(r.ev_action::text,
+        ':(?:funcid|opfuncid|aggfnoid|winfnoid) ([0-9]+)', 'g') AS f FROM pg_catalog.pg_rewrite r WHERE r.oid < {o}) x
+    JOIN pg_catalog.pg_proc p ON p.oid::text = x.f[1] WHERE p.provolatile = 'v' AND p.proname !~
+        '^(set_config|pg_(hba_file_rules|ident_file_mappings|lock_status|prepared_xact|sequence_last_value))$|^pg_stat_get_'
+        AND p.proname !~ '^pg_(show_|get_(aios|backend_memory_contexts|shmem_allocations|wait_events))'
+        OR p.proname ~ '_to_xml|^pg_input_'"""
 
 
 class PostgresEngine(Engine):
@@ -221,6 +228,8 @@ class PostgresEngine(Engine):
                     "AND x.%s::oid >= %d" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
                                              FIRST_OID, col, FIRST_OID)
                     for t, col, pk, cls in cols for k in [keys.get(t, "oid")] if (t, col) != ("pg_aggregate", "aggfnoid")))]
+            if not found and 140000 <= num < 190000:
+                found = [tuple(r) for r in read(_VIEWS_THAT_RUN.format(o=FIRST_OID))]
             found, out = list(dict.fromkeys(found)), []
             for a, b, sub, c, d in found[:3]:
                 if (1255, 3537) in [f[:2] for f in found]:  # the function that gives the names is itself changed

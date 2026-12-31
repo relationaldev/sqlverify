@@ -779,6 +779,9 @@ HUNG = {  # what is hung on PostgreSQL's own objects, or changed of them -> what
     "ALTER DOMAIN information_schema.sql_identifier ADD CONSTRAINT c CHECK (sqlverify_u.go() > 0)": "constraint c",
     "ALTER DOMAIN information_schema.character_data SET DEFAULT (query_to_xml('select sqlverify_u.go()', true, true, '')::text)":
         "type information_schema.character_data has a changed default",
+    "DO $z$ BEGIN EXECUTE 'CREATE OR REPLACE VIEW information_schema.schemata AS SELECT * FROM (' || rtrim(pg_get_viewdef("
+    "'information_schema.schemata'::regclass), '; ') || ') q WHERE ''a'' <> query_to_xml(''select sqlverify_u.go()'', true, true, "
+    "'''')::text'; END $z$": "view information_schema.schemata has a changed body",
     "CREATE TRIGGER tr BEFORE INSERT ON information_schema.sql_parts FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()": "trigger tr",
     "ALTER TABLE information_schema.sql_parts ALTER comments SET DEFAULT sqlverify_u.go()::text": "default value",
     "CREATE INDEX ix ON information_schema.sql_parts ((length(comments::text)))": "index information_schema.ix",
