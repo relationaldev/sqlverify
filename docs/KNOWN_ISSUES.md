@@ -486,8 +486,11 @@ run it against a server with `standard_conforming_strings` off.
   With `--compare-effects` it called a routine whose `INSERT` fires such a trigger: the function took values of a
   sequence, in another test it sent messages through `DBMS_PIPE`, neither of which a rollback takes back, and the run was
   "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Without `--compare-effects` the
-  routine was left out. Before a run look in `DBA_OPERATORS` for operators of your own schemas, and leave out the
-  routines that write to tables whose triggers use them.
+  routine was left out. The rights that the README lists do not help when the operator's name begins or reads like one of
+  Oracle's (`ORD_..`, `SEM_..`, `CTX_..`, `UTL_RAW`, `HTP`), like an index, or like the trigger itself: the tool then takes
+  it for Oracle's or for the trigger, and its function ran (added the same day, seven forms reproduced with 0.4.1; as the
+  owner of the schema the tool left the routine out). Before a run look in `DBA_OPERATORS` for operators of your own
+  schemas, and leave out the routines that write to tables whose triggers use them.
 - **Added 2026-12-31: a routine that compares a parameter with more than 12 constants is called with 12 of them only, and
   the report does not say so.** The README names the bound (at most 12 values a parameter), the report only counts what
   was taken (`constants read from the two sources: 12`). A function with a `CASE` of 15 arms, wrong in the 14th on one
@@ -529,8 +532,11 @@ run it against a server with `standard_conforming_strings` off.
   `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. The JSON
   types write into a LOB as well (`j.TO_CLOB(c)`, `j.TO_BLOB(b)`, `j.GET_CLOB(key, c)`, `j.GET_BLOB(key, b)`): a function that
   changes a table's CLOB with `j.TO_CLOB(c)` or `j.GET_CLOB(key, c)` was called, also without `--compare-effects`
-  (reproduced with 0.4.1). Search the source for `DBMS_LOB.` and for these methods with a LOB as an argument, and
-  compare the tables of these routines by hand.
+  (reproduced with 0.4.1). The same false "Clean for sign-off", exit code 0, when the locator is fetched or handed on in a
+  way that is easy to miss (ten forms reproduced on the same day, as the owner of the schema): by a procedure or function
+  of a package with an `OUT` or `IN OUT NOCOPY CLOB` parameter, by a JSON object in a package variable or in a collection,
+  behind conditional compilation (`$IF`). Search the source for `DBMS_LOB.` and for these methods with a LOB as an
+  argument, and compare the tables of these routines by hand.
 - **Added 2026-12-31, safety: Oracle, three more places where a trigger on a table of the server's own, or of another
   edition, is not read.** With `--compare-effects` the tool called a routine that writes the table below; the trigger's
   code ran, what it did outside the transaction stayed (in the test, messages in a pipe), and the run was "Clean for
@@ -541,6 +547,24 @@ run it against a server with `standard_conforming_strings` off.
   hangs on that. Before a run look for them with an account that may read the `DBA_` views: `SELECT owner,
   trigger_name, table_owner, table_name FROM DBA_TRIGGERS_AE WHERE crossedition <> 'NO' OR table_name LIKE 'VECTOR$%' OR
   table_name LIKE 'DT$%'`, and leave out the routines that write to their tables.
+- **Added 2026-12-31, safety: Oracle, more code that the tool does not see and runs** (each reproduced with 0.4.1 from
+  Oracle to PostgreSQL, with `--compare-effects`, as the owner of the schema and, where nothing else is said, also with the
+  rights that the README lists; the code sent messages through `DBMS_PIPE`, which no rollback takes back; "Clean for
+  sign-off", exit code 0, except for the path table in (2), the reservable column in (3), (6) and (7), where the run told a
+  difference for another reason).
+  (1) A function reads an analytic view, a hierarchy or a property graph, and the view below calls a function of the
+  application. (2) An index on a function of the application stands on the storage table of a nested table, or on the
+  path table of an XML index: an `INSERT` into the main table runs it. (3) Beside a materialized view log with a trigger,
+  the table has a child partitioned by reference, a reservable column or a vector index: the log was then not
+  looked at. The same for a child partitioned by reference that the account has no right on. (4) An XQuery reads a view
+  through an address (`oradb:/SCHEMA/VIEW`), in six spellings (tried as the owner only).
+  (5) A package has the name of its schema: a call written `"S"."F"` goes to the package's function `F`, the tool
+  read the function `F` that stands alone (acted as the owner only). (6) An `UPDATE` or `DELETE` over a query behind a word that ends in
+  `KEY`, `FOR` or `FUNCTION`, such as `FORALL i IN 1..KEY UPDATE (SELECT c, a FROM t) SET ..`: the table is not taken as
+  written, and its trigger ran.
+  (7) A stylesheet that stands in a table and reads a view with `document('/oradb/..')`, and the same `document` with an
+  address that is put together in `EXISTSNODE`, `EXTRACT` or `EXTRACTVALUE`. Before a run search the source for these
+  forms, and leave out the routines that use them.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
