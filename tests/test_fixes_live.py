@@ -374,7 +374,7 @@ def test_code_on_a_view_log_and_a_package_named_like_one_of_oracles_do_not_run(h
     make = ["CREATE TABLE hc_%s (id NUMBER(9) PRIMARY KEY)" % t for t in "mn"] + ["CREATE SEQUENCE hc_q NOCACHE"] + [
         "CREATE MATERIALIZED VIEW LOG ON hc_%s" % t for t in "mn"] + [
         "CREATE TRIGGER hc_lt AFTER INSERT ON mlog$_hc_m DECLARE n NUMBER; BEGIN n := hc_q.NEXTVAL; END;"] + [
-        "CREATE FUNCTION hc_%s(p NUMBER) RETURN NUMBER IS BEGIN INSERT INTO hc_%s VALUES (77); RETURN 1; END;" % x for x in ("fm", "gn")]
+        "CREATE FUNCTION hc_%s(p NUMBER) RETURN NUMBER IS BEGIN INSERT INTO hc_%s VALUES (77); RETURN 1; END;" % x for x in (("f", "m"), ("g", "n"))]
     for n, head in own.items():
         make += ["CREATE PACKAGE %s IS %s; END;" % (n, head), "CREATE PACKAGE BODY %s IS %s IS BEGIN hc_log('own package'); %sEND; END;" % (
             n, head, "RETURN 'x'; " if "RETURN" in head else "")]
