@@ -301,11 +301,15 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   The extension's function ran, though it does more than compute. Before a run look for `set_config` in the texts of your
   views and in the defaults of columns and parameters (`pg_get_viewdef`, `pg_get_expr`), and leave out the routines that
   use them.
+  The same happens with a function of YOUR OWN in a schema that the URL does not name (`ow.h(text)` beside `app.h(int)`)
+  when only a view or a parameter's default sets the path: it ran 256 times in a run that ended clean. When a routine's own
+  text sets the path, the tool leaves the calling routines out. Compare such a schema in a run of its own first, and leave
+  out the routines that read such a view or use such a default.
   **Repaired in 0.4.2:** a routine whose path the tool cannot follow, or that uses such a name, is left out; a
   function or an operator of an extension is taken for one that may be reached as soon as anything in the database
-  sets a path to it, or sets one outside the text of a routine. **Open in 0.4.2:** the same two ways to a function in
-  a schema of your own that the URL does not name, when it has the name of a function that is read or of one of
-  PostgreSQL's. Name that schema in the URL too.
+  sets a path to it, or sets one outside the text of a routine. **Open in 0.4.2:** a function of your own in a schema
+  that the URL does not name, when only a view, a default or another place outside the text of a routine sets the
+  path to it.
 - PostgreSQL, with `--compare-effects`, what a function in a hidden place writes (added 2026-12-31; reproduced with 0.4.1 on
   PostgreSQL 17, exit code 0): a rule, a `CHECK`, the `WHEN` of a trigger or a column's `DEFAULT` calls a function of the
   application that writes a second table; the triggers of that table run without having been read. The same holds

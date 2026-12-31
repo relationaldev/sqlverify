@@ -45,8 +45,9 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - The question that picks values for the arguments of a call no longer runs a `concat_ws` of the application's own.
 - An own function named like a harmless one of PostgreSQL's counts behind a dot too: `(x).upper` calls `public.upper`.
 - A routine whose `search_path` names a schema that differs only by capitals from one that is read is left out.
-- PostgreSQL 14: the triggers of a partition that come from its partitioned table are read and compared, as on 15 and
-  later. A run on 14 has entries for partitions that it did not have before.
+- PostgreSQL 14 and older: the triggers of a partition that come from its partitioned table are read and compared, as on
+  15 and later. A run on such a server has entries for partitions that it did not have before, and with
+  `--compare-effects` it makes test statements on those partitions that 0.4.1 did not make.
 - When PostgreSQL's own functions, operators, types or relations were changed, or run code of somebody else, the run
   ends before anything is read or called: exit code 2, with the names. A default set on a type of PostgreSQL's own
   (`ALTER DOMAIN information_schema.character_data SET DEFAULT ...`) counts, and so does a function added to
