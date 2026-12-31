@@ -547,9 +547,11 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
         return own[n]
 
     def reasons(start: str, sequences: bool = True) -> list[str]:
-        order = [start]
+        order, seen = [start], {start}
         for n in order:  # grows while it is read
-            order += [m for m in called(n) if m not in order]
+            new = [m for m in dict.fromkeys(called(n)) if m not in seen]
+            order += new
+            seen.update(new)
         # of a trigger of a partition `effects.Reacher` follows what it writes
         body = start in hidden and hidden[start].body
         told = {n: [x for x in says(n) if not (body and x.startswith(_WRITES))] for n in order}
