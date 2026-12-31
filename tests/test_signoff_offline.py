@@ -782,3 +782,10 @@ def test_the_mark_of_an_objects_code_follows_every_part_of_it() -> None:
     same = [_obj("f", NO_DIFFERENCE, "function")]
     fingerprint.sign(same, (cat(),), (cat(),))
     assert "signed" not in same[0]
+
+
+def test_a_row_policy_on_the_source_is_said_and_the_run_is_not_clean() -> None:
+    res = _res([_obj("v", NO_DIFFERENCE)], row_policies=["APP.T (APP.PF)"])
+    signoff.finish(res, runner.Settings())
+    assert res["exit_code"] == 0 and not res["signoff"]["clean"] and "row policy" in res["signoff"]["why_not_clean"][0]
+    assert "APP.T (APP.PF)" in "\n".join(report._signoff(res))

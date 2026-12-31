@@ -213,6 +213,7 @@ class Catalog:
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
+    policies: list = field(default_factory=list)  # Oracle: the tables with a row policy or a handler of an audit policy, named
     unread: Any = None  # Oracle: builtins.Unread, what the code depends on and the account cannot read
     # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,
     # extension)], None when they are not known; (schema, name) of those declared to change nothing

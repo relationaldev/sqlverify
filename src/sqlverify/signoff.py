@@ -160,6 +160,9 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     why += partial
     if res.get("tables_after_calls", {}).get("changed"):
         why.append("tables changed during the function calls")
+    if res.get("row_policies"):
+        why.append("the source has a row policy or the handler of an audit policy on: %s; that code runs when the rows are read or written, and "
+                   "this version does not read what it does" % ", ".join(res["row_policies"]))
     failed = [o for o in _refused(objs) if not o.get("accepted")]
     if failed:
         most, n = collections.Counter(o.get("refused_with") or "no message" for o in failed).most_common(1)[0]

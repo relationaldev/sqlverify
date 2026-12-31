@@ -509,6 +509,8 @@ def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settin
             if ro_target:
                 tgt.make_read_only("target")  # type: ignore[call-arg]
         tcat, tcat_all = _read_target(tgt, main, pkg_schemas)  # unchanged structure; read again for a clean state
+    if scat.policies:
+        res["row_policies"] = scat.policies
     res["_catalogs"] = ((scat,), (tcat, tcat_all))  # taken out again when the run ends
     states = rows.verify_tables(src, tgt, scat, tcat, tp)
     for m, cs in copy_states.items():
