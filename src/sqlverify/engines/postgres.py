@@ -658,7 +658,7 @@ class PostgresEngine(Engine):
         if aggregates:
             r = self.run("""SELECT a.aggfnoid::oid::int,
                 pg_catalog.string_agg(pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(p.proname)
-                    || '()', ', ') FILTER (WHERE n.nspname <> 'pg_catalog' OR p.provolatile = 'v')
+                    || '()', ', ') FILTER (WHERE n.nspname <> 'pg_catalog' OR p.oid::int8 >= 16384 OR p.provolatile = 'v')
                 FROM pg_aggregate a CROSS JOIN LATERAL pg_catalog.unnest(ARRAY[a.aggtransfn::oid, a.aggfinalfn::oid,
                     a.aggcombinefn::oid, a.aggserialfn::oid, a.aggdeserialfn::oid, a.aggmtransfn::oid,
                     a.aggminvtransfn::oid, a.aggmfinalfn::oid]) u(f) JOIN pg_proc p ON p.oid = u.f

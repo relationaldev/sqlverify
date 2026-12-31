@@ -504,7 +504,7 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
     units = Units(cat, "postgres")
     res = Resolver(cat, target=True)
     for h in hidden.values():
-        if h.view and h.view[0] in res._paths():
+        if h.view and h.view[0] in ("pg_catalog", *res._paths()):
             h.names.add(h.view[1])
     texts = {**{"view " + n: t for n, t in views.items()}, **{n: h.text for n, h in hidden.items()},
              **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts}

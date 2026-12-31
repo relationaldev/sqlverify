@@ -988,6 +988,9 @@ def test_a_view_of_a_schema_not_read_is_reached_by_its_full_name_or_by_the_searc
     cat = _with_hidden({**units, "sets": "set local search_path = util"}, place)
     got = pg_builtins.unit_reasons(cat, target=True)
     assert [n for n in units if got[n]] == ["f", "g", "h", "k"], got
+    own = ("the view pg_catalog.v", "select util.log_it(1);", {"names": {"pg_catalog.v"}, "view": ("pg_catalog", "v")})
+    got = pg_builtins.unit_reasons(_with_hidden({"f": "select x from v", "g": "select x from w"}, own), target=True)
+    assert got["f"] and not got["g"], got  # added to pg_catalog, which is on every path
 
 
 def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs() -> None:
