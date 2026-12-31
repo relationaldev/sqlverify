@@ -167,6 +167,20 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   space or the euro sign. The function or view is then run although it calls code that writes. **Repaired in 0.4.1.**
 - **The tool's own catalog queries can run your code** (added 2026-12-22): a function in a PostgreSQL schema
   that the URL names is run when it has the name of a built-in the tool uses. **Repaired in 0.4.1.**
+- **Added 2026-12-31, safety: PostgreSQL, after `pg_upgrade` a function of the application can be taken for a part of an
+  extension, and is then neither read nor compared.** PostgreSQL's object numbers are unique only within one catalog. The
+  tool leaves out functions that belong to an extension, and looks for them by the number alone. If a type or an operator
+  of an extension has the same number as a function of yours, that function is missing in the report ("not on the target" when
+  it happens on one side, no word when it happens on both), and the run can be "Clean for sign-off", exit code 0, although
+  the function differs. Worse, when it happens on both sides (both databases are copies of one upgraded server), routines and
+  views that call it are taken for harmless and are run, also without `--compare-effects`: in the test a file was written.
+  A server that was made new gives a number twice only after billions of objects, but `pg_upgrade` keeps some numbers and
+  gives others anew: after an upgrade from 14 to 17 with the extensions `citext`, `pg_trgm` and `hstore` six of 304
+  functions had such a number.
+  In 0.4.1 and, by its code, in every earlier version. Before a run, ask in both databases:
+  `SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'e' AND d.classid <>
+  'pg_proc'::regclass`. It should return nothing. A function that it returns gets a new number when it is dropped and created
+  again on the copy.
 - **Added 2026-12-31, safety: PostgreSQL, a function `concat_ws` of your own can still be run by the tool itself.** The
   repair in 0.4.1 covered the questions to the catalogs, but not the one that picks values for the arguments of a call: it
   asks for `concat_ws('|', (column)::text)` without a schema. An own `public.concat_ws(text, text)` fits that better than
