@@ -544,6 +544,12 @@ def resolver_for(cat: object, other_schemas: set = frozenset(), allow: dict | No
     rv.unread = getattr(cat, "unread", None)
     if rv.unread is not None:
         rv.hidden = rv.unread.names()
+    for (_, low), pk in getattr(cat, "packages", {}).items():
+        if pk.name != pk.name.upper() and (low in rv.sup.packages or low in PURE_PACKAGES or low in PURE_ROUTINES or
+                                           low in EFFECT_PACKAGES or SUPPLIED_NAME.match(low)):
+            rv.hidden[low] = "names %s, a package of Oracle's or %s.\"%s\" of the application: %s" % (
+                low.upper(), pk.schema, pk.name, _UNKNOWN)
+    rv.hidden.update({k: "%s: %s" % (w, _UNKNOWN) for k, w in getattr(cat, "unsure", {}).items()})
     if views is None and getattr(cat, "views", None):
         from .packages import views_that_run
         views = views_that_run(cat)
