@@ -401,6 +401,14 @@ run it against a server with `standard_conforming_strings` off.
   with a negative number, a long text or a time of day that no row of the table had. The run ended with "Clean for
   sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). For each ported trigger write statements by
   hand that reach every branch, on both copies, and compare the rows.
+- **Added 2026-12-31: an `ORDER BY` that the port lost is not told while the rows happen to lie in the same order.** The
+  tool compares what both sides return today. A function that takes one row (`SELECT note INTO v FROM t ORDER BY id LIMIT 1`),
+  one that returns the first of several, or a view with `row_number() OVER (ORDER BY id)` gives the same without its
+  `ORDER BY` as long as the table was filled in that order; after one `UPDATE` of a row it can give another. Reproduced with
+  0.4.1 between two PostgreSQL 17 databases: such a function, a second one and such a view, each without its `ORDER BY` on the
+  target: "no difference", "same", "Clean for sign-off", exit code 0. By the way the tool works it is the same from the other
+  engines. Until this is repaired, compare the `ORDER BY`s of both sides yourself wherever code takes one row, numbers
+  rows or puts rows together into one value.
 - **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
   README says that values never tried may still differ; the report does not say which conditions those are, and still
   says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
