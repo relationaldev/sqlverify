@@ -877,6 +877,24 @@ def test_treat_calls_the_function_of_the_name_it_gives(call: str) -> None:
     assert not [x for x in sources.direct_reasons("select treat(o as app.t2) from app.t", "oracle") if "TREAT" in x]
 
 
+@pytest.mark.parametrize("config,body,read,told", [
+    (['search_path="APP", public'], "", ["app"], True), (["search_path=app, public"], "", ["app"], False),
+    (['search_path="$user", public'], "", ["app"], False), (['search_path=App'], "", ["app"], False),
+    (['search_path="a,b"'], "", ["app"], True), (["search_path=app"], "", ["app", "APP"], True),
+    (['search_path="Sales"'], "", ["Sales"], False), (["search_path=Sales"], "", ["Sales"], True), (['work_mem="APP"'], "", ["app"], False),
+    ([], "set local search_path = 'APP', public; select 1", ["app"], True),
+    ([], "set local search_path to app, public; select 'APP'", ["app"], False),
+    ([], "set local search_path to APP, public; select 1", ["app"], False),
+    ([], "perform set_config('search_path', '\"APP\", public', true);", ["app"], True),
+    ([], "perform set_config('search_path', 'app, public', true);", ["app"], False),
+    ([], "select 1 -- the search_path 'APP'\n", ["app"], False)])
+def test_a_search_path_with_a_schema_of_other_letters_is_not_taken_for_the_one_read(config: list, body: str, read: list,
+                                                                                    told: bool) -> None:
+    fn = Function("app", "f", [], "int", body, "plpgsql", config=config)
+    assert sources.path_by_case(fn, read) is told
+    assert ("search_path" in sources.not_read_unit(fn, read)) is told
+
+
 def test_a_view_or_a_place_without_a_text_is_not_taken_for_harmless() -> None:
     from sqlverify import pg_builtins
     cat = _with_hidden({"f": "select 1 from v", "g": "select 1 from util.w"}, ("the view util.w", "", {"names": {"util.w"}, "view": ("util", "w")}),

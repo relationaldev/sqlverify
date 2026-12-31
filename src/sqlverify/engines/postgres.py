@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from ..sources import NOT_READ, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, clean
+from ..sources import NOT_READ, PATH_BY_CASE, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, clean, path_by_case
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -682,9 +682,9 @@ class PostgresEngine(Engine):
                                   tables=_above(key, up), when=when))
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
-        for sch, tab, name, fn, lang, src, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
+        for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
                 pn.nspname || '.' || p.proname, CASE WHEN pn.nspname = 'pg_catalog' THEN 'plpgsql' ELSE l.lanname END,
-                CASE WHEN pn.nspname = 'pg_catalog' THEN '' ELSE p.prosrc END, CASE WHEN g.tgqual IS NULL THEN '' ELSE
+                CASE WHEN pn.nspname = 'pg_catalog' THEN '' ELSE p.prosrc END, p.proconfig, CASE WHEN g.tgqual IS NULL THEN '' ELSE
                 substring(pg_catalog.pg_get_triggerdef(g.oid) FROM ' WHEN \\((.*)\\) EXECUTE ') END, %s
                 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_proc p ON p.oid = g.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
@@ -699,6 +699,9 @@ class PostgresEngine(Engine):
             if lang != "plpgsql":
                 out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write", not_read="its function "
                                   "%s is written in the language %s, which is not read: %s" % (fn, lang, NOT_READ)))
+            elif path_by_case(Function("", fn, [], "", src or "", config=conf or []), cat.schemas):
+                out.append(Hidden("the trigger " + where, "", tables=_above(key, up), when="write",
+                                  not_read="its function %s %s" % (fn, PATH_BY_CASE)))
             elif _above(key, up) - {key}:
                 out.append(Hidden("the trigger " + where, src or "", tables=_above(key, up) - {key}, when="write", body=True))
         cat.hidden = out

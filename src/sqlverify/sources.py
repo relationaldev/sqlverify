@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Iterable
 
 # a name written without quotes, in a cleaned text: every engine takes the letters of any language, and PostgreSQL every
 # character that is not ASCII; a name with its quotes; a name with its schema
@@ -297,9 +298,9 @@ def unplaced(c: str, engine: str) -> list[str]:
     out = []
     if re.search(r'(?<![\w$])u&"', c):
         out.append('holds a name written U&"...", which is not read: %s' % NOT_READ)
-    # a DO block whose body was read here as PL/pgSQL, but whose language, named behind it, is another
     if re.search(r"(?<![\w$.])treat\s*\(", c):  # TREAT(x AS f) is no cast on PostgreSQL: it calls the function f(x)
         out.append("holds TREAT(... AS name), which calls the function of that name: %s" % NOT_READ)
+    # a DO block whose body was read here as PL/pgSQL, but whose language, named behind it, is another
     if re.search(r"(?<![\w$.])do\b(?!\s+(?:nothing|update|also|instead)\b)", c) and \
             any(x != "plpgsql" for x in re.findall(r"(?<![\w$.\"])language\s*(\"?[\w$]+|'')", c)):
         out.append(_DO_NOT_READ)
@@ -319,7 +320,28 @@ def unplaced(c: str, engine: str) -> list[str]:
 PG_LANGUAGES = ("", "sql", "plpgsql")
 
 
-def not_read_unit(fn: object) -> str:
+PATH_BY_CASE = "sets a search_path with the name of a schema that differs from one that is read by upper and lower case, " \
+    "or that holds a comma: %s" % NOT_READ
+_PATH_NAMES = re.compile(r'"((?:[^"]|"")*)"|([^,\s"]+)')
+_PATH_SET = re.compile(r"(?i)search_path([^;]*)")
+
+
+def path_by_case(fn: object, read: Iterable[str]) -> bool:
+    """Whether a PostgreSQL routine's own search_path, or one that its text sets, names a schema that this version, which
+    compares names in lower case, takes for another one that is read (read: the schemas as the catalog holds them)."""
+    names: list[str] = []
+    for k, _, v in (str(c).partition("=") for c in getattr(fn, "config", None) or []):
+        if k.strip().lower() == "search_path":
+            names += [q or w.lower() for q, w in _PATH_NAMES.findall(v)]
+    for said in _PATH_SET.findall(strip_comments(getattr(fn, "source", "") or "", "postgres")):
+        names += re.findall(r"[^\s,\"'()]+", said if re.search(r"[\"']", said.lstrip("'\"")) else said.lower())
+    held: dict[str, list[str]] = {}
+    for x in read:
+        held.setdefault(x.lower(), []).append(x)
+    return any("," in n or held.get(n.lower(), [n]) != [n] for n in names)
+
+
+def not_read_unit(fn: object, read: Iterable[str] = ()) -> str:
     """Why the text of a PostgreSQL routine says nothing of what it runs ('' when it is read): another language, or an
     aggregate whose functions are not known (`support`, `PostgresEngine.catalog`)."""
     lang = (getattr(fn, "language", "") or "").lower()
@@ -327,6 +349,8 @@ def not_read_unit(fn: object) -> str:
         return ""
     if getattr(fn, "kind", "") == "aggregate":
         return "" if getattr(fn, "support", None) is not None else "its functions are not read: %s" % NOT_READ
+    if path_by_case(fn, read):
+        return PATH_BY_CASE
     if getattr(fn, "backslash", False) and "\\" in (getattr(fn, "source", "") or ""):
         return "holds a backslash and runs with standard_conforming_strings = off, under which its strings are not read: " \
                "%s" % NOT_READ
@@ -476,6 +500,7 @@ class Units:
             units = getattr(src, "units", None) or {}
             fns = list(getattr(src, "functions", None) or []) if engine == "postgres" else []
             self.schemas = [s.lower() for s in (getattr(src, "schemas", None) or [])]
+        as_held = getattr(src, "schemas", None) or [] if not isinstance(src, dict) else []
         unread = getattr(src, "unread", None) if engine == "oracle" else None
         self.uses: dict[str, set] = unread.uses() if unread is not None else {}  # unit name -> what the catalog says it uses
         self.known = bool(fns)  # the routines (and their parameters) are known, not only their texts
@@ -489,8 +514,8 @@ class Units:
                 self.aggregates.setdefault(f.name.lower(), []).append(k)
                 self.schema_of[k], self.texts[k], self.paths[k] = f.schema.lower(), "", None
             self.texts[k] += "select %s;" % f.support if getattr(f, "support", None) else ""
-            if not_read_unit(f):
-                self.not_read[k] = not_read_unit(f)
+            if not_read_unit(f, as_held):
+                self.not_read[k] = not_read_unit(f, as_held)
         fns = [x for x in fns if getattr(x, "kind", "") != "aggregate"]
         held: dict[str, set] = {}
         for f in fns:
@@ -506,8 +531,8 @@ class Units:
                 self.paths[k] = None
             if k != n or n not in units:
                 self.texts[k] += "\n;\n" + (f.source or "")
-            if not_read_unit(f) or getattr(f, "made_for_type", None):
-                self.not_read.update({k: not_read_unit(f)} if not_read_unit(f) else {})
+            if not_read_unit(f, as_held) or getattr(f, "made_for_type", None):
+                self.not_read.update({k: not_read_unit(f, as_held)} if not_read_unit(f, as_held) else {})
                 self.texts[k] = self.texts[k].replace(f.source or "\0", "")
             p = _search_path(f)
             if p is not None:
