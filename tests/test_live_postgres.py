@@ -1133,3 +1133,70 @@ def test_a_path_that_a_routine_leaves_changed_does_not_reach_the_tools_own_quest
         said = str(e)
     assert ("SVTRAP" in said + capsys.readouterr().err) is not path_set, said[:3000]
     assert not path_set or [o["name"] for o in res["objects"]] == ["leaves"], res["left_out"]
+
+
+_ACT = "COPY (SELECT 1) TO PROGRAM 'cat > /dev/null'; RETURN 1;"  # acts outside the call
+
+
+def _made_on(engines: tuple, *statements: str) -> None:
+    for eng in engines:
+        for st in statements:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+
+
+@pytest.mark.parametrize("acts", [True, False])
+@pytest.mark.parametrize("way", ["", "own", "caller", "called before", "variable", "name"])
+def test_an_operator_of_an_extension_is_followed_where_a_path_leads_to_it(pg, other, tmp_path, way, acts):
+    """A schema that no path names hides its operators (orafce brings + and - in the schema oracle): what writes + is
+    called. Where a path may lead there, or the text names the schema, the code of the extension is read."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    to, plus = "SET search_path = sqlverify_t, sqlverify_u", "RETURN 'a'::text + 1;"
+    run = "PERFORM sqlverify_t.act(); RETURN $1;" if acts else "RETURN $1 || $2;"
+    more = {"": [], "own": [_FN.replace("LANGUAGE", to + " LANGUAGE") % ("f() RETURNS text", plus)],
+            "caller": [_FN % ("g() RETURNS text", plus), _FN.replace("LANGUAGE", to + " LANGUAGE") % (
+                "f() RETURNS text", "RETURN sqlverify_t.g();")],
+            "called before": [_FN % ("p() RETURNS void", "SET LOCAL search_path = sqlverify_t, sqlverify_u;"),
+                              _FN % ("f() RETURNS text", "PERFORM sqlverify_t.p(); " + plus)],
+            "variable": [_FN % ("f() RETURNS text", "PERFORM set_config('search_path', concat('sqlverify_', 'u'), true); " + plus)],
+            "name": [_FN % ("f() RETURNS text", "RETURN 'a'::text OPERATOR(sqlverify_u.+) 1;")]}[way]
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", _FN % ("act() RETURNS int", _ACT),
+             "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             "CREATE FUNCTION sqlverify_u.plus(text, int) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % run,
+             "CREATE OPERATOR sqlverify_u.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_u.plus)",
+             "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.plus(text, int)", "ALTER EXTENSION tablefunc ADD OPERATOR sqlverify_u.+ (text, int)",
+             _FN % ("ok(p int) RETURNS int", "RETURN p + 1;"), *more)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert ("f" in names) is (bool(way) and not acts), (names, res["left_out"])
+    assert ("ok" in names) is (not acts or way in ("", "name")), (names, res["left_out"])
+
+
+def test_a_number_that_an_object_of_an_extension_has_too_hides_nothing(pg, other, tmp_path):
+    """The number of an object is unique in its own catalog only. After pg_upgrade a type of an extension can have the number of
+    a function of the application: that function was neither read nor compared, and what calls it ran."""
+    far = "CREATE FUNCTION sqlverify_t.%s LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_t.act(); RETURN %s; END $$"
+    twice = """INSERT INTO pg_catalog.pg_depend SELECT c::regclass, x.o, 0, 'pg_extension'::regclass, e.oid, 0, 'e' FROM pg_extension e, (
+        SELECT 'pg_type' AS c, oid AS o FROM pg_proc WHERE pronamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_class WHERE relnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_type WHERE typnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_proc', oid FROM pg_operator WHERE oprnamespace = 'sqlverify_t'::regnamespace UNION ALL
+        SELECT 'pg_class', oid FROM pg_cast WHERE oid >= 16384 UNION ALL SELECT 'pg_proc', t.oid FROM pg_trigger t JOIN pg_class k
+        ON k.oid = t.tgrelid WHERE k.relnamespace = 'sqlverify_t'::regnamespace) x WHERE e.extname = 'plpgsql'"""
+    for eng, plus in ((pg, 0), (other, 1)):
+        _made_on((eng,), _FN % ("act() RETURNS int", _ACT), far % ("h(x text) RETURNS text", "x"),
+                 _FN % ("f_call() RETURNS text", "RETURN sqlverify_t.h('a');"), "CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a int)",
+                 "INSERT INTO sqlverify_t.t VALUES (1, 1), (2, 2)", "CREATE VIEW sqlverify_t.v AS SELECT id, sqlverify_t.h('a') AS x FROM sqlverify_t.t",
+                 "CREATE VIEW sqlverify_t.v_ok AS SELECT id, a FROM sqlverify_t.t", "CREATE TYPE sqlverify_t.mood AS ENUM ('a', 'b')",
+                 far % ("c(m sqlverify_t.mood) RETURNS text", "'x'"), "CREATE CAST (sqlverify_t.mood AS text) WITH FUNCTION sqlverify_t.c AS IMPLICIT",
+                 _FN % ("f_cast() RETURNS text", "RETURN upper('a'::sqlverify_t.mood);"), far % ("o(a text, b int) RETURNS text", "a"),
+                 "CREATE OPERATOR sqlverify_t.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_t.o)",
+                 _FN % ("f_op() RETURNS text", "RETURN 'a'::text + 1;"), "CREATE TABLE sqlverify_t.w (id int PRIMARY KEY)",
+                 far % ("tg() RETURNS trigger", "NEW"), "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.w FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tg()",
+                 _FN % ("f_write(k int) RETURNS int", "INSERT INTO sqlverify_t.w VALUES (k); RETURN k;"),
+                 _FN % ("port(x int) RETURNS int", "RETURN x * 2 - %d;" % plus), _FN % ("ok(x int) RETURNS int", "RETURN x * 2;"), twice)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    got = {o["name"]: o["verdict"] for o in res["objects"]}
+    assert {"port", "ok", "v_ok"} <= set(got) and not set(got) & {"h", "f_call", "v", "f_cast", "f_op", "f_write", "act"}, (got, res["left_out"])
+    assert code == 1 and "DIFFERENT" in got["port"] and "NO DIFFERENCE" in got["ok"], got

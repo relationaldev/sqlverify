@@ -636,12 +636,13 @@ class PostgresEngine(Engine):
                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_type'::regclass
                    AND d.deptype = 'i' ORDER BY 1 LIMIT 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
-            WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+            WHERE n.nspname IN %s AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+                AND d.objid = p.oid AND d.deptype = 'e')
             ORDER BY p.proname, p.oid""" % sin)
         _need(r)
         rs = self.run("SELECT pg_catalog.current_setting('standard_conforming_strings')")
         _need(rs)
-        strings = str(rs.rows[0][0]).lower()
+        strings = self._strings = str(rs.rows[0][0]).lower()
         # a routine written with BEGIN ATOMIC or RETURN (PostgreSQL 14 and later) holds no text in prosrc
         rb = self.run("""SELECT p.oid::int, pg_catalog.pg_get_function_sqlbody(p.oid) FROM pg_proc p JOIN pg_namespace n
             ON n.oid = p.pronamespace WHERE n.nspname IN %s AND p.prosqlbody IS NOT NULL""" % sin)
@@ -742,6 +743,7 @@ class PostgresEngine(Engine):
               IN ('c', 'd', 'p')) AND p.pronargs - p.pronargdefaults - (p.provariadic <> 0)::int <= 1)
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+                AND d.refclassid = 'pg_extension'::regclass
             LEFT JOIN pg_extension e ON e.oid = d.refobjid
             WHERE n.nspname NOT IN %s OR d.objid IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2""" % (
                 FIRST_OID, self.string_literal(ADDED), self.string_literal(WRITTEN), sin))
@@ -758,6 +760,18 @@ class PostgresEngine(Engine):
                 unsteady.add((sch.lower(), name.lower()))
         cat.steady_routines -= unsteady
         cat.outside_routines = outside
+        text = "p.prosrc" if 0 < self.major < 14 else "pg_catalog.concat_ws('', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid))"
+        r = self.run("""SELECT n.nspname, p.proname, pg_catalog.string_agg(CASE WHEN p.prolang IN (12, 13) THEN '' ELSE %(t)s END, ' \n;\n '),
+                pg_catalog.bool_or(p.provolatile = 'v')
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+            WHERE n.nspname <> 'pg_catalog' GROUP BY 1, 2 HAVING pg_catalog.bool_or(p.prolang NOT IN (12, 13)) AND pg_catalog.bool_and(
+            p.prokind = 'f' AND p.proconfig IS NULL AND (p.prolang IN (12, 13) OR l.lanname IN ('sql', 'plpgsql')
+            AND %(t)s <> '') AND EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid
+            AND e.deptype = 'e'))""" % {"t": text})
+        _need(r)
+        cat.extension_code = {(s.lower(), n.lower()): t for s, n, t, _ in r.rows if paths_set(t) == set() and not (
+            "\\" in t and self._strings != "on")}
+        cat.extension_volatile = {(s.lower(), n.lower()) for s, n, _, v in r.rows if v}
         r = self.run("""SELECT n.nspname, c.relname, s.srvname FROM pg_foreign_table ft JOIN pg_class c
             ON c.oid = ft.ftrelid JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_foreign_server s ON s.oid = ft.ftserver ORDER BY 1, 2""")
@@ -823,12 +837,15 @@ class PostgresEngine(Engine):
                 WHERE c.castfunc <> 0) x WHERE calls IS NOT NULL ORDER BY 1, 2""" % (
                     self._CALLS % "c.castfunc::oid")):
             of_type.append((Hidden("the cast from %s to %s%s" % (a, b, " (one that only converts can be made WITH INOUT)" * (b == "text")), calls), [oa, ob]))
-        for sch, name, oa, ob, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
-                o.oprright::int8, %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
+        fns = "o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid" + "".join(  # the planner may take these two for it
+            ", (SELECT x.oprcode::oid FROM pg_operator x WHERE x.oid = o.%s)" % k for k in ("oprcom", "oprnegate"))
+        for sch, name, oa, ob, other, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
+                o.oprright::int8, EXISTS (SELECT 1 FROM pg_proc f WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR f.oid::int8 >= %d AND
+                NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = f.oid AND e.deptype = 'e'))),
+                %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
                 WHERE calls IS NOT NULL ORDER BY 1, 2, 3, 4""" % (
-                    self._CALLS % ("o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid" + "".join(  # the planner may take these for it
-                        ", (SELECT x.oprcode::oid FROM pg_operator x WHERE x.oid = o.%s)" % k for k in ("oprcom", "oprnegate"))))):
-            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name, schema="" if on_path(sch) else sch)
+                    fns, FIRST_OID, self._CALLS % fns)):
+            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name, schema="" if other or on_path(sch) else sch)
             if name in _UNWRITTEN:  # LIKE, IN, DISTINCT, ORDER BY, CASE x WHEN use it without its symbol
                 of_type.append((h, [x for x in (oa, ob) if x]))
             else:

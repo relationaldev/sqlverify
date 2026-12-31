@@ -1837,3 +1837,98 @@ def test_a_text_that_may_change_how_numbers_are_printed_is_left_out(text: str, t
     cat.functions = [fn]
     for target in (False, True):
         assert ("extra_float_digits" in " ".join(pg_builtins.unit_reasons(cat, target=target)["f"])) is told
+
+
+# ---------------------------------------------------------------- 0.4.2: what a search_path can lead to, and the code of an extension
+
+@pytest.mark.parametrize("text,said", [
+    ("SET LOCAL search_path = app, \"Ox\"; x", {"app", "ox"}), ("set/**/search_path/* */to ox;", {"ox"}),
+    ("PERFORM set_config('search_path', 'a, ox', true)", {"a", "ox"}), ("SELECT set_config ( 'SEARCH_PATH' , 'ox', false)", {"ox"}),
+    ("UPDATE t SET schema = 1; x := 'please reset it'", set()), ("SELECT 1", set()),
+    ("SET search_path TO DEFAULT", None), ("RESET search_path", None), ("RESET ALL", None), ("DISCARD ALL", None),
+    ("SET search_path = 'ox'", None), ("SET SCHEMA 'ox'", None), ("SET SCHEMA $$ox$$", None), ('SET "search_path" = ox', None),
+    ("PERFORM set_config('search_path', p, true)", None), ("PERFORM set_config('search_path', NULL, true)", None),
+    ("EXECUTE 'SET search_path = ' || p || ';'", None), ("EXECUTE concat('set search_path = ', p, ';')", None),
+    ("EXECUTE concat($a$ set_config('search_path','$a$, p, $b$', true)$b$)", None),
+    ("UPDATE pg_settings SET setting = 'ox' WHERE name = 'search_path'", None)])
+def test_the_schemas_of_a_path_that_a_text_sets(text, said) -> None:
+    from sqlverify.sources import paths_set
+    assert paths_set(text) == said
+
+
+def _xcat(texts: dict, path: set | None, code: dict, **places: str) -> Catalog:
+    """An operator + of an extension in the schema ox, whose function is ox.plus."""
+    from sqlverify.engines.base import Hidden
+    from sqlverify.sources import WRITTEN
+    cat = _tcat(texts, plus=[("ox", "orafce" + WRITTEN)], other=[("ox", "orafce" + WRITTEN)])
+    cat.path_schemas, cat.extension_code = path, {("ox", n): t for n, t in code.items()}
+    cat.hidden = [Hidden("the operator ox.+", "select ox.plus();", symbol="+", schema="" if path is None or "ox" in path else "ox")]
+    return cat
+
+
+ACTS, ADDS = "SELECT $1 || util.log_it($1)", "SELECT $1 + interval '1 day' * $2"
+
+
+@pytest.mark.parametrize("path,code,text,called", [
+    ({"app", "public"}, ACTS, "select p + 1", True), ({"app", "ox"}, ACTS, "select p + 1", False), (None, ACTS, "select p + 1", False),
+    ({"app"}, ACTS, "select p operator(ox.+) 1", False), ({"app"}, ACTS, "select p OPERATOR ( \"ox\" /* c */ . + ) 1", False),
+    ({"app"}, ACTS, "select p operator(OX.+) 1", False), ({"app"}, ACTS, "select p - 1", True),
+    ({"app", "ox"}, ADDS, "select p + 1", True), (None, ADDS, "select p + 1", True), ({"app"}, ADDS, "select ox.plus(p, 1)", True),
+    ({"app"}, ACTS, "select ox.plus(p, 1)", False), ({"app", "ox"}, "SELECT ox.other($1)", "select p + 1", False),
+    ({"app", "ox"}, "SELECT app.moves($1)", "select p + 1", False), ({"app", "ox"}, "SELECT nextval('app.s')", "select p + 1", False),
+    ({"app", "ox"}, "BEGIN EXECUTE $1; END", "select p + 1", False), ({"app", "ox"}, "DELETE FROM app.t", "select p + 1", False)])
+def test_an_operator_of_an_extension_counts_where_a_path_leads_to_it_and_its_code_acts(path, code, text, called) -> None:
+    from sqlverify.pg_builtins import unit_reasons
+    cat = _xcat({"f": text, "moves": "select nextval('app.s')"}, path, {"plus": code})
+    got = unit_reasons(cat, target=True)["f"]
+    assert (got == []) is called, got
+    if "ox.plus(" in text:  # a source is asked for more: there the code of an extension is not taken from its text
+        assert unit_reasons(cat)["f"]
+
+
+def test_the_code_of_an_extension_that_calls_other_code_of_it_is_followed() -> None:
+    from sqlverify.pg_builtins import harmless_code, unit_reasons
+    for deep, good in ((ADDS, {("ox", "plus"), ("ox", "other")}), (ACTS, set())):
+        cat = _xcat({"f": "select 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)", "other": deep})
+        assert harmless_code(cat) == good
+    cat = _xcat({"f": "select 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)"})  # other: of another language
+    assert harmless_code(cat) == set()
+    cat = _xcat({"f": "select ox.other(1)", "g": "select p + 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)", "other": ADDS})
+    cat.extension_volatile = {("ox", "other")}  # VOLATILE: only other code of the extension may call it
+    got = unit_reasons(cat, target=True)
+    assert harmless_code(cat) == {("ox", "plus")} and got["f"] and not got["g"], got
+
+
+def test_no_question_compares_a_number_of_an_object_without_its_catalog() -> None:
+    """The number of an object is unique in its own catalog only: after pg_upgrade a type can have that of a function."""
+    seen = 0
+    for name, t in _strings_of_the_source():
+        for m in re.finditer(r"(?<![\w.])(\w+|\{0\})\.(objid|refobjid|objoid)(?!\w)", t):
+            i, deep = m.start(), 0  # back to the parenthesis that holds the SELECT, and on to its end
+            while i > 0:
+                i -= 1
+                deep += t[i] == ")"
+                if t[i] == "(":
+                    if not deep and re.match(r"\(\s*SELECT\b", t[i:]):
+                        break
+                    deep = max(deep - 1, 0)
+            j, deep = i + (t[i] == "("), 1
+            while j < len(t) and deep:
+                deep += {"(": 1, ")": -1}.get(t[j], 0)
+                j += 1
+            col = {"objid": "classid", "refobjid": "refclassid", "objoid": "classoid"}[m.group(2)]
+            assert re.search(r"(?<![\w.])%s\.%s(?!\w)" % (re.escape(m.group(1)), col), t[i:j]), (name, t[i:j])
+            seen += 1
+    assert seen > 30
+
+
+@pytest.mark.parametrize("path", [None, {"app", "public"}])
+def test_an_overload_that_citext_brings_is_taken_from_its_text_on_either_side(path) -> None:
+    """citext brings nine functions in SQL with the names of PostgreSQL's: one that somebody has rewritten is not trusted."""
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    for text, good in (("SELECT pg_catalog.regexp_replace($1::pg_catalog.text, $2, $3, 'gi')", True), ("SELECT util.log_it($1)", False)):
+        cat = _tcat({"f": "select replace(p, 'a', 'b')"}, replace=[("pg_catalog", ""), ("public", "citext" + WRITTEN)])
+        cat.path_schemas, cat.extension_code = path, {("public", "replace"): text}
+        cat.outside_routines["regexp_replace"] = [("pg_catalog", "")]
+        assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [good, good]

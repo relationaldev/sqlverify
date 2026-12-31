@@ -197,7 +197,8 @@ class Hidden:
     view: tuple = ()
     body: bool = False  # `text` is a routine's whole text (a trigger's), not an expression of the catalog
     not_read: str = ""  # why the text says nothing of what it runs
-    schema: str = ""  # of an operator that no path leads to (`PostgresEngine._paths_set`): only a text that names its schema uses it
+    # of an operator of an extension that no path leads to (`PostgresEngine._paths_set`): only a text that names its schema uses it
+    schema: str = ""
 
 
 @dataclass
@@ -231,6 +232,11 @@ class Catalog:
     # (schema, name) of such a routine -> how x.name can call it: "row" (x may be a row), "value", "" (not at all)
     outside_fields: dict = field(default_factory=dict)
     steady_routines: set = field(default_factory=set)
+    # PostgreSQL: (schema, name) of the routines of an extension with an overload in SQL or PL/pgSQL -> the texts of these; those
+    # declared VOLATILE, which only other code of an extension may call; those harmless by their texts (`pg_builtins.harmless_code`)
+    extension_code: dict = field(default_factory=dict)
+    extension_volatile: set = field(default_factory=set)
+    harmless_code: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
     hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name
     above: dict = field(default_factory=dict)  # PostgreSQL: a partition or a table that inherits -> the tables above it

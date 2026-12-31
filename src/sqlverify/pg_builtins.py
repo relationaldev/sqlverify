@@ -219,9 +219,6 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
                        "ts_rewrite pg_input_is_valid pg_input_error_info domain_in domain_recv record_in record_recv "
                        "array_in array_recv range_in range_recv multirange_in multirange_recv crosstab crosstab2 crosstab3 "
                        "crosstab4 crosstab_hash connectby xpath_table".split())
-# the overloads that citext brings, in SQL, for PostgreSQL's harmless functions of these names
-_CITEXT = frozenset("regexp_match regexp_matches regexp_replace regexp_split_to_array regexp_split_to_table replace split_part "
-                    "strpos translate".split())
 # random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
 _RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
            "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
@@ -248,13 +245,14 @@ class Resolver:
     fills `outside_routines`, `steady_routines` and `foreign_tables`). target: a PostgreSQL target, or any side whose
     calls run in a transaction that may write (see the module text)."""
 
-    def __init__(self, cat: Any, target: bool = False):
+    def __init__(self, cat: Any, target: bool = False, proven: Any = None):
         self.target = target
         self.read = {s.lower() for s in (cat.schemas or [])}
         self.app = {f.name.lower() for f in cat.functions}
         self.known = getattr(cat, "outside_routines", None) is not None
         self.outside: dict[str, list[tuple[str, str]]] = getattr(cat, "outside_routines", None) or {}
-        self.steady: set = getattr(cat, "steady_routines", None) or set()
+        self.good = harmless_code(cat) if proven is None else proven
+        self.steady: set = (getattr(cat, "steady_routines", None) or set()) | (self.good if target else set())
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
         self.cat = cat
         self._all_paths: list[str] | None = None
@@ -337,7 +335,7 @@ class Resolver:
     def _beside(self, name: str) -> list[tuple[str, str]]:
         """The routines of this name that no one read and that an unqualified call may reach."""
         return [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1] or
-                x[1].endswith(WRITTEN) and (self.may is None or x[0] in self.may) and not (x[1] == "citext" + WRITTEN and name in _CITEXT)]
+                x[1].endswith(WRITTEN) and (self.may is None or x[0] in self.may) and (x[0], name) not in self.good]
 
     def _as_field(self, name: str, row: bool) -> bool:
         """Whether x.name can be the call of a routine not read; row: x is a row for sure."""
@@ -515,16 +513,22 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             views[k[1]] = views.get(k[1], "") + "\n" + (getattr(v, "text", "") or "")
     stored = {"stored %s.%s" % k: k for k, v in cat.views.items() if getattr(v, "kind", "") == "materialized view"}
     hidden = {"%d %s" % (i, h.what): h for i, h in enumerate(getattr(cat, "hidden", None) or [])}
-    if not views and not hidden and not stored:
+    code = {"code %s.%s" % k: k for k in getattr(cat, "extension_code", None) or {}}
+    if not views and not hidden and not stored and not code:
         cat.runs_when_read = ({}, [], {})
         return cat.runs_when_read
     units = Units(cat, "postgres")
-    res = Resolver(cat, target=True)
+    # a text that calls code of an extension reaches the text of it (`called`)
+    res, within = (Resolver(cat, target=True, proven=set(code.values()) - x) for x in (cat.extension_volatile, set()))
     for h in hidden.values():
         if h.view and h.view[0] in ("pg_catalog", *res._paths()):
             h.names.add(h.view[1])
     texts = {**{"view " + n: t for n, t in views.items()}, **{n: h.text for n, h in hidden.items()},
-             **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts}
+             **{n: getattr(cat.views[k], "text", "") or "" for n, k in stored.items()}, **units.texts,
+             **{n: cat.extension_code[k] for n, k in code.items()}}
+    code_of: dict[str, list[str]] = {}
+    for n, k in code.items():
+        code_of.setdefault(k[1], []).append(n)
     shown = {n: h.what for n, h in hidden.items()}
     calls: dict[str, list[str]] = {}
     reached = {m: h for m, h in hidden.items() if h.when != "write"}
@@ -544,7 +548,9 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             places = [m for w in sorted(named & set(by_name)) for m in by_name[w]] + [
                 m for m in by_sign if _reaches(hidden[m], named, signs)] + (by_routine.get(n, []) if n in units.texts else [])
             calls[n] = units.calls(t, n) + ["view " + w for w in sorted(named & set(views))] + [
-                m for m in dict.fromkeys(places) if m != n]
+                m for m in dict.fromkeys(places) if m != n] + [
+                m for w in sorted(named & set(code_of)) for m in code_of[w] if m != n and (
+                    res.may is None or code[m][0] in res.may or code[m][0] in named)]
         return calls[n]
     own: dict[str, list[str]] = {}
 
@@ -559,8 +565,8 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
                 unread = "its text could not be read: " + NOT_READ
             writes = ["%s (%s), and what that fires is not followed: %s" % (_WRITES, x, NOT_READ) for x in by_text if x in (
                 "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "DDL")]
-            own[n] = sorted({x for x in by_text + writes + res.called(t, units.paths.get(n)) + [unread]
-                             if _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
+            own[n] = sorted({x for x in by_text + writes + (within if n in code else res).called(t, units.paths.get(n)) + [unread]
+                             if n in code and x or _STAYS.search(x)}, key=lambda x: (x == "a sequence", x))
         return own[n]
 
     def reasons(start: str, sequences: bool = True) -> list[str]:
@@ -591,12 +597,18 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             places.append((h, shortened("; ".join(rs), 300)))
     refreshed = {k: shortened("; ".join(rs), 300) for n, k in stored.items() for rs in [reasons(n)] if rs}
     cat.runs_when_read = (out, places, refreshed)
+    cat.harmless_code = {k for n, k in code.items() if k not in cat.extension_volatile and not reasons(n)}
     return cat.runs_when_read
 
 
 def views_that_run(cat: Any) -> dict[str, str]:
     """The views (lower-case name) whose reading runs code that must not run, with the reason (`_runs`)."""
     return _runs(cat)[0]
+
+
+def harmless_code(cat: Any) -> set[tuple]:
+    """The routines (schema, name) of an extension that are written in SQL or PL/pgSQL and harmless by their texts (`_runs`)."""
+    return cat.harmless_code if getattr(cat, "extension_code", None) and _runs(cat) else set()
 
 
 def stored_that_run(cat: Any) -> dict[tuple, str]:
