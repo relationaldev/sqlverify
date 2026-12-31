@@ -378,6 +378,13 @@ run it against a server with `standard_conforming_strings` off.
   that such a trigger writes is not compared either: with the trigger missing on the target the routine is `NO DIFFERENCE
   IN n CALLS` (the trigger itself is `ONE SIDE ONLY`, so a run over all objects is not clean), and from 14 to 17 a right
   port of the routine is `DIFFERENT EFFECTS`. Before a run on such a server look for them: `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgparentid <> 0`.
+- **Added 2026-12-31, safety: a function of PostgreSQL's own that a superuser has changed is taken for the original.** After
+  `CREATE OR REPLACE FUNCTION pg_catalog.repeat(text, integer DEFAULT own.f())` a routine that says `repeat('a')` runs
+  `own.f()`. The tool called such a routine, also without `--compare-effects`: a file was written on both servers, and
+  the run was "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 14 and 18). Before a run look for
+  functions of PostgreSQL's own that lean on yours: `SELECT DISTINCT objid::regprocedure FROM pg_depend WHERE classid =
+  'pg_proc'::regclass AND objid < 16384 AND refobjid >= 16384`. A changed body without such a dependency is not found by
+  this query.
 - **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
   followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
   `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
