@@ -856,3 +856,39 @@ def test_copy_rows_stops_before_a_table_that_inherits(pg, other, tmp_path, capsy
     other.run("DROP TABLE sqlverify_t.heir")
     _cli(tmp_path, source, other.url, "--copy-rows")
     assert other.run("SELECT count(*) FROM sqlverify_t.t").rows == [[2]]
+
+
+TRAPS = ([("OPERATOR", "=", x) for x in ("oid, regclass", "oid, integer", '"char", text', "text, name", "regclass, oid", "smallint, integer[]")] +
+         [("OPERATOR", "||", x) for x in ("name, text", "text, name", "text, integer", 'text, "char"')] +
+         [("FUNCTION", n, x) for n, x in (("lower", "name"), ("count", "oid"), ("format", "text, name"), ("max", "oid"), ("min", "name"),
+                                          ("hashtextextended", "text, integer"), ("format_type", "oid, smallint"), ("string_agg", "name, text"),
+                                          ("array_to_string", "name[], text"), ("quote_ident", "name"), ("pg_get_expr", "pg_node_tree, regclass"))])
+
+
+@pytest.mark.parametrize("extra", [[], ["--compare-effects"], ["--compare-effects", "--copy-rows"]])
+def test_the_tools_own_statements_use_no_operator_or_function_of_the_application(pg, other, tmp_path, capsys, extra):
+    """Each of these fits the types of the catalogs better than PostgreSQL's own does; each one raises an error."""
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a text CHECK (a <> 'q'))", "INSERT INTO sqlverify_t.t VALUES (1, 'x'), (2, NULL)",
+                   "CREATE VIEW sqlverify_t.v AS SELECT id, a FROM sqlverify_t.t", "CREATE FUNCTION sqlverify_t.f(k int) RETURNS int LANGUAGE sql AS "
+                   "'SELECT k OPERATOR(pg_catalog.+) 1'", _FN % ("w(k int) RETURNS int", "UPDATE sqlverify_t.t SET a = 'z' WHERE id "
+                                                                "OPERATOR(pg_catalog.=) k; RETURN k;"),
+                   _FN % ("tf() RETURNS trigger", "NEW.a := 'n'; RETURN NEW;"),
+                   "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tf()"]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+        for i, (what, name, args) in enumerate(TRAPS):
+            fn = name if what == "FUNCTION" else "trap%d" % i
+            back = "boolean" if name == "=" else "text"
+            r = eng.run("CREATE FUNCTION sqlverify_t.%s(%s) RETURNS %s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP %s %s'; END $$" % (
+                fn, args, back, name, args.replace('"', "")))
+            assert r.ok, r.error
+            if what == "OPERATOR":
+                r = eng.run("CREATE OPERATOR sqlverify_t.%s (LEFTARG = %s, RIGHTARG = %s, FUNCTION = sqlverify_t.%s)" % (name, *args.split(", "), fn))
+                assert r.ok, r.error
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
+    said = capsys.readouterr()
+    names = {o["name"] for o in res["objects"]}
+    assert code == 0 and {"v", "f"} <= names and ({"w", "t:insert"} <= names) is bool(extra), (names, res["left_out"])
+    own = json.dumps([res["rows"], [x for x in res["left_out"]], res.get("notes")]) + said.err
+    assert "SVTRAP" not in own, own
