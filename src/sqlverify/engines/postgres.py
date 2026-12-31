@@ -17,7 +17,7 @@ from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
 from ..pg_builtins import _RUNS_TEXT
-from ..sources import ADDED, NOT_READ, QUALIFIED, WRITTEN, _PG_IDENT, _search_path, clean, path_unknown
+from ..sources import ADDED, NOT_READ, QUALIFIED, WRITTEN, _PG_IDENT, _search_path, clean, path_unknown, paths_set
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -800,6 +800,11 @@ class PostgresEngine(Engine):
 
         def used(cls: str, oid: str) -> str:
             return self._CALLS % (self._USED % (cls, oid, cls, oid))
+        cat.role_schemas = {n for n, in rows("SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname")}
+        cat.path_schemas = self._paths_set(cat, rows)
+
+        def on_path(sch: str) -> bool:
+            return cat.path_schemas is None or sch.lower() in cat.path_schemas or sch.startswith("pg_temp")
         out: list[Hidden] = []
         of_type: list[tuple[Hidden, list[int]]] = []  # what a value of a type runs, and the types
         for sch, name, oid, text, calls in rows("""SELECT n.nspname, t.typname, t.oid::int8,
@@ -821,8 +826,9 @@ class PostgresEngine(Engine):
         for sch, name, oa, ob, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
                 o.oprright::int8, %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
                 WHERE calls IS NOT NULL ORDER BY 1, 2, 3, 4""" % (
-                    self._CALLS % "o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid")):
-            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name)
+                    self._CALLS % ("o.oprcode::oid, o.oprrest::oid, o.oprjoin::oid" + "".join(  # the planner may take these for it
+                        ", (SELECT x.oprcode::oid FROM pg_operator x WHERE x.oid = o.%s)" % k for k in ("oprcom", "oprnegate"))))):
+            h = Hidden("the operator %s.%s" % (sch, name), calls, symbol=name, schema="" if on_path(sch) else sch)
             if name in _UNWRITTEN:  # LIKE, IN, DISTINCT, ORDER BY, CASE x WHEN use it without its symbol
                 of_type.append((h, [x for x in (oa, ob) if x]))
             else:
@@ -837,8 +843,6 @@ class PostgresEngine(Engine):
             of_type.append((Hidden("the range type %s" % typ, calls), [oid]))
         cat.schemas_by_case = {n for n, in rows("SELECT pg_catalog.lower(n.nspname) FROM pg_namespace n GROUP BY 1 HAVING "
                                                "pg_catalog.count(*) > 1 AND pg_catalog.bool_or(n.nspname IN %s)" % sin)}
-        cat.role_schemas = {n for n, in rows("SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname")}
-        cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
         cat.by_case = {n: a if a == b else "" for n, a, b in rows("""SELECT pg_catalog.lower(c.relname), pg_catalog.min(c.relname::text)
             FILTER (WHERE n.nspname IN %s), pg_catalog.max(c.relname::text) FILTER (WHERE n.nspname IN %s) FROM pg_class c JOIN
             pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING
@@ -945,6 +949,23 @@ class PostgresEngine(Engine):
             elif _above(key, up) - {key}:
                 out.append(Hidden("the trigger " + where, src or "", tables=_above(key, up) - {key}, when="write", body=True))
         cat.hidden = out
+
+    def _paths_set(self, cat: Catalog, rows: Any) -> set | None:
+        """The schemas in which an operator or a function written without one may be found while any text runs that is
+        not refused: those read, public, the session's path, and every path that a routine has or sets. A routine that
+        belongs to an extension is compiled or is not read, but for the function of a trigger."""
+        with self.application_path():
+            cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
+        out = {"pg_catalog", "public", *cat.session_path, *(s.lower() for s in [*cat.schemas, *cat.role_schemas])}
+        for conf, src in rows("""SELECT p.proconfig, p.prosrc FROM pg_proc p WHERE p.oid::int8 >= %d AND p.prolang NOT IN (12, 13)
+                AND (p.proconfig IS NOT NULL OR p.prosrc ~* 'search_path|schema|reset|discard') AND (p.prorettype =
+                'trigger'::regtype OR NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND
+                e.objid = p.oid AND e.deptype = 'e'))""" % FIRST_OID):
+            said = paths_set(src)
+            if said is None:
+                return None
+            out |= said | set(_search_path(Function("", "", [], "", "", config=conf or [])) or [])
+        return out
 
     def _reached_by_type(self, of_type: list, rows: Any) -> None:
         """Where a value of a type may stand without the type's name: the names of the types, tables and views that hold

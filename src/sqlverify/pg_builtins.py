@@ -258,6 +258,7 @@ class Resolver:
         self.foreign: dict[str, str] = getattr(cat, "foreign_tables", None) or {}
         self.cat = cat
         self._all_paths: list[str] | None = None
+        self.may: set | None = getattr(cat, "path_schemas", None)  # where a name without a schema may be found; None: anywhere
 
     def reasons(self, text: str, path: list | None = None) -> list[str]:
         """Why a text must not be called, each once: by what it calls, and by what runs without a call by its name
@@ -336,7 +337,7 @@ class Resolver:
     def _beside(self, name: str) -> list[tuple[str, str]]:
         """The routines of this name that no one read and that an unqualified call may reach."""
         return [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1] or
-                x[1].endswith(WRITTEN) and not (x[1] == "citext" + WRITTEN and name in _CITEXT)]
+                x[1].endswith(WRITTEN) and (self.may is None or x[0] in self.may) and not (x[1] == "citext" + WRITTEN and name in _CITEXT)]
 
     def _as_field(self, name: str, row: bool) -> bool:
         """Whether x.name can be the call of a routine not read; row: x is a row for sure."""
@@ -496,7 +497,8 @@ def _names_and_signs(text: str) -> tuple[set[str], list[str]]:
 def _reaches(h: Any, named: set[str], signs: list[str]) -> bool:
     """Whether a text of these names and signs may reach a place that runs code without a call by its name
     (`base.Hidden`)."""
-    return h.when != "write" and (h.always or bool(h.names & named) or bool(h.symbol) and any(h.symbol in x for x in signs))
+    return h.when != "write" and (h.always or bool(h.names & named) or bool(h.symbol) and any(h.symbol in x for x in signs) and (
+        not h.schema or bool({h.schema, h.schema.lower()} & named)))
 
 
 def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, str]]:
@@ -540,7 +542,7 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
             t = texts[n]
             named, signs = _names_and_signs(t)
             places = [m for w in sorted(named & set(by_name)) for m in by_name[w]] + [
-                m for m in by_sign if _reaches(hidden[m], set(), signs)] + (by_routine.get(n, []) if n in units.texts else [])
+                m for m in by_sign if _reaches(hidden[m], named, signs)] + (by_routine.get(n, []) if n in units.texts else [])
             calls[n] = units.calls(t, n) + ["view " + w for w in sorted(named & set(views))] + [
                 m for m in dict.fromkeys(places) if m != n]
         return calls[n]

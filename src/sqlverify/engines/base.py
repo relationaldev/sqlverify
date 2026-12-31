@@ -197,6 +197,7 @@ class Hidden:
     view: tuple = ()
     body: bool = False  # `text` is a routine's whole text (a trigger's), not an expression of the catalog
     not_read: str = ""  # why the text says nothing of what it runs
+    schema: str = ""  # of an operator that no path leads to (`PostgresEngine._paths_set`): only a text that names its schema uses it
 
 
 @dataclass
@@ -223,6 +224,8 @@ class Catalog:
     schemas_by_case: set = field(default_factory=set)  # PostgreSQL: names, lower case, that two schemas have, one of them read
     role_schemas: set = field(default_factory=set)  # PostgreSQL: the schemas that have the name of a role
     session_path: list = field(default_factory=list)  # PostgreSQL: the schemas of the session's search_path, as the server says
+    # PostgreSQL: the schemas, lower case, that a search_path in force while a text runs may name (`PostgresEngine._paths_set`); None: any
+    path_schemas: set | None = None
     # PostgreSQL: names of tables and views, lower case, that two hold but for upper and lower case -> the one read, '' if both are
     by_case: dict = field(default_factory=dict)
     # (schema, name) of such a routine -> how x.name can call it: "row" (x may be a row), "value", "" (not at all)

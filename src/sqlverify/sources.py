@@ -352,6 +352,18 @@ def sets_path(text: str) -> bool:
     return bool(_PATH_SET.search(strip_comments(text or "", "postgres")))
 
 
+def paths_set(text: str) -> set[str] | None:
+    """The schemas, lower case, of every search_path that a PostgreSQL text sets; None where one is not written as plain
+    names, or where the text gives a setting back to its default, which may be any path."""
+    raw, c = strip_comments(text or "", "postgres"), clean(text or "", "postgres")
+    if re.search(r"(?i)(?<![\w$])(?:(?:reset|discard)\s+(?:all|role|session)(?![\w$])|set\s+(?:(?:local|session)\s+)?schema(?![\w$])(?!\s*[=.,]))", raw):
+        return None
+    said = re.findall(r"(?<![\w$.])set\s+(?:(?:local|session)\s+)?search_path\s*(?:=|to(?![\w$]))([\w$\"\s,]+)(?:;|$)", c) + re.findall(
+        r"(?i)(?<![\w$])set_config\s*\(\s*'search_path'\s*,\s*'([\w\", ]+)'\s*,", raw)
+    names = {(q or w).lower() for x in said for q, w in _PATH_NAMES.findall(x)}
+    return names if len(said) == len(re.findall("(?i)search_path", raw)) and "default" not in names else None
+
+
 def path_unknown(fn: object, read: Iterable[str], users: Iterable[str] = ()) -> str:
     """Why the search_path that a PostgreSQL routine has or sets is not followed, or ''. users: the schemas that have the
     name of a role: "$user" is that of the role the call runs as, which SECURITY DEFINER changes."""
