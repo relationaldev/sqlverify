@@ -2,14 +2,15 @@
 
 [![tests](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml/badge.svg)](https://github.com/relationaldev/sqlverify/actions/workflows/tests.yml)
 
-> **Security notice (2026-12-28): update to 0.4.1.** Versions up to 0.4.0 can call functions that write and commit on
-> a database they were told only to read. The gravest case is an Oracle source read by an account that does not own the
-> application: a helper whose text that account may not see was taken for one that does nothing. They can also print or
-> store a password that was typed in the wrong place, and call a run clean that compared nothing. 0.4.1 repairs these.
-> Which code writes is told from its text, and that can miss. So 0.4.1 reads the catalogs only, and compares nothing,
-> until you state with `--source-is-a-copy` and `--target-is-a-copy` that both databases are copies. Never state it of
-> production, and read the list of objects left out before you rely on "Clean for sign-off". The notice and the full list, with what to do
-> meanwhile: [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
+> **Security notice (2026-12-31): update to 0.4.2.** Versions up to 0.4.1 can call code that acts outside the database or
+> that no rollback takes back, on both copies, where the database holds something unusual (an own cast of an array, an
+> own operator in an Oracle trigger, a view log with a trigger, a rule that writes), and can call a run clean that is not.
+> Versions up to 0.4.0 do more harm: they can write and commit on a database they were told only to read, and print or
+> store a password typed in the wrong place. Which code writes is told from its text, and that can miss. So the tool reads the
+> catalogs only, and compares nothing, until you state with `--source-is-a-copy` and `--target-is-a-copy` that both
+> databases are copies. Never state it of production, and read the list of objects left out before you rely on "Clean
+> for sign-off". The notice and the full list, with what to do meanwhile:
+> [`docs/KNOWN_ISSUES.md`](https://github.com/relationaldev/sqlverify/blob/main/docs/KNOWN_ISSUES.md).
 
 When an application moves from one database engine to another, its views and stored functions are rewritten, by
 hand or by a conversion tool, and are then trusted because they compile and the screens look right. They can still
@@ -90,7 +91,7 @@ pip install "sqlverify[postgres,oracle,mssql]"
 sqlverify --version
 ```
 
-The last line prints `sqlverify 0.4.1`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
+The last line prints `sqlverify 0.4.2`. The virtual environment is made in `~/sqlverify-venv`. In the brackets, name
 only the drivers you need: `[postgres,mssql]` is enough for the quickstart below, `[postgres,oracle]` for the two
 examples, and `db2` adds ibm_db. In a new shell, activate the environment again with
 `. ~/sqlverify-venv/bin/activate`.
@@ -288,7 +289,7 @@ object one verdict:
 | `SHAPE` | both ran, and the number of rows, the number of columns, the column names, or a column type that cannot hold the same value (a number against a text) differ |
 | `ERROR ON ONE SIDE` | one side raised an error where the other returned a result: a view read, or, for a function, a procedure or a trigger's statement, at least one call or statement that failed on one side only while none differed otherwise. A call after which one server closed the connection twice (the second time in a new session) counts as an error on that side |
 | `UNDEFINED ON THIS DATA` | one side's own result changed when run again, or when run with another plan, on the same rows (the clock, a random value, an order the text leaves open). For a view, the columns that changed are set aside and named, and the other columns agree; when they do not, the view is `DIFFERENT` (or `SHAPE`) instead, with the set-aside columns named |
-| `CANNOT TELL` | nothing to compare, with the reason: both sides failed (for a routine: every call failed on both sides, and the reason gives the commonest error of each side), the calls or the read ran out of time, neither side returned a row, no call could be made (every argument tuple holds a value that does not fit a parameter), both sides returned more than 100000 rows, the source's result is longer than its SQL returns, or (a trigger's table) the table has no row. Neither a difference nor an agreement |
+| `CANNOT TELL` | nothing to compare, with the reason: both sides failed (for a routine: every call failed on both sides, and the reason gives the commonest error of each side; for a trigger's table and event: every statement failed on both sides, and the run is not clean for sign-off, except for a partition whose triggers are the server's copies of those that its parent table compares), the calls or the read ran out of time, neither side returned a row, no call could be made (every argument tuple holds a value that does not fit a parameter), both sides returned more than 100000 rows, the source's result is longer than its SQL returns, or (a trigger's table) the table has no row. Neither a difference nor an agreement |
 | `NO DIFFERENCE IN n STATEMENTS` | a table and an event (insert, update or delete) compared by its triggers (only with `--compare-effects`): no difference was found in the n statements run on both sides (the same rows changed, in that table and in every table the triggers write, and the same errors). The triggers are not shown to do the same: other rows and values may still differ |
 | `ONE SIDE ONLY` | a table and an event whose triggers exist on one side only (none of the other side fires on the event; only with `--compare-effects`): a difference by itself, whatever the statements showed, which the entry also gives |
 | `NO ERROR ON ONE SIDE IN n CALLS` | such a routine whose calls showed nothing but whether they raised an error: no call changed a row or handed back a value or rows, on either side, so only errors were compared, and none was raised on one side only. Weaker than `NO DIFFERENCE IN n CALLS`: what the routine does otherwise was not observed (the package variables it sets, named in its reason, are not compared). Counted with the objects with no difference found |
@@ -380,7 +381,11 @@ Engines: Oracle, SQL Server and PostgreSQL, as source or target, and Db2 as a so
   the account needs `GRANT DEBUG ANY PROCEDURE ON SCHEMA app TO account` (Oracle Database 23ai and later; before that
   the system privilege `DEBUG ANY PROCEDURE`, which holds for every schema). An account with `DEBUG` on single
   packages and types needs `GRANT READ ON SYS.DBA_OBJECTS TO account` besides: Oracle does not show it what their
-  bodies use.
+  bodies use. With `--compare-effects` an account with `DEBUG ANY PROCEDURE` needs it too where a trigger's SQL calls a
+  function (Oracle does not say whether the name is an operator of the application), and `GRANT READ` on
+  `SYS.DBA_TRIGGERS` and `SYS.DBA_IND_EXPRESSIONS` where a table carries a materialized view log (on
+  `SYS.DBA_MVIEW_LOGS` when it cannot see the log), and on `SYS.DBA_SOURCE_AE` where the database has more than one
+  edition: without them the routines that write these tables are left out.
 - With `--compare-effects` it writes on both sides, inside transactions it rolls back. Every call is rolled back and guarded, but a sequence moves for good, and a routine whose text the rules misread
   could do what a rollback does not undo (see Known limits).
 - A change of type whose values agree (Oracle `NUMBER` against PostgreSQL `integer`) is a note, not a verdict.
@@ -431,7 +436,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--source URL`, `--target URL` | the two databases (both required); a PostgreSQL source with a PostgreSQL target is an upgrade comparison (Upgrades: PostgreSQL to PostgreSQL, below) |
 | `--source-is-a-copy`, `--target-is-a-copy` | state that the source, and that the target, is a copy: a server that may be changed or lost, cut off from mail, database links, jobs and other systems, never production. Without both, only the catalogs are read, nothing is compared, and the exit code is 2 (Two copies, or the catalogs only, below) |
 | `--out DIR` | where `report.md` and `report.json` are written (required; made if missing) |
-| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); needs the two statements that both sides are copies; stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS` |
+| `--copy-rows` | first empty the target's tables and copy every table's rows from the source (PostgreSQL target only); needs the two statements that both sides are copies; stops before it changes anything when a table to be copied has a trigger set to `ENABLE ALWAYS`, or when another table inherits from one that is to be copied |
 | `--objects views,functions` | what to compare: `views`, `functions`, `procedures`, `triggers` (default views and functions; with `--compare-effects` also procedures and triggers, which need it) |
 | `--only REGEX`, `--exclude REGEX` | choose objects by name (repeatable) |
 | `--call-timeout 30`, `--statement-timeout 120` | seconds per call (of a function, procedure or trigger statement) and per view read; a routine 3 of whose calls reach the call timeout gets no further call (When calls keep running out of time, below); on a PostgreSQL side, source or target, with any other engine, `--statement-timeout` is also the session's `statement_timeout` |
@@ -448,7 +453,7 @@ quotes, as above: zsh would otherwise read the `?` as a file pattern.
 | `--effects-max-rows 100000` | with `--compare-effects`: a table of more than this many rows is not read before and after each call, and every routine that can write it is left out, with the reason |
 | `--source-password-env`, `--target-password-env` | other environment variable names for the passwords |
 | `--verbose`, `-v` | log messages at level INFO on standard error |
-| `--version` | prints `sqlverify 0.4.1` and stops |
+| `--version` | prints `sqlverify 0.4.2` and stops |
 
 The options of the model mode are listed in Model mode below.
 
@@ -548,7 +553,9 @@ Then each parameter is given, in turn, these values:
   a constant whose declared value is one literal (a text, a number, or a `DATE` or `TIMESTAMP` literal; not an
   expression) of the function's own package, named unqualified, or of any package read, named `PACKAGE.NAME`, is read
   as that literal. `IF p_direction IN (g_dir_west, g_dir_south)` gives the constants' values as `IN ('W', 'S')` would.
-  The same bounds apply as to literals (at most 12 values a parameter, at most 6 pieces of text a function);
+  The same bounds apply as to literals (at most 12 values a parameter, at most 6 pieces of text a function). The
+  constants that a parameter is compared with beyond these 12 are tried after all other calls (The limits of one
+  routine);
 - NULL;
 - by its type: a number 1, 0, -1, 0.5, 1000000, 2147483647 and 123.4567890123456789012345678 (and 999999937 for a
   name ending in "id"); a text an empty string, a single blank, its first value followed by three blanks, a string
@@ -969,7 +976,8 @@ argument that could be a table's LOB, or acts outside the call (files, the netwo
 the call, other sessions, the session's visible settings). When a package mixes such routines with harmless ones,
 only the harmless routines are listed: `DBMS_LOB.WRITE`, `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM` and
 `CONVERTTOCLOB` are not, because the LOB they write into can be a table's; `DBMS_CRYPTO.ENCRYPT` and `DECRYPT` are
-not, because their procedure forms write into a LOB argument; `DBMS_APPLICATION_INFO.SET_MODULE` is not, because it
+not, because their procedure forms write into a LOB argument (for the same reason a call `j.TO_CLOB(c)` or
+`j.GET_CLOB(key, c)` of Oracle's JSON types is read like one of `DBMS_LOB.WRITE`); `DBMS_APPLICATION_INFO.SET_MODULE` is not, because it
 changes what other sessions see. A name of a package on the list that is not one of its routines (a constant such as
 `DBMS_LOB.LOBMAXSIZE`, a type, an exception), as Oracle's catalog lists the package's routines, is no call. When the
 catalog of Oracle-supplied code cannot be read, the names of Oracle's packages (`DBMS_`, `UTL_`, `OWA_`, `CTX_`,
@@ -1131,7 +1139,8 @@ reason, when the tool finds that anything it reaches (`writes.forbidden`):
   `UTL_FILE`, `UTL_HTTP`, `UTL_SMTP`, `UTL_MAIL`, `DBMS_AQ`, `DBMS_PIPE` and every routine not on the list of
   Oracle-supplied code, with one addition for this comparison only: the writing routines of `DBMS_LOB`, `WRITE`,
   `WRITEAPPEND`, `APPEND`, `COPY`, `ERASE`, `TRIM`, `CONVERTTOCLOB`, `CONVERTTOBLOB`, `OPEN`, `CLOSE`, which change a LOB
-  only through the transaction, `writes.EFFECTS_ALLOWED`); on PostgreSQL `dblink`, the server's files, session-level
+  only through the transaction, `writes.EFFECTS_ALLOWED`, and only on a CLOB or BLOB variable of the routine that
+  `CREATETEMPORARY`, texts or `||` alone fill: any other LOB can be a table's); on PostgreSQL `dblink`, the server's files, session-level
   advisory locks, actions on other sessions, and `COPY` to or from a file or a program.
 
 A routine is also left out, with the reason, when it writes a name the catalog cannot place as a table of the
@@ -1220,6 +1229,7 @@ its own label says which value it writes and where that value comes from.
 |---|---|
 | calls of a function compared by its values | at least 40 where its parameters allow (one without parameters gets one), at most 240, plus at most 60 from each of the five derived sources (`functions.MAX_PER_SOURCE_FUNCTION`) and at most 12 unusual values (`unusual.MAX_UNUSUAL`): at most 552 (How functions are called); on a PostgreSQL source at most 6 arrays and 12 enum labels on top (Unusual values) |
 | calls of a routine compared by its effects | at most 40 from the data and the fixed values, in turns (`effects.MAX_EFFECT_CALLS`), plus at most 12 from each of the five derived sources (`functions.MAX_PER_SOURCE`) (at most 100, `effects.MAX_ROUTINE_CALLS`), and at most 12 unusual values on top (`unusual.MAX_UNUSUAL`): at most 112 (`effects.MAX_ROUTINE_CALLS_ALL`), each made twice on each side; on a PostgreSQL source at most 6 arrays and 12 enum labels on top (Unusual values) |
+| constants beyond 12 that the texts compare a parameter with | tried on top, after all other calls and the same ones on both sides: at most 240 calls (`functions.MAX_CONSTANT_CALLS`), and no more once one side has spent 2.5 seconds on their first calls (`functions.CONSTANT_SECONDS`; each is made twice). Constants left are named in the report with their number, and the run is not clean for sign-off |
 | statements of a trigger's table and event | at most 80 (`triggers.MAX_STATEMENTS`), plus at most 12 at the declared sizes of character columns and 2 numbers at the edges: at most 94 |
 | runs of each call or statement | two on each side; the second pass starts more than a second after the first always for a routine compared by its effects and a trigger's statement, and for a function only when its texts reach a clock |
 | time limit of one call or statement | `--call-timeout`, 30 seconds by default (for a routine that returns rows, held by the wall clock over all its fetches) |
@@ -1581,11 +1591,13 @@ dynamic SQL or is not read, every function and view that may reach it is left ou
 code through the check of the type app.order_no: calls util.log_it, code of a schema that is not read: what it does is
 unknown`. A function or view may reach a type when it names the type, or a table, a view or a routine that holds it; an
 operator when its sign stands in the text. Name the schema of your helpers in the URL to have their code read. With
-`--compare-effects` a table is not written when one of its defaults, checks, indexes, rules, column types or trigger
+`--compare-effects` a table is not written when a rule of it writes, or when one of its defaults, checks, indexes, rules, column types or trigger
 conditions leads to such code, or a trigger function of it is not written in PL/pgSQL; `--copy-rows` does not copy into it, and a table with such a
 row policy is not read. A routine that runs a query given to it as text (`query_to_xml`, `ts_stat`, `crosstab`) or that
 reads a view or a type named in a text (`table_to_xml`, `pg_input_is_valid`) is not called. An ordinary domain, operator
-or default changes nothing.
+or default changes nothing. Where an object of PostgreSQL's own was changed or runs code of somebody else (a replaced
+function, a check or a default set on a type of `information_schema`, an own operator made the negator of one of
+PostgreSQL's), any query may run that code: the run ends before anything is read or called, with exit code 2 and the names.
 
 Which application routines a text calls (`sources.Units`) is read where a routine's name stands in call position:
 followed by `(` and not a word of the grammar there. `DELETE FROM t`, `CREATE TABLE`, `INSERT INTO t (...)`, `UPDATE

@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.4.2 (2026-12-31): safety repairs
+
+This release repairs cases in which 0.4.1 called code that acts outside the database, or that no rollback takes
+back, and cases in which it called a run clean without ground. Each repair closes: what the tool cannot follow is left out
+with the reason, so a run may leave out more than with 0.4.1. No option is new, and the exit codes mean what they meant. The
+cases are described in `docs/KNOWN_ISSUES.md`.
+
+### Fixed: PostgreSQL, code that was called without being read
+
+- `TREAT(x AS name)` is read as a call of the function `name`.
+- A routine whose `search_path` names a schema that differs only by capitals from one that is read is left out.
+- PostgreSQL 14: the triggers of a partition that come from its partitioned table are read and compared, as on 15 and
+  later. A run on 14 has entries for partitions that it did not have before.
+- When PostgreSQL's own functions, operators, types or relations were changed, or run code of somebody else, the run ends
+  before anything is read or called: exit code 2, with the names. A default set on a type of PostgreSQL's own (`ALTER
+  DOMAIN information_schema.character_data SET DEFAULT ...`) counts.
+- An own cast from or to an array, a range or a multirange of a type is followed like one of the type.
+- An own cast from the row type of a partition is followed when a routine writes to the parent table.
+- With `--compare-effects`: a routine that updates or deletes through a view whose `INSTEAD OF` trigger is not for that event
+  is left out. The same on Oracle.
+- With `--compare-effects`: a routine whose `search_path` leads to a table of the same name in another schema is left out.
+- With `--compare-effects`: a table with a rule that writes is not written. The ways through a foreign key to a partition or
+  to a table that inherits, and through the trigger of a partition, are followed.
+- An own function and an own operator class in a partition key are followed, for the table and for its partitions.
+- Calls that were not seen: functions named `hash`, `list` or `range`, a function in `ON` behind a column named `index`, a
+  function written as a field, an own overload of a built-in on the routine's own path, code in an index or in `CREATE
+  STATISTICS` that runs while a query is planned, `TRUNCATE"t"`, a dollar quote with an emoji in its tag.
+- What uses the name of a table or view that another one has but for upper and lower case is left out.
+- `--copy-rows` stops before it changes anything when another table inherits from one that is to be copied.
+- With `standard_conforming_strings` off, a text value can no longer end a statement of the tool.
+
+### Fixed: Oracle, code that was called without being read
+
+- With `--compare-effects`: a trigger that uses an operator of the application is left out, or, where the account cannot see
+  what a name in its SQL is, left out with the grant that shows it (`READ ON SYS.DBA_OBJECTS`).
+- With `--compare-effects`: a table is not written when a trigger or an index on a function hangs on a table that the server
+  writes with it (a materialized view log, a view refreshed on statement, the tables of a vector index, a child
+  partitioned by reference, the journal of a `RESERVABLE` column, the table of deleted rows of `ADD_AUTO_CDR`), when a
+  crossedition trigger of another edition fires with it, or when the account cannot see whether one does.
+- The tool's own statements name `SYS.` in front of Oracle's packages, so a package of the application with the same name
+  no longer runs.
+- A routine that changes a LOB it is handed is left out unless the LOB is a variable of its own: the change of a table's
+  CLOB through `DBMS_LOB` or a JSON type (`j.TO_CLOB(c)`) was not seen, and a port that forgot it was reported as the same.
+- A name with a dollar that begins like a word of SQL is a name: `OPEN c FOR select$x` is dynamic SQL, and `INSERT ALL INTO a
+  (x$select) ... INTO t` writes `t` too.
+- A text that holds an `oradb` address, by which an XPath or XQuery reads a table or a view, is left out.
+
+### Fixed: a run called clean without ground
+
+- With `--compare-effects`: a table and event whose statements all failed on both sides is `CANNOT TELL`, and the run is not
+  clean for sign-off. A partition whose triggers are the server's copies of those that its parent table compares does not
+  count against it; both entries say so.
+- A parameter that the texts compare with more than 12 constants is called with the others too, after all other calls,
+  until they have taken 2.5 seconds on one side. Constants left are named, and the run is then not clean for sign-off. A
+  signed acceptance file stays valid where nothing changed.
+
 ## 0.4.1 (2026-12-28): repairs
 
 **This version breaks scripts: every command that compares needs two more options, `--source-is-a-copy` and

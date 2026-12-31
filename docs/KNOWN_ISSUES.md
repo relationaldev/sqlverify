@@ -1,6 +1,18 @@
-# Known issues in 0.4.0 and 0.4.1
+# Known issues in 0.4.0, 0.4.1 and 0.4.2
 
-## Security notice (2026-12-28): update to 0.4.1
+## Security notice (2026-12-31): update to 0.4.2
+
+**What could happen.** In the cases marked "safety" below, 0.4.1 and earlier versions call code of the application that
+acts outside the database or that no rollback takes back, on both copies, and the report can still say "Clean for
+sign-off". They need something unusual in the database: an own cast of an array, an own operator in an Oracle trigger, a
+view log with a trigger, a rule that writes, a LOB of a table that a routine changes in place, a changed object of
+PostgreSQL's own. Two more faults call a run clean that
+is not: a routine with more than 12 constants, and a trigger whose test statements all fail.
+
+**What to do.** Update with `pip install --upgrade sqlverify`, and check that `sqlverify --version` prints 0.4.2. Run it
+only on copies, source and target both, as before. Repeat runs of 0.4.1 whose "Clean for sign-off" you rely on.
+
+## Security notice (2026-12-28): 0.4.0 and earlier
 
 **What could happen.** sqlverify decides from the texts of functions and views which of them may be run. In the cases
 below, versions up to 0.4.0 took code that writes for code that does not and ran it, up to hundreds of times. What it
@@ -22,20 +34,20 @@ wrote stayed in the database, and the report could still say "Clean for sign-off
 **For whom.** Everyone who ran 0.4.0 or an earlier version against a database that is not a throwaway copy, and
 everyone who may have typed a password into a command line in one of these ways.
 
-**What to do.** Update with `pip install --upgrade sqlverify`, and check that `sqlverify --version` prints 0.4.1. Run
-it only on copies, source and target both. If an earlier version was run on a database in use, look on both sides for
-rows written during the run by the application's own functions (log and audit tables first), and for sequences that
-moved. If a password may have been shown, look into the terminal's log, the build log and the report folders, and
-change it.
+**What to do.** Update as above. Run it only on copies, source and target both. If an earlier version was run on a
+database in use, look on both sides for rows written during the run by the application's own functions (log and
+audit tables first), and for sequences that moved. If a password may have been shown, look into the terminal's log,
+the build log and the report folders, and change it.
 
-0.4.1 repairs what is marked "Repaired in 0.4.1" below. Everything else in this list is open in 0.4.1.
+0.4.1 repairs what is marked "Repaired in 0.4.1" below, 0.4.2 what is marked "Repaired in 0.4.2". Everything else in
+this list is open in 0.4.2.
 
-**What 0.4.1 does about the rest.** It looks in the texts for code that writes, commits or acts outside the database, and
-leaves out what holds it. This can miss, and the list below says where it is known to. So 0.4.1 calls no function, reads
-no view and no row of a table before you state with `--source-is-a-copy` and `--target-is-a-copy` that both databases are
-copies: servers that may be changed or lost, cut off from mail, database links, jobs and other systems, never production.
-Without the two options it reads the catalogs only and says what it would compare. **When both options are given, the
-open items below apply in full.** What is misread then still runs, on both copies.
+**What 0.4.1 and 0.4.2 do about the rest.** They look in the texts for code that writes, commits or acts outside the
+database, and leave out what holds it. This can miss, and the list below says where it is known to. So they call no
+function, read no view and no row of a table before you state with `--source-is-a-copy` and `--target-is-a-copy` that both
+databases are copies: servers that may be changed or lost, cut off from mail, database links, jobs and other systems,
+never production. Without the two options they read the catalogs only and say what they would compare. **When both
+options are given, the open items below apply in full.** What is misread then still runs, on both copies.
 
 ## About this list
 
@@ -45,7 +57,7 @@ not checked; assume they are affected.
 
 ## It can change a database it was told only to read
 
-With default options in 0.4.0; in 0.4.1 only once both databases are stated to be copies:
+With default options in 0.4.0; since 0.4.1 only once both databases are stated to be copies:
 
 - **Views of an Oracle source are read without checking what they call.** If a view calls a function that
   commits on its own (`PRAGMA AUTONOMOUS_TRANSACTION`), takes the next value of a sequence, or reaches outside
@@ -65,6 +77,7 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   that reaches a sequence, another database or code that is not read is left out with the reason.
 - **On a PostgreSQL server with `standard_conforming_strings` off**, a text value read from a table can end the
   statement the tool builds and be run as a statement of its own, on the target and on the source.
+  **Repaired in 0.4.2:** the tool writes its texts so that they end where they should under either setting.
 
 - **A PostgreSQL function that reaches compiled code is called** (added 2026-12-22; reproduced from Oracle AI
   Database 26ai Free to PostgreSQL 17.12). This is how the functions of most extensions are written, such as those that
@@ -131,6 +144,7 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   function is called, with and without `--compare-effects`, and what the view's functions do outside the transaction
   stays; in the test, messages in a pipe. Until the next release, search the application's code for `oradb`
   (Oracle also takes the address as `/oradb/...`).
+  **Repaired in 0.4.2:** a text that holds an `oradb` address is left out.
 
 - **`--copy-rows` can empty a table you did not name** (added 2026-12-22; reproduced on PostgreSQL 18). When another
   table inherits from a table that is copied (`INHERITS`), its rows are deleted from the target too, also when it
@@ -138,6 +152,8 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
   that is set to `ENABLE ALWAYS` also fires during the copy (added 2026-12-28: that of an ordinary table too). **The
   trigger is repaired in 0.4.1** (the run stops before it changes anything); the inheriting table is not. Do not use
   `--copy-rows` on a target that has such tables, or that holds rows you need.
+  **Repaired in 0.4.2:** the run stops before it changes anything when another table inherits from one that is to be
+  copied: exit code 2, with the names.
 - **`--copy-rows` empties your tables when both URLs lead to the same database** (added 2026-12-25; reproduced on
   PostgreSQL 18). The target's tables are emptied before the source's rows are read. When `--source` and `--target`
   lead to one database (the same URL twice, a second port, another name for the same host), no row is left to copy:
@@ -158,32 +174,54 @@ With default options in 0.4.0; in 0.4.1 only once both databases are stated to b
 
 **Known to be missed in 0.4.1** (added 2026-12-28; each reproduced, on Oracle AI Database 26ai Free or between
 PostgreSQL 17.12 and 18.7; 0.4.0 misses them too). The function, view or procedure is called or read although it reaches
-code that acts beyond the call:
+code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
 
 - PostgreSQL, words of SQL as names: an own function named `hash`, `list` or `range` called in `ORDER BY`; a function in
   `JOIN ... ON f(...)` when a column named `index` stands before it in the statement.
+  **Repaired in 0.4.2:** such a name is a call.
 - PostgreSQL, a function called as a field of a row (`x.f` for `f(x)`), in its rarer forms: with the schema, table and
   function in one name, behind an alias that is named like a schema, on a value that is no row (`g.f` where `g` is the
   alias of a function such as `generate_series`), or followed by a column.
+  **Repaired in 0.4.2:** these forms are calls.
 - PostgreSQL, the end of a statement misjudged: a dollar quote whose tag holds a character beyond the first 65,536 of
   Unicode (an emoji), with an apostrophe inside; `DO '...'` behind a column or an alias named `case`, or in an SQL
   function that declares a cursor.
+  **Repaired in 0.4.2** for the dollar quote; `DO '...'` in these two forms is open.
 - PostgreSQL, code that runs while a query is planned: an index or `CREATE STATISTICS` on an expression that calls a
   function with constants only, where a constant's type has a name of two words (`character varying`), or in `CREATE
   STATISTICS` at all.
+  **Repaired in 0.4.2:** both leave out what reads the table.
 - PostgreSQL, with `--compare-effects`, the way from one table to the next: a rule that writes a second table, a trigger
   of a partition that writes another table, and a foreign key that refers to a partition or to a table that inherits. The
   triggers of the table reached last are not read.
+  **Repaired in 0.4.2:** the ways through a foreign key and through a partition's trigger are followed; a table with
+  a rule that writes (`CREATE RULE ... ON DELETE TO orders DO ALSO INSERT INTO order_log ...`) is not written, and
+  the routine is left out.
 - PostgreSQL, with `--compare-effects`, `TRUNCATE"app"."t"CASCADE` with quoted names and no blank: the trigger that the
   table has on `TRUNCATE` is not read.
+  **Repaired in 0.4.2:** it is read as a `TRUNCATE`, which leaves the routine out.
 - PostgreSQL, two schemas read that hold the same name: a routine with its own `SET search_path`, or one that sets the
   path in its body, may write or call that of the other schema, while the tool reads its own schema's.
+  **Repaired in 0.4.2:** such a routine is left out.
 - PostgreSQL, two views whose names differ only by case: one of the two texts is read for both.
+  **Repaired in 0.4.2:** a routine or view that uses such a name is left out.
 - PostgreSQL, with `--compare-effects`: a table whose name differs only by case from one in a schema that is not read
   (added 2026-12-30; reproduced on PostgreSQL 17). With `app."Tt"` in the schema named in the URL, a function that
   writes `tt` is taken to write `app."Tt"`. PostgreSQL writes `public.tt`, whose defaults and triggers the tool has not
   read. Where one of them acts outside the transaction (`dblink`), what it did stayed on both copies, and the
   function was reported as `NO DIFFERENCE`.
+  **Repaired in 0.4.2:** what uses such a name is left out.
+- PostgreSQL, a partition key (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 18): `PARTITION BY RANGE (f(id))` with
+  a function of the application's own, when a routine writes to a partition by its own name, and an operator class of
+  its own in the key (`PARTITION BY RANGE (id app.my_class)`), when a routine reads or writes the table or a partition. The
+  function runs, and the tool did not look at it. **Repaired in 0.4.2:** both are followed.
+- PostgreSQL, a function of the application's own that has the name of a built-in one and other argument types, in a schema
+  that only the routine's own `search_path` names (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 18): `lower(1)`
+  was taken for PostgreSQL's `lower`. **Repaired in 0.4.2:** the routine is left out.
+- Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
+  select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
+  `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
+  read. **Repaired in 0.4.2.**
 - Oracle, with `--compare-effects`: a package of the application whose name differs only by case from one of Oracle's own
   (added 2026-12-30). With a package `"Dbms_Pipe"` in the schema read, on which the reading account has the right to
   execute, a function that calls Oracle's `DBMS_PIPE` is called: what it sent stayed in the pipe. With `"Utl_Http"` the
@@ -210,7 +248,7 @@ Run sqlverify only on servers that are copies, source and target both, never on 
 or on a target that is already in use; and on copies that cannot reach anything outside (no database links or foreign
 servers to live systems, no outgoing network). Do not rely on the
 privileges of the account alone: a function with its owner's rights writes whatever the caller may do. Do not
-run it against a server with `standard_conforming_strings` off.
+run a version before 0.4.2 against a server with `standard_conforming_strings` off.
 
 ## It can report agreement, or a clean sign-off, that is not there
 
@@ -255,9 +293,12 @@ run it against a server with `standard_conforming_strings` off.
   sign-off", exit code 0. The same with `SET LOCAL search_path` or `set_config` in the body, for procedures, and for most
   changes made by triggers; also when both schemas stand in the URL. Reproduced with 0.4.0 and 0.4.1 between PostgreSQL
   17 servers, and with 0.4.1 from Oracle AI Database 26ai Free to PostgreSQL 17: a function that writes nothing on
-  Oracle and changes `oth.t` in the port was reported as `NO DIFFERENCE`, exit code 0. When only one of the two schemas has a table of that name, it is not
+  Oracle and changes `oth.t` in the port was reported as `NO DIFFERENCE`, exit code 0. When only one of the two
+  schemas has a table of that name, it is not
   affected. Until the next release, look for `search_path` in the texts and settings of your routines (`pg_proc.prosrc`
   and `pg_proc.proconfig`), and check by hand those that write to such a table.
+  **Repaired in 0.4.2:** a routine whose path leads to a table of the same name in another schema is left out,
+  whether the URL names that schema or not.
 
 - **Added 2026-12-30: what a PostgreSQL target does besides changing rows and returning a value is not compared, and the
   report does not say so.** In the test the source function only returned 1; the ported function also did one of these,
@@ -286,6 +327,7 @@ run it against a server with `standard_conforming_strings` off.
   account of its own that owns nothing, or look first with `SELECT owner, object_name, object_type FROM all_objects WHERE
   object_name LIKE 'DBMS\_%' ESCAPE '\' AND oracle_maintained = 'N'`; a synonym of that
   name counts too.
+  **Repaired in 0.4.2:** these statements name `SYS.` in front.
 - **Added 2026-12-30: Oracle, with `--compare-effects`, an `UPDATE` or `DELETE` of a view whose `INSTEAD OF` trigger is
   for `INSERT` only.** The tool takes the trigger for all three events. Oracle carries an `UPDATE` of such a view out on
   the table under it, and that table's triggers run without having been read. In the test, a trigger on the table sent
@@ -293,6 +335,7 @@ run it against a server with `standard_conforming_strings` off.
   `--compare-effects` the function is left out. Reproduced with 0.4.1. Until the next release, look for views with
   `SELECT owner, trigger_name, table_name, triggering_event FROM all_triggers WHERE trigger_type = 'INSTEAD OF'` where
   the event is not all three, and read the triggers of the tables under them.
+  **Repaired in 0.4.2:** a routine that writes through such a view by an event its trigger is not for is left out.
 - **Added 2026-12-30: PostgreSQL, with `--compare-effects`, the same: a view with an `INSTEAD OF INSERT` trigger only.**
   PostgreSQL carries an `UPDATE` or `DELETE` of a simple view out on the table under it. The tool takes the view's
   trigger for these too, with two consequences, both with exit code 0 and "Clean for sign-off". The table's own triggers
@@ -302,6 +345,7 @@ run it against a server with `standard_conforming_strings` off.
   next release, list such views with `SELECT tgrelid::regclass, tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE
   (tgtype & 64) <> 0`, and where the event is not all three, read the triggers of the tables under them and test the
   functions that update or delete through them by hand.
+  **Repaired in 0.4.2:** such a routine is left out.
 - **Added 2026-12-30: from Oracle, with `--compare-effects`, a trigger is not tried with an empty text, nor with two
   empty columns at once, and the report does not say so.** Functions are called with an empty text; the statements for a
   trigger do not write one, unless the trigger's text compares with `''`. Three ordinary mistakes therefore end with `NO
@@ -363,6 +407,7 @@ run it against a server with `standard_conforming_strings` off.
   The run was "Clean for sign-off", exit code 0. The same call written directly is left out (reproduced with 0.4.1 on
   PostgreSQL 18, connected as a superuser). An ordinary account without rights on such functions cannot run them. Before
   a run search the texts of your routines for `treat` followed by a bracket, and leave those out that name a function.
+  **Repaired in 0.4.2:** it is read as a call of `name`.
 - **Added 2026-12-30, safety: a schema with capital letters in a routine's `search_path` is taken for the one in small
   letters.** With `SET search_path = "APP", public` the server looks in `"APP"` and then in `public`, and passes over a
   schema that does not exist; the tool looks in `app`. If `app` and `public` hold a table of the same name, the tool
@@ -370,6 +415,8 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+  **Repaired in 0.4.2:** a routine whose `search_path` names a schema that differs from one of those read only by
+  capitals is left out.
 - **Added 2026-12-31, safety: PostgreSQL 14, a trigger of a partitioned table is not seen when a routine writes to the
   partition itself.** That version marks the copies of a row trigger on the partitions as internal, and the tool skips
   internal triggers. A routine with `INSERT INTO` a partition was called with `--compare-effects` although the trigger
@@ -377,7 +424,9 @@ run it against a server with `standard_conforming_strings` off.
   (reproduced with 0.4.1 on PostgreSQL 14). An `INSERT` into the partitioned table is refused as it should be. The table
   that such a trigger writes is not compared either: with the trigger missing on the target the routine is `NO DIFFERENCE
   IN n CALLS` (the trigger itself is `ONE SIDE ONLY`, so a run over all objects is not clean), and from 14 to 17 a right
-  port of the routine is `DIFFERENT EFFECTS`. Before a run on such a server look for them: `SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE tgparentid <> 0`.
+  port of the routine is `DIFFERENT EFFECTS`. Before a run on such a server look for them: `SELECT tgrelid::regclass,
+  tgname FROM pg_trigger WHERE tgparentid <> 0`.
+  **Repaired in 0.4.2:** these triggers are read, watched and compared as on PostgreSQL 15 and later.
 - **Added 2026-12-31, safety: a function of PostgreSQL's own that a superuser has changed is taken for the original.** After
   `CREATE OR REPLACE FUNCTION pg_catalog.repeat(text, integer DEFAULT own.f())` a routine that says `repeat('a')` runs
   `own.f()`. The tool called such a routine, also without `--compare-effects`: a file was written on both servers, and
@@ -385,6 +434,11 @@ run it against a server with `standard_conforming_strings` off.
   functions of PostgreSQL's own that lean on yours: `SELECT DISTINCT objid::regprocedure FROM pg_depend WHERE classid =
   'pg_proc'::regclass AND objid < 16384 AND refobjid >= 16384`. A changed body without such a dependency is not found by
   this query.
+  **Repaired in 0.4.2:** where one of PostgreSQL's own functions, operators, types or relations leans on an object
+  that was made later, the run ends before anything is read or called, with exit code 2 and the names. From
+  PostgreSQL 14 on, a body replaced by one in SQL or PL/pgSQL is found too. What stays open: a body in `BEGIN ATOMIC`
+  replaced by another one that uses PostgreSQL's own functions only, a function turned to other code in C,
+  `information_schema._pg_expandarray`, and PostgreSQL 13 and older.
 - **Added 2026-12-31, safety: a default that a superuser has put on a domain of PostgreSQL's own is not seen.** After
   `ALTER DOMAIN information_schema.character_data SET DEFAULT (...)` a table column of that type takes the default when an
   `INSERT` does not name the column, and the code in the default runs. When the default is or holds a text that is run
@@ -392,7 +446,9 @@ run it against a server with `standard_conforming_strings` off.
   `--compare-effects` a routine with such an `INSERT` is called, the code runs on both sides, and the run can end clean
   with exit code 0 (reproduced with 0.4.1 on PostgreSQL 14 and 18). An ordinary database has no such default. To look for
   one, on both sides: `SELECT oid::regtype, typdefault FROM pg_type WHERE oid < 16384 AND typdefault IS NOT NULL;` gives
-  one row on an unchanged server, `information_schema.time_stamp`. For any other domain in the answer, `ALTER DOMAIN ... DROP DEFAULT` on the copy removes it.
+  one row on an unchanged server, `information_schema.time_stamp`. For any other domain in the answer, `ALTER DOMAIN
+  ... DROP DEFAULT` on the copy removes it.
+  **Repaired in 0.4.2:** the run ends before anything is read or called, with exit code 2 and the name of the type.
 - **Added 2026-12-31, safety: code of the application's own that hangs on PostgreSQL's own operators and types is not
   followed.** Two ways, both reproduced with 0.4.1 from PostgreSQL to PostgreSQL: an operator made with
   `NEGATOR = OPERATOR(pg_catalog.@>)` (or another operator of PostgreSQL's) is what the server runs for `NOT (a @> b)`;
@@ -402,6 +458,7 @@ run it against a server with `standard_conforming_strings` off.
   own objects can make either. Before a run look for them: `SELECT oid::regoperator FROM pg_operator WHERE oid < 16384
   AND (oprnegate >= 16384 OR oprcom >= 16384)`, and `SELECT conname FROM pg_constraint WHERE oid >= 16384 AND contypid
   BETWEEN 1 AND 16383`.
+  **Repaired in 0.4.2:** the run ends with exit code 2, as in the entry above.
 - **Added 2026-12-31, safety: an own cast from or to an array type is not followed.** With `CREATE CAST (mood[] AS text) WITH
   FUNCTION ...` a routine that turns an array into a text runs that function without naming it, for example
   `upper(array_agg(m))` over a column of the type `mood`. The tool looks for casts of the types it meets in the code, not
@@ -410,6 +467,7 @@ run it against a server with `standard_conforming_strings` off.
   sign-off", exit code 0 (reproduced with 0.4.1 on PostgreSQL 18, connected as a superuser). Casts whose own function
   only computes are harmless. Before a run look in `pg_cast` for casts whose function is your own and whose source or
   target type is an array, and read what the function does.
+  **Repaired in 0.4.2:** casts of a type's arrays, ranges and multiranges are read like those of the type.
 - **Added 2026-12-31, safety: an own cast from the row type of a partition is not followed when the routine names only the
   parent table.** In the test a partition had a row trigger with `NEW::text`, and the application had its own
   `CREATE CAST (partition AS text) WITH FUNCTION ...`. A routine that inserts into the parent runs that function. The
@@ -418,6 +476,7 @@ run it against a server with `standard_conforming_strings` off.
   exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). A trigger on a partition that calls such code directly is seen,
   and the routine is left out. Before a run look in `pg_cast` for casts whose source type is the row type of a partition
   and whose function is your own, and leave out the routines that write to its parent table.
+  **Repaired in 0.4.2:** a write to the parent counts as a use of the row types of its partitions.
 - **Added 2026-12-31, safety: Oracle, an operator of the application's own inside a trigger is not followed.** An operator made
   with `CREATE OPERATOR` runs a function of the application. Where a trigger's text uses one, and the reading account has
   `DEBUG ANY PROCEDURE` on the schema but no right on the operator, the tool does not say that it knows nothing of it.
@@ -426,6 +485,8 @@ run it against a server with `standard_conforming_strings` off.
   "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Without `--compare-effects` the
   routine was left out. Before a run look in `DBA_OPERATORS` for operators of your own schemas, and leave out the
   routines that write to tables whose triggers use them.
+  **Repaired in 0.4.2:** a name in the SQL of a trigger that nothing explains leaves out what fires it, and the
+  reason names the grant that settles it (`GRANT READ ON SYS.DBA_OBJECTS`).
 - **Added 2026-12-31: a routine that compares a parameter with more than 12 constants is called with 12 of them only, and
   the report does not say so.** The README names the bound (at most 12 values a parameter), the report only counts what
   was taken (`constants read from the two sources: 12`). A function with a `CASE` of 15 arms, wrong in the 14th on one
@@ -433,6 +494,8 @@ run it against a server with `standard_conforming_strings` off.
   (reproduced with 0.4.1 on PostgreSQL). A constant that stands in the rows of a matched column is tried all the same.
   For routines with long lists of values compare the lists by hand, or put a row for each value into the tables that
   the parameter is matched to.
+  **Repaired in 0.4.2:** the other constants are tried too, after all other calls, until they have taken a few
+  seconds on one side. Those left are named with their number, and the run is then not clean for sign-off.
 - **Added 2026-12-31: with `--compare-effects`, a table whose statements all fail on both sides is reported as `NO DIFFERENCE`.**
   The tool makes its own statements to set off a table's triggers. A statement that fails on both sides counts as agreement
   (README), also when every one of them fails: then the entry is `NO DIFFERENCE IN n STATEMENTS` and the run "Clean for
@@ -444,6 +507,9 @@ run it against a server with `standard_conforming_strings` off.
   rows that other rows refer to, a partitioned table whose key ends with the partition column (`PRIMARY KEY (id, day)`:
   the new keys fall into no partition). Search `report.json` for `0 with no difference found in their effects` and compare
   such a trigger by hand.
+  **Repaired in 0.4.2:** the entry is `CANNOT TELL` with the commonest error of each side, and the run is not clean
+  for sign-off. One exception: a partition whose triggers are the server's copies of those that its parent table
+  compares, when the parent's statements showed no difference; both entries say so.
 - **Added 2026-12-31: Oracle, with `--compare-effects` a change made through a LOB locator is not seen.** A routine that reads
   a table's CLOB with `SELECT .. INTO .. FOR UPDATE` and changes it with `DBMS_LOB.WRITEAPPEND` has no `UPDATE` in its
   text, and the tool does not compare that table. A port that forgot the change of the CLOB was `NO DIFFERENCE IN n
@@ -451,6 +517,10 @@ run it against a server with `standard_conforming_strings` off.
   reported as `DIFFERENT EFFECTS` (both reproduced with 0.4.1 from Oracle to PostgreSQL). `WRITE`, `APPEND`, `COPY`,
   `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. Search the
   source for `DBMS_LOB.` and compare the tables of these routines by hand.
+  **Repaired in 0.4.2:** a routine that changes a LOB it is handed is left out, unless the LOB is a variable of its
+  own that only `DBMS_LOB.CREATETEMPORARY`, texts or `||` fill. The JSON types write into a LOB as well
+  (`j.TO_CLOB(c)`, `j.TO_BLOB(b)`, `j.GET_CLOB(key, c)`, `j.GET_BLOB(key, b)`): in 0.4.1 a function that changed a
+  table's CLOB in this way was called, also without `--compare-effects`. They are treated alike.
 - **Added 2026-12-31, safety: Oracle, three more places where a trigger on a table of the server's own, or of another
   edition, is not read.** With `--compare-effects` the tool called a routine that writes the table below; the trigger's
   code ran, what it did outside the transaction stayed (in the test, messages in a pipe), and the run was "Clean for
@@ -461,6 +531,11 @@ run it against a server with `standard_conforming_strings` off.
   hangs on that. Before a run look for them with an account that may read the `DBA_` views: `SELECT owner,
   trigger_name, table_owner, table_name FROM DBA_TRIGGERS_AE WHERE crossedition <> 'NO' OR table_name LIKE 'VECTOR$%' OR
   table_name LIKE 'DT$%'`, and leave out the routines that write to their tables.
+  **Repaired in 0.4.2:** these tables and triggers are looked for, and what writes the table is left out. Where the
+  account cannot see them, the reason names the grant; in a database with more than one edition that is `GRANT READ
+  ON SYS.DBA_SOURCE_AE`, without which nothing that writes a table of another owner's schema is called. The journal
+  `SYS_RESERVJRNL_..` of a table with a `RESERVABLE` column is treated in the same way: a view log on it with a
+  trigger ran in 0.4.1.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
@@ -472,6 +547,10 @@ run it against a server with `standard_conforming_strings` off.
   an own function; all three reproduced with 0.4.1: messages were sent, exit code 0). Before a run look in
   `ALL_MVIEW_LOGS` for the log tables and in `ALL_TRIGGERS` and `ALL_IND_EXPRESSIONS` for what is built on them, and
   leave out the routines that write to their master tables.
+  **Repaired in 0.4.2:** the tables that the server writes by itself are read with their triggers and indexes, also
+  those of a materialized view that is refreshed `ON STATEMENT`. What the account cannot see of them leaves the
+  routine out, and the reason names the grant. Open: an account that sees neither such a view nor `DBA_MVIEWS` is not
+  told of it.
 - **Added 2026-12-30: a difference that shows only in another session time zone is not found by one run.** The tool sets
   the session's time zone to UTC on both sides unless `--time-zone` names another. A view and a function with
   `(ts AT TIME ZONE 'UTC')::date` on the source and `ts::date` on the target agree there: "Clean for sign-off", exit
