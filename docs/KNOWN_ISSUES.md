@@ -403,12 +403,22 @@ run it against a server with `standard_conforming_strings` off.
   "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Without `--compare-effects` the
   routine was left out. Before a run look in `DBA_OPERATORS` for operators of your own schemas, and leave out the
   routines that write to tables whose triggers use them.
+- **Added 2026-12-31: Oracle, with `--compare-effects` a change made through a LOB locator is not seen.** A routine that reads
+  a table's CLOB with `SELECT .. INTO .. FOR UPDATE` and changes it with `DBMS_LOB.WRITEAPPEND` has no `UPDATE` in its
+  text, and the tool does not compare that table. A port that forgot the change of the CLOB was `NO DIFFERENCE IN n
+  CALLS` and "Clean for sign-off", exit code 0; a right port, on a table that carries a materialized view log, was
+  reported as `DIFFERENT EFFECTS` (both reproduced with 0.4.1 from Oracle to PostgreSQL). `WRITE`, `APPEND`, `COPY`,
+  `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. Search the
+  source for `DBMS_LOB.` and compare the tables of these routines by hand.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
   the code took values of a sequence on the source, which no rollback gives back, the report named no sequence, and the
   run was "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Code there that commits
-  was stopped by the session's own setting (ORA-00034) and reported as `ERROR ON ONE SIDE`. Before a run look in
+  was stopped by the session's own setting (ORA-00034) and reported as `ERROR ON ONE SIDE`. The same holds for other tables
+  that the server writes by itself: the log `USLOG$_..` of an updatable materialized view, the tables `VECTOR$..` of an
+  IVF vector index, and a child table partitioned by reference, whose rows move with the row of the parent (an index on
+  an own function; all three reproduced with 0.4.1: messages were sent, exit code 0). Before a run look in
   `ALL_MVIEW_LOGS` for the log tables and in `ALL_TRIGGERS` and `ALL_IND_EXPRESSIONS` for what is built on them, and
   leave out the routines that write to their master tables.
 - **Added 2026-12-30: a difference that shows only in another session time zone is not found by one run.** The tool sets
