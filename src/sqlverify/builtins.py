@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 
 from .plsql import Site, call_sites, tokens, wrapped
-from .sources import strip_comments
+from .sources import _closing, split_args, strip_comments
 
 # Oracle-supplied packages whose every routine changes no data and acts nowhere outside the call
 PURE_PACKAGES = {
@@ -375,17 +375,41 @@ def _up(parts: tuple | list) -> str:
     return ".".join(parts).upper()
 
 
+# what an XPath or XQuery may call without reaching an address; any other name before "(" gives a reason
+_XPATH = set("text node comment element attribute processing-instruction count sum avg min max string number boolean not true false position "
+             "last contains starts-with ends-with matches concat substring substring-before substring-after string-length string-join "
+             "normalize-space translate upper-case lower-case name local-name namespace-uri floor ceiling round abs data exists empty "
+             "distinct-values if in return and or then else where satisfies".split())
+_XML_READS = re.compile(r"(?i)(?<![\w$#])((?:[\w$#]+\s*|\)\s*|\"\s*)\.\s*)?\"?(xmltransform|transform|xmlquery|xmltable|xmlexists|existsnode|extract|extractvalue)"
+                        r"\"?\s*\(")
+
+
 def _by_address(text: str, own: set = frozenset()) -> list[str]:
-    """An XPath, XQuery or stylesheet reads a table or a view, and what that view runs, by its address: oradb:/SCHEMA/NAME.
-    A stylesheet may stand in a table: whatever runs one gives a reason, whatever the text shows of it (own: the names of
-    the application's packages, whose own routine TRANSFORM is none)."""
+    """An XPath, XQuery or stylesheet reads a table or a view, and what that view runs, by its address. A stylesheet may stand in
+    a table: whatever runs one gives a reason; whatever runs an XPath or XQuery gives one too, unless that is one plain text
+    that calls nothing but `_XPATH` (own: the names of the application's packages, whose own routines of these names are none)."""
     t = strip_comments(text or "")
-    runs = re.search(r"(?i)\bxmltransform\b", t) or any(
-        m.group(1).lower() not in own or re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(m.group(1)), t)
-        for m in re.finditer(r'(?i)([\w$#]*)["\s]*\.\s*"?transform"?\s*\(', t))
-    return (["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
-            if re.search(r"(?i)oradb", t) else []) + (
-        ["runs a stylesheet, which may read any table or view by its address: %s" % _UNKNOWN] if runs else [])
+    if re.search(r"(?i)oradb", t):
+        return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
+    for m in _XML_READS.finditer(t):
+        before, name = (m.group(1) or "").strip(' ."\n\t').lower(), m.group(2).lower()
+        if before in own and not re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(before), t) or \
+                name == "transform" and not m.group(1):
+            continue
+        args = split_args(t[m.end():_closing(t, m.end())])
+        if name == "extract" and not m.group(1) and len(args) == 1:
+            continue  # EXTRACT(YEAR FROM d)
+        if name.endswith("transform"):
+            return ["runs a stylesheet, which may read any table or view by its address: %s" % _UNKNOWN]
+        if name[:3] == "xml":  # the grammar takes texts only
+            paths = re.findall(r"'(?:[^']|'')*'", " ".join(args))
+        else:
+            paths = args[0 if m.group(1) else 1:][:1]
+        if not paths or any(not re.fullmatch(r"\s*'(?:[^']|'')*'\s*", x) or "(:" in x or
+                            set(re.findall(r"([\w.:-]+)\s*\(", x.lower())) - _XPATH for x in paths):
+            return ["runs an XPath or XQuery that is not one plain text of harmless calls and may read any table or view by its "
+                    "address: %s" % _UNKNOWN]
+    return []
 
 
 class Resolver:
@@ -405,6 +429,8 @@ class Resolver:
         self.unread: Unread | None = None  # what the account that reads the catalog cannot see (`resolver_for`)
         self.hidden: dict[str, str] = {}  # its names (`Unread.names`) -> the reason
         self.views: dict[str, str] = {}  # the views whose reading runs code that must not run (`resolver_for`)
+        # the schemas read whose name a unit or a synonym of the application has too: Oracle takes that one first in S.R
+        self.shadowed = {s for s in self.read if s in app_names or s in synonyms}
 
     def is_supplied_package(self, name: str) -> bool:
         if name in self.app:
@@ -461,12 +487,18 @@ class Resolver:
     def outside(self, site: Site) -> str | None:
         """What `_outside` says of a name; when it gives no reason, that of an object the account cannot see, or of a
         view whose reading runs code that must not run, under that name."""
+        if len(site.parts) > 1 and site.parts[0] in self.shadowed:
+            return self._shadow(site.parts[0], _up(site.parts))
         why = self._outside(site)
         if why or not (self.hidden or self.views):
             return why
         parts = site.parts
         name = parts[1] if len(parts) > 1 and parts[0] in self.read else parts[0]
         return self.hidden.get(name) or self.views.get(name) or why
+
+    def _shadow(self, schema: str, shown: str) -> str:
+        return "calls or reads %s: %s is the name of a schema and of a package, type or synonym of the application, which Oracle takes " \
+            "first: %s" % (shown, schema.upper(), _UNKNOWN)
 
     def _outside(self, site: Site) -> str | None:
         """For a name the text uses: None when it does not reach outside the application (or is no object at
@@ -519,9 +551,11 @@ class Resolver:
         return None
 
     def unnamed(self, name: str, text: str, types: tuple = ()) -> list[str]:
-        """The reasons of a unit that its text does not show (`Unread.of_unit`)."""
-        return _by_address(text, self.app) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
-                                    if self.unread is not None else [])
+        """The reasons of a unit that its text does not show (`Unread.of_unit`), and that of a call by its schema's name."""
+        owners = {k[0].lower() for t in types or _UNIT_TYPES for k in self.unread.units_named().get((name, t), [])} if self.unread and \
+            self.shadowed else set()
+        return [self._shadow(o, "%s.%s" % (o, name)) for o in sorted(owners & self.shadowed)] + _by_address(text, self.app) + (
+            self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text) if self.unread is not None else [])
 
     def lob(self, site: Site, text: str) -> str:
         """The reason of a call in this text that writes into a LOB it is handed, unless that is one of `_own_lobs`:
