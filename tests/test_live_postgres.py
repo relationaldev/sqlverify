@@ -710,6 +710,18 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          "CREATE TRIGGER tr BEFORE UPDATE ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
          _FN % ("f() RETURNS int", "UPDATE sqlverify_t.v SET a = a + 1; RETURN 1;"),
          _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.v VALUES (k, 1); RETURN k;")], {"ok"}, {"f"}),
+    "a table of the same name that a search_path leads to": (
+        ["CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a int)", "INSERT INTO sqlverify_t.t VALUES (1, 1)",
+         "CREATE TABLE sqlverify_u.t (id int PRIMARY KEY, a int)", "INSERT INTO sqlverify_u.t VALUES (1, 1)",
+         "CREATE TRIGGER tr BEFORE UPDATE ON sqlverify_u.t FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()"] +
+        [_FN % (name, body) + more for name, body, more in (
+            ("f() RETURNS int", "UPDATE t SET a = a + 1; RETURN 1;", " SET search_path = sqlverify_u, sqlverify_t"),
+            ("f_set() RETURNS int", "SET LOCAL search_path = sqlverify_u, sqlverify_t; UPDATE t SET a = a + 1; RETURN 1;", ""),
+            ("f_in() RETURNS int", "UPDATE t SET a = a + 1; RETURN 1;", ""),
+            ("f_calls() RETURNS int", "RETURN sqlverify_t.f_in();", " SET search_path = sqlverify_u, sqlverify_t"),
+            ("ok() RETURNS int", "UPDATE t SET a = a + 1; RETURN 1;", " SET search_path = sqlverify_t, sqlverify_u"),
+            ("ok_named() RETURNS int", "UPDATE sqlverify_t.t SET a = a + 1; RETURN 1;", " SET search_path = sqlverify_u"))],
+        {"ok", "ok_named", "f_in"}, {"f", "f_set", "f_calls"}),
 }
 
 

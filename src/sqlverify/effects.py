@@ -82,7 +82,7 @@ from .views import changing_columns
 from .engines.base import MAX_CALL_ROWS, Catalog, Engine, Function, Param, TransactionEscaped, log, more_rows_text
 from .match import pair
 from .naming import _find, split_name
-from .sources import Units, catalogs_named, direct_reasons, stem_names, strip_comments, words
+from .sources import Units, _search_path, catalogs_named, direct_reasons, stem_names, strip_comments, words
 from .verdicts import (CANNOT, DIFFERENT, DIFFERENT_EFFECTS, DIFFERS, ERROR1, NO_DIFFERENCE, NO_ERROR_ONE_SIDE,
                        UNDEFINED, text)
 
@@ -365,6 +365,7 @@ class Reacher:
                     forbidden.append("%s (%s)" % (facts.unseen_triggers, label))
                 if deletes and facts and facts.unseen_children:
                     forbidden.append("%s (%s)" % (facts.unseen_children, label))
+        unknown += self._led_elsewhere(texts, own_schema)
         if tables:
             changes = True
         if fires is not None:
@@ -380,6 +381,29 @@ class Reacher:
                               if writes.default_by_nature(e, self.session_by_nature, self.eng.engine)}
         return {"texts": texts, "tables": tables, "forbidden": _uniq(forbidden), "unknown": _uniq(unknown),
                 "changes": changes, "nature": dict(nature), "catalogs": _uniq(catalogs), "via_views": _uniq(via)}
+
+    def _led_elsewhere(self, texts: list, own_schema: str) -> list[str]:
+        """PostgreSQL: the tables these texts write by a name that another schema holds too, where the search_path of one
+        of the routines leads the name to that one (or a text sets the path): that table and its triggers are not read."""
+        held = getattr(self.cat, "same_names", None) or {}  # name -> the schemas of its tables and views
+        if not held or self.eng.engine != "postgres":
+            return []
+        if "paths" not in self._kept:
+            self._kept["paths"] = {  # type: ignore[index]
+                **{"unit " + self.units.key_of(f.name, f.schema).upper(): _search_path(f) for f in self.cat.functions},
+                **{"trigger %s.%s on %s.%s" % (x.schema, x.name, *x.table): getattr(x, "path", None) for x in self.cat.triggers}}
+        paths = self._kept["paths"]  # type: ignore[index]
+        some = [p for p in (paths.get("unit " + self._own.upper() if lab == "its own text" else lab) for lab, _ in texts) if p]
+        by_text = any("search_path" in strip_comments(t or "", "postgres").lower() for _, t in texts)
+        out = []
+        for lab, t in texts if some or by_text else []:
+            for nm in self._says(t)[4]:
+                what, k = self.resolve(nm, own_schema)
+                if "." not in nm and what != "?" and nm in held and (by_text or any(
+                        next((x for x in p if x in held[nm]), k[0]) != k[0] for p in some)):
+                    out.append("writes %s, which a search_path may lead to a table of that name in another schema (%s): the "
+                               "table it changes is not read (%s)" % (nm, ", ".join(sorted(held[nm] - {k[0]})), lab))
+        return out
 
     def _unread(self, label: str, text: str, name: str, start: tuple | None) -> list[str]:
         """Oracle: what the account that reads the catalog cannot see of a text and of what it uses (`builtins.

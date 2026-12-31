@@ -1289,6 +1289,21 @@ def test_a_view_written_by_an_event_its_trigger_does_not_fire_on_leaves_the_rout
     assert any("by an event on which its INSTEAD OF trigger does not fire" in x for x in got) is told, got
 
 
+@pytest.mark.parametrize("config,body,told", [
+    (["search_path=oth, app"], "update t set a = 1;", True), (["search_path=app, oth"], "update t set a = 1;", False),
+    (["search_path=oth"], "update app.t set a = 1;", False), (["search_path=oth, app"], "update u set a = 1;", False),
+    (["search_path=oth, app"], "perform g();", True), ([], "set local search_path = oth; update t set a = 1;", True),
+    ([], "update t set a = 1;", False)])
+def test_a_write_that_a_search_path_may_lead_elsewhere_leaves_the_routine_out(config: list, body: str, told: bool) -> None:
+    from sqlverify.engines.base import Table
+    cat = _tcat({"f": "begin %s end" % body, "g": "begin update t set a = 1; end"})
+    cat.tables = {("app", "t"): Table("app", "t"), ("app", "u"): Table("app", "u")}
+    cat.same_names = {"t": {"app", "oth"}}  # type: ignore[attr-defined]
+    next(f for f in cat.functions if f.name == "f").config = config
+    got = _reacher(cat, "postgres").read(cat.units["f"], "app", name="f")["unknown"]
+    assert any("a search_path may lead to a table of that name" in x for x in got) is told, got
+
+
 @pytest.mark.parametrize("engine", ["oracle", "postgres"])
 def test_what_the_trigger_of_a_view_calls_is_read(engine: str) -> None:
     logs = COMMITS % "log_it" if engine == "oracle" else "begin perform dblink_exec('x', 'y'); end"

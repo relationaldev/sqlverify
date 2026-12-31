@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
-from ..sources import NOT_READ, PATH_BY_CASE, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, clean, path_by_case
+from ..sources import NOT_READ, PATH_BY_CASE, QUALIFIED, _PG_CALL, _PG_IDENT, _closing, _search_path, clean, path_by_case
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
 
@@ -944,13 +944,13 @@ class PostgresEngine(Engine):
                       ON a.attrelid = t.tgrelid AND a.attnum = u.n ORDER BY a.attname),
                 CASE WHEN t.tgqual IS NOT NULL THEN substring(pg_catalog.pg_get_triggerdef(t.oid) FROM ' WHEN \\((.*)\\) EXECUTE ')
                      ELSE '' END,
-                pg_catalog.concat_ws(', ', 'OLD TABLE AS ' || t.tgoldtable, 'NEW TABLE AS ' || t.tgnewtable)
+                pg_catalog.concat_ws(', ', 'OLD TABLE AS ' || t.tgoldtable, 'NEW TABLE AS ' || t.tgnewtable), p.proconfig
             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
             JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
             JOIN pg_namespace tn ON tn.oid = c.relnamespace
             WHERE %s AND cn.nspname IN %s ORDER BY 3, 4, 2""" % (_made("t"), sin))
         _need(r)
-        for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans in r.rows:
+        for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans, conf in r.rows:
             tt = int(tgtype)
             timing = "INSTEAD OF" if tt & 64 else "BEFORE" if tt & 2 else "AFTER"
             events = [e for bit, e in ((4, "INSERT"), (16, "UPDATE"), (8, "DELETE"), (32, "TRUNCATE")) if tt & bit]
@@ -958,6 +958,13 @@ class PostgresEngine(Engine):
                                         "ROW" if tt & 1 else "STATEMENT", bool(enabled), psrc or "",
                                         pname.lower(), columns=list(cols or []), when=when or "",
                                         transition=trans or ""))
+            cat.triggers[-1].path = _search_path(Function("", pname, [], "", "", config=conf or []))  # type: ignore
+        # the names of tables and views that more than one schema holds: a search_path decides (`effects.Reacher`)
+        r = self.run("""SELECT c.relname, pg_catalog.array_agg(n.nspname::text) FROM pg_class c JOIN pg_namespace n ON n.oid =
+            c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'f') AND n.nspname <> 'information_schema' AND n.nspname
+            NOT LIKE 'pg\\_%%' GROUP BY 1 HAVING pg_catalog.count(*) > 1 AND pg_catalog.bool_or(n.nspname IN %s)""" % sin)
+        _need(r)
+        cat.same_names = {n.lower(): {str(x).lower() for x in s} for n, s in r.rows}  # type: ignore[attr-defined]
         # event triggers (DDL): listed, never compared
         r = self.run("SELECT evtname, evtevent FROM pg_event_trigger ORDER BY 1")
         if r.ok:
