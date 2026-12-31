@@ -937,8 +937,9 @@ def test_an_ordinary_database_is_compared_as_before(pg, tmp_path, world):
 
 def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other, tmp_path):
     """substring(x) with plain arguments is the application's function of that name; an operator over pg_input_is_valid runs
-    the check of the domain that a text names (PostgreSQL 16 and later). Built-in substring next to them stays compared."""
+    the check of the domain that a text names (PostgreSQL 16 and later), and crosstab the query, also without a "(". Built-in substring next to them stays compared."""
     checks = bool(pg.run("SELECT 1 FROM pg_proc WHERE proname = 'pg_input_is_valid'").rows)
+    tables = bool(pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows)
     for eng in (pg, other):
         for st in ["CREATE TYPE sqlverify_t.my AS (a int)", _FN % ("act() RETURNS int", "NOTIFY sv; RETURN 1;"),
                    "CREATE FUNCTION sqlverify_t.substring(sqlverify_t.my) RETURNS int LANGUAGE sql AS 'SELECT sqlverify_t.act()'",
@@ -948,12 +949,17 @@ def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other,
                        "CREATE DOMAIN sqlverify_t.dg AS int CHECK (sqlverify_t.act() > 0)",
                        "CREATE OPERATOR sqlverify_t.?! (FUNCTION = pg_catalog.pg_input_is_valid, LEFTARG = text, RIGHTARG = text)",
                        "CREATE FUNCTION sqlverify_t.f2() RETURNS bool LANGUAGE sql AS "
-                       "$$ SELECT '5'::text OPERATOR(sqlverify_t.?!) 'sqlverify_t.dg' $$"] if checks else []):
+                       "$$ SELECT '5'::text OPERATOR(sqlverify_t.?!) 'sqlverify_t.dg' $$"] if checks else []) + ([
+                       "CREATE EXTENSION tablefunc SCHEMA sqlverify_t",
+                       "CREATE OPERATOR sqlverify_t.@@@ (FUNCTION = sqlverify_t.crosstab, RIGHTARG = text)"] + [
+                       _FN % ("f%d() RETURNS int" % i, "PERFORM %s; RETURN 1;" % x) for i, x in enumerate((
+                           "('SELECT sqlverify_t.act()'::text).crosstab",
+                           "OPERATOR(sqlverify_t.@@@) 'SELECT sqlverify_t.act()'::text"), 3)] if tables else []):
             r = eng.run(st)
             assert r.ok, (st, r.error)
     code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
     names = {o["name"] for o in res["objects"]}
-    assert "over_lay" in names and not names & {"f1", "f2", "act", "substring"}, names
+    assert "over_lay" in names and not names & {"f1", "f2", "f3", "f4", "act", "substring"}, names
 
 
 def test_a_default_of_a_view_is_followed_when_a_routine_writes_through_it(pg, other, tmp_path):

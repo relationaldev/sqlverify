@@ -323,8 +323,9 @@ class Resolver:
 
     def _harmless(self, name: str) -> bool:
         """Whether no routine outside the application of this name may change anything (or there is none)."""
-        return all((s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
-                   for s, e in self.outside.get(name, []))
+        return name not in _RUNS_TEXT and all(
+            (s, name) in self.steady or _RANDOM.get(name) == e or (s, e) == ("pg_catalog", "") and name in _READS
+            for s, e in self.outside.get(name, []))
 
     def _unread(self, name: str) -> bool:
         return name not in PURE_NAMES and not self._harmless(name)

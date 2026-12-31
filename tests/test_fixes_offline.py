@@ -1045,11 +1045,11 @@ def test_a_search_path_set_in_a_text_may_lead_a_name_to_a_schema_not_read(units:
 def test_a_routine_that_runs_a_statement_given_to_it_as_text_is_not_called_on_a_target() -> None:
     from sqlverify import pg_builtins
     names = ["query_to_xml", "table_to_xml", "pg_input_is_valid", "ts_stat", "crosstab"]
-    cat = _tcat({"u_" + n: "select %s('x', 'y')" % n for n in names}, **{n: [("pg_catalog", "")] for n in names})
+    cat = _tcat({**{"u_" + n: "select %s('x', 'y')" % n for n in names}, "u_dot": "select ('x'::text).crosstab"}, **{n: [("pg_catalog", "")] for n in names})
     cat.steady_routines |= {("pg_catalog", n) for n in names}  # PostgreSQL declares them STABLE
     got = pg_builtins.unit_reasons(cat, target=True)
     assert all(any("that a text given to it names" in x for x in got["u_" + n])
-               for n in names), got
+               for n in names) and any("crosstab" in x for x in got["u_dot"]), got
 
 
 # ---------------------------------------------------------------- the gate: both sides stated to be copies, or catalogs only

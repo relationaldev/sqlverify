@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..values import canon, f32, interval_text, parse_money, plain_text, ts_text
+from ..pg_builtins import _RUNS_TEXT
 from ..sources import ADDED, NOT_READ, QUALIFIED, _PG_IDENT, _search_path, clean, path_unknown
 from .base import (MAX_CALL_ROWS, Catalog, Column, Engine, Function, Hidden, Param, Result, Table, TableFacts, Trigger, View,
                    fetch_bounded, log)
@@ -743,11 +744,11 @@ class PostgresEngine(Engine):
         self._hidden(cat, sin)
 
     # the functions named by a query as calls, but those of PostgreSQL and of an extension declared to change nothing and
-    # the constructors the server made for a range type; and those that read a type which a text names (pg_builtins._RUNS_TEXT)
+    # the constructors the server made for a range type; and those that run or read what a text names
     _CALLS = """(SELECT pg_catalog.string_agg('select ' || pg_catalog.quote_ident(fn.nspname) || '.' ||
         pg_catalog.quote_ident(f.proname) || '();', ' ')
         FROM pg_proc f JOIN pg_namespace fn ON fn.oid = f.pronamespace WHERE f.oid IN (%s) AND (f.provolatile = 'v' OR
-        f.proname IN ('pg_input_is_valid', 'pg_input_error_info') OR (fn.nspname <> 'pg_catalog' OR
+        f.proname IN ('""" + "', '".join(sorted(_RUNS_TEXT)) + """') OR (fn.nspname <> 'pg_catalog' OR
         f.oid::int8 >= 16384) AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
         AND e.objid = f.oid AND e.deptype = 'e')) AND NOT EXISTS (SELECT 1 FROM pg_depend i WHERE i.classid =
         'pg_proc'::regclass AND i.objid = f.oid AND i.refclassid = 'pg_type'::regclass AND i.deptype = 'i'))"""
