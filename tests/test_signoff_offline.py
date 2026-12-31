@@ -789,3 +789,8 @@ def test_a_row_policy_on_the_source_is_said_and_the_run_is_not_clean() -> None:
     signoff.finish(res, runner.Settings())
     assert res["exit_code"] == 0 and not res["signoff"]["clean"] and "row policy" in res["signoff"]["why_not_clean"][0]
     assert "APP.T (APP.PF)" in "\n".join(report._signoff(res))
+
+
+def test_an_acceptance_file_written_by_this_version_is_read_again() -> None:
+    a = acceptance.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "acceptance_0_4_2.toml"))
+    assert [(e.object, e.kind) for e in a.entries] == [("net", "function"), ("orders:insert", "trigger"), ("orders:update", "trigger"), ("order_net", "view")]
