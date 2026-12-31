@@ -309,7 +309,13 @@ run it against a server with `standard_conforming_strings` off.
   `COALESCE(NEW.s, 'none')`, `LENGTH(:NEW.s)` ported as `length(NEW.s)`, and `DECODE(:NEW.s, :NEW.t, 1, 0)` ported as
   `NEW.s = NEW.t`. Reproduced with 0.4.1 from Oracle to PostgreSQL 17. Until the next release, look in ported triggers
   for `coalesce`, `length`, `||` and comparisons of two columns, and write a row with `''` and one with both columns
-  `NULL` by hand.
+  `NULL` by hand. The same holds for a statement trigger that counts or joins a column of the table: `COUNT(s)` ported as
+  `count(s)`, `LISTAGG(s)` ported as `string_agg(s)`. Oracle leaves out the rows with `''`, PostgreSQL does not.
+- **Added 2026-12-30: from Oracle, `ADD_MONTHS` ported as `+ interval` can end with no difference.** The two differ only
+  at the end of a month: 12 months after 28 February 2027 is 29 February 2028 in Oracle and 28 February in PostgreSQL.
+  Such a date was not among the values tried for a procedure in the test: "Clean for sign-off", exit code 0, and the
+  report does not say so. Reproduced with 0.4.1. Until the next release, call such routines by hand with the last day of
+  February, April and a month with 31 days.
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
