@@ -18,7 +18,8 @@ named and compared by name, an enum by its labels too; a name qualified with pg_
 and a window function are listed; functions that change data are compared by their effects and what they return.
 Schema upg_ro: without the door nothing that may write is called on either side, and every statement of the tool on
 both sides runs in a transaction declared READ ONLY and rolled back, read from both servers' logs (log_statement =
-'all' for that run; the servers must be started with logging_collector = on, else that test is skipped). Schemas
+'all' for that run, set with ALTER SYSTEM; the servers must be started with logging_collector = on, and
+SQLVERIFY_TEST_PG_SERVERS_ARE_MINE=yes must say that nobody else uses them, else that test is skipped). Schemas
 upg_r3 and upg_r3b (last fix round, one run over both): routines named like statement words are not called by those
 words, two schemas' routines of one name stay apart, a quote inside a dollar-quoted string hides nothing, a trigger
 function no trigger uses, the reason that governs a void routine, VARIADIC, a partitioned table's rows counted once,
@@ -582,6 +583,9 @@ def _ro_state(url: str, env: str) -> dict:
         eng.close()
 
 
+OWN_SERVERS = "SQLVERIFY_TEST_PG_SERVERS_ARE_MINE"
+
+
 class _StatementLog:
     """log_statement = 'all' on one server for the length of a run (ALTER SYSTEM and a reload; reset after), then the
     statements the server logged meanwhile, by server process, the test's own sessions left out. The server must
@@ -594,6 +598,9 @@ class _StatementLog:
         return connect(parse(self.url, self.env))
 
     def start(self) -> None:
+        if os.environ.get(OWN_SERVERS) != "yes":  # before the first statement: ALTER SYSTEM is for everybody on the server
+            pytest.skip("changes the server's settings (ALTER SYSTEM): set %s=yes when both servers are your own, used by "
+                        "nobody else" % OWN_SERVERS)
         eng = self._eng()
         try:
             if not eng.run("SELECT pg_current_logfile()").rows[0][0]:

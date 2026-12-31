@@ -52,7 +52,8 @@ databases and extensions (pgcrypto, dblink and postgres_fdw, which the official 
 `sqlverify_upgrade` on each (after `SQLVERIFY_TEST_PG_DB_PREFIX`), loads `tests/fixtures/pg_upgrade.sql`, and drops it
 at the end; it takes about three minutes (a call and a view read run out of time on purpose). One test reads both
 servers' logs (it turns `log_statement = 'all'` on for its run with `ALTER SYSTEM` and resets it after): start the
-servers with `-c logging_collector=on`, as below, or that test is skipped:
+servers with `-c logging_collector=on` and say with `SQLVERIFY_TEST_PG_SERVERS_ARE_MINE=yes` that nobody else uses them,
+as below, or that test is skipped and no setting is changed:
 
 ```sh
 docker run -d --name sqlverify-test-pg16 -e POSTGRES_PASSWORD=sqlverify-test -p 127.0.0.1:25516:5432 postgres:16.16 \
@@ -62,6 +63,7 @@ docker run -d --name sqlverify-test-pg18 -e POSTGRES_PASSWORD=sqlverify-test -p 
 export SQLVERIFY_TEST_PG_OLD=postgresql://postgres@127.0.0.1:25516/postgres
 export SQLVERIFY_TEST_PG_OLD_PASSWORD=sqlverify-test
 export SQLVERIFY_TEST_PG_NEW=postgresql://postgres@127.0.0.1:25518/postgres
+export SQLVERIFY_TEST_PG_SERVERS_ARE_MINE=yes
 export SQLVERIFY_TEST_PG_NEW_PASSWORD=sqlverify-test
 pytest tests/test_upgrade_live.py
 docker rm -f -v sqlverify-test-pg16 sqlverify-test-pg18
