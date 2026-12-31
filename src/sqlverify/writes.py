@@ -125,7 +125,7 @@ def written(text: str, engine: str = "") -> list[str]:
     for m in re.finditer(r"\binsert\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1))
     for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
-        end = re.search(r"\bselect\b", c[m.end():])
+        end = _ALL_ENDS.search(c[m.end():])
         part = c[m.end(): m.end() + (end.start() if end else len(c))]
         for m2 in re.finditer(r"\binto\b\s*(%s)" % _NAME, part):
             add(m2.group(1))
@@ -153,7 +153,7 @@ def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
     for m in re.finditer(r"\binsert\s+into\b\s*(%s)" % _NAME, c):
         add(m.group(1), "INSERT")
     for m in re.finditer(r"\binsert\s+(?:all|first)\b", c):
-        end = re.search(r"\bselect\b", c[m.end():])
+        end = _ALL_ENDS.search(c[m.end():])
         part = c[m.end(): m.end() + (end.start() if end else len(c))]
         for m2 in re.finditer(r"\binto\b\s*(%s)" % _NAME, part):
             add(m2.group(1), "INSERT")
@@ -167,6 +167,8 @@ def written_events(text: str, engine: str = "") -> list[tuple[str, str]]:
 
 
 _AFTER_INSERT = re.compile(r"\s*(%s)" % _NAME)
+# the query of INSERT ALL: no name that holds the word (X$SELECT, "SELECT"), and no INTO of the statement after it
+_ALL_ENDS = re.compile(r"(?<![\w$#.\"])select(?![\w$#\"])(?![^;]*\binto\b)")
 _AFTER_UPDATE = re.compile(r"\s*(?:only\s+)?(%s)(?:\s+(?:as\s+)?%s)?\s*\bset\b" % (_NAME, ANY_NAME))
 _AFTER_DELETE = re.compile(r"\s*(from\b\s*)?(?:only\s+)?(%s)" % _NAME)
 
@@ -195,11 +197,11 @@ def unplaced_kinds(c: str, engine: str) -> list[str]:
         if not named(_AFTER_INSERT.match(c, m.end()), 1, _NO_TABLE):
             add(m.group(1).upper())
     for m in re.finditer(r"(?<![\w.$#])insert\s+(?:all|first)\b", c):
-        end = re.search(r"\bselect\b(?![^;]*\binto\b)", c[m.end():])
+        end = _ALL_ENDS.search(c[m.end():])
         for m2 in re.finditer(r"\binto\b", c[m.end(): m.end() + end.start() if end else len(c)]):
             if not named(_AFTER_INSERT.match(c, m.end() + m2.end()), 1, _NO_TABLE):
                 add("INSERT")
-    for m in re.finditer(r"(?<![\w.$#])update\b(?!\s*(?:set|on|of|or)\b)(?=[^;]*\bset\b)", c):
+    for m in re.finditer(r"(?<![\w.$#])update\b(?!\s*(?:set|on|of|or)(?![\w$#]))(?=[^;]*\bset\b)", c):
         if re.search(r"\b(?:for|key)\s+$", c[max(0, m.start() - 20):m.start()]) or \
                 not re.match(r"\s*(?:\(|%s)" % ANY_NAME, c[m.end():]):
             continue  # FOR UPDATE; a name of the application

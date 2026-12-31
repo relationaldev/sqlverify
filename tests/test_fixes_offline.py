@@ -1463,6 +1463,18 @@ LOG_OF_T = {"_mview_logs": [("APP", "T", "MLOG$_T")]}
     ({"_part_tables": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
      "APP", False, {"p": "MLOG$_Q", "q": "MLOG$_Q"}),
     ({"'STATEMENT'": [("APP", "T", "APP", "MS")], "_triggers WHERE": [("APP", "MS")]}, "APP", False, {"t": "refreshed on statement"}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")]}, "APP", False, {"t": "cannot see what hangs on it"}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")]}, "APP", True, {}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")], "_triggers WHERE": [("OTHER", "VECTOR$I$7_8")]}, "APP", True, {"t": "a trigger"}),
+    ({"RESERV": [("APP", "T", "SYS_RESERVJRNL_7")], "_mview_logs": [("APP", "SYS_RESERVJRNL_7", "MLOG$_J")],
+      "_triggers WHERE": [("APP", "MLOG$_J")]}, "APP", False, {"t": "MLOG$_J", "sys_reservjrnl_7": "MLOG$_J"}),
+    ({"RESERV": [("APP", "T", "SYS_RESERVJRNL_7")]}, "APP", False, {}),
+    ({"CDRTS$": [("APP", "T", "DT$_T")], "_triggers WHERE": [("APP", "DT$_T")]}, "APP", False, {"t": "of deleted rows"}),
+    ({"_source_ae": [("APP", "X", "TRIGGER x BEFORE INSERT ON T FORWARD "), ("APP", "X", "CROSSEDITION BEGIN NULL; END;")]}, "APP", False,
+     {"t": "the crossedition trigger APP.X"}),
+    ({"_source_ae": [("APP", "X", "TRIGGER x BEFORE INSERT ON t BEGIN NULL; END;")], "all_editions": [("A",), ("B",)]}, "APP", False, {}),
+    ({"all_editions": [("A",), ("B",)]}, "READER", False, {n: "GRANT READ ON SYS.DBA_SOURCE_AE" for n in "tpq"}),
+    ({"all_editions": [("A",), ("B",)]}, "READER", True, {}), ({"all_editions": [("A",)]}, "READER", False, {}),
     ({"'VECTOR'": [("APP", "T", "APP", "VECTOR$I$1")], "_triggers WHERE": [("APP", "VECTOR$I$1")]}, "APP", False, {"t": "vector index"})])
 def test_what_hangs_on_a_table_that_the_server_writes_is_told(rows: dict, user: str, dba: bool, told: dict) -> None:
     got = _served(rows, user, dba)
@@ -1521,3 +1533,45 @@ def test_truncate_without_a_blank_is_ddl() -> None:
     said = [bool(writes.forbidden("begin %s; end" % t, "postgres")) for t in (
         'truncate"app"."t"cascade', "truncate table t", 'truncate table"t"', "truncate t", "truncated := 1", "x := truncate(1)")]
     assert said == [True] * 4 + [False] * 2
+
+
+# ---------------------------------------------------------------- 0.4.2, Oracle: a table's LOB, names with a dollar
+
+_TEMP = "dbms_lob.createtemporary(c, TRUE); dbms_lob.writeappend(c, 1, 'x'); "
+
+
+@pytest.mark.parametrize("decl,stmt,own", [
+    ("c CLOB;", _TEMP + "INSERT INTO t VALUES (c); IF LENGTH(c) > 1 AND c IS NOT NULL THEN NULL; END IF;", True),
+    ("c CLOB := 'a';", "c := c || p; c := TO_CLOB('b'); dbms_lob.append(dest_lob => c, src_lob => 'x');", True),
+    ("c CLOB;", "dbms_lob.createtemporary(c, TRUE); j.to_clob(c);", False), ("", "j.to_clob(p);", False),
+    ("c CLOB;", "SELECT x INTO c FROM t WHERE id = 1 FOR UPDATE; dbms_lob.writeappend(c, 1, 'x');", False),
+    ("c CLOB; d CLOB;", _TEMP + "SELECT x, y INTO d, c FROM t;", False), ("c CLOB;", _TEMP + "FETCH q INTO c;", False),
+    ("c CLOB;", _TEMP + "UPDATE t SET a = 1 RETURNING x INTO c;", False), ("c CLOB := p;", _TEMP, False), ("", _TEMP, False),
+    ("c CLOB;", _TEMP + "c := p;", False), ("c CLOB;", _TEMP + "c := CASE WHEN 1 = 1 THEN p ELSE 'a' || 'b' END;", False),
+    ("c CLOB;", _TEMP + "c := f('a' || 'b');", False), ("c CLOB;", _TEMP + "fill(c);", False), ("c CLOB;", _TEMP + "fill(z => c);", False),
+    ("c CLOB;", _TEMP + "g.c := p;", False), ("c CLOB;", "sys.dbms_lob.trim(r.c, 0);", False),
+    ("c CLOB; PROCEDURE q(c IN OUT CLOB) IS BEGIN NULL; END;", _TEMP, False), ("c CLOB;", "j.get_clob('a', c);", False),
+    ("c CLOB;", "c := j.get_clob(k); c := j.to_clob();", True), ("c CLOB;", 'lb.append(c, p); c := p;', False)])
+def test_a_lob_that_can_be_a_tables_is_not_written(decl: str, stmt: str, own: bool) -> None:
+    from sqlverify import writes
+    rv = builtins.Resolver(None, {"app"}, {"lb": ("SYS", "DBMS_LOB")}, set(), allow=writes.EFFECTS_ALLOWED)
+    text = "FUNCTION g(p CLOB, k VARCHAR2) RETURN NUMBER IS %s BEGIN %s RETURN 1; END;" % (decl, stmt)
+    got = [w for w in rv.reasons(text) if "a LOB that can be a table's" in w]
+    assert bool(got) is not own, got
+
+
+def test_a_json_text_put_into_a_tables_lob_is_a_change() -> None:
+    stmt = "SELECT x INTO c FROM t WHERE id = 1 FOR UPDATE; j.%s; RETURN 1;"
+    decl = "c CLOB; j json_object_t := json_object_t('{}');"
+    for call, told in (("to_clob(c)", True), ("get_clob('a', c)", True), ("put('a', 1)", False)):
+        assert ("can be a table's" in _left(_cat(_solo(stmt % call, decl)))["solo.g"]) is told, call
+
+
+def test_a_name_with_a_dollar_that_begins_like_a_word_is_a_name() -> None:
+    from sqlverify import writes
+    many = "INSERT ALL INTO a (x$select) VALUES (1) INTO b (y) VALUES (2) SELECT 1 FROM dual;"
+    assert writes.written(many, "oracle") == ["a", "b"] and writes.written_events(many, "oracle") == [("a", "INSERT"), ("b", "INSERT")]
+    assert writes.written("INSERT ALL INTO a VALUES (1) SELECT x FROM c; INSERT INTO d SELECT 1 FROM e;", "oracle") == ["d", "a"]
+    assert writes.unplaced_writes("UPDATE or$t PARTITION (p) SET a = 1;", "oracle")
+    for text, told in (("select$x", True), ("with$x", True), ("SELECT 1 FROM dual", False), ("(WITH q AS (SELECT 1 FROM dual) SELECT 1 FROM q)", False)):
+        assert ("dynamic SQL" in sources.direct_reasons("BEGIN OPEN c FOR %s; END;" % text, "oracle")) is told, text

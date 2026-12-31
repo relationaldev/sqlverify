@@ -61,7 +61,7 @@ OUTSIDE = {
 DYNAMIC = {
     # OPEN c FOR a text (OPEN c FOR SELECT or WITH is a statement of the source); an SQL macro returns SQL text
     "oracle": r"\bexecute\s+immediate\b|\bdbms_sql\b|\bsql_macro\b|\bopen\b\s*[\w$#\".:]+(?:\s*\([^)]*\))?\s*\bfor\b"
-              r"(?!\s*(?:\(\s*)*(?:select|with)\b)",
+              r"(?!\s*(?:\(\s*)*(?:select|with)(?![\w$#]))",
     "postgres": r"\bexecute\b",  # but in CREATE TRIGGER ... EXECUTE FUNCTION f() (`_code`)
     "mssql": r"\bsp_executesql\b|\bexec(ute)?\s*\(",
     "db2": r"\bexecute\s+immediate\b|\bprepare\b",
