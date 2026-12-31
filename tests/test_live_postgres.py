@@ -722,6 +722,13 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
             ("ok() RETURNS int", "UPDATE t SET a = a + 1; RETURN 1;", " SET search_path = sqlverify_t, sqlverify_u"),
             ("ok_named() RETURNS int", "UPDATE sqlverify_t.t SET a = a + 1; RETURN 1;", " SET search_path = sqlverify_u"))],
         {"ok", "ok_named", "f_in"}, {"f", "f_set", "f_calls"}),
+    "the table that a rule writes": (
+        ["CREATE TABLE sqlverify_t.%s (id int PRIMARY KEY)" % t for t in ("t", "calm", "log")] +
+        ["CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.log FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
+         "CREATE RULE r AS ON INSERT TO sqlverify_t.t DO ALSO INSERT INTO sqlverify_t.log VALUES (NEW.id)",
+         "CREATE RULE r AS ON UPDATE TO sqlverify_t.calm DO INSTEAD NOTHING",
+         _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.t VALUES (k + 100); RETURN k;"),
+         _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.calm VALUES (k + 100); RETURN k;")], {"ok"}, {"f"}),
 }
 
 

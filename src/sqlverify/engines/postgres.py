@@ -91,6 +91,9 @@ def _above(key: tuple, up: dict) -> set:
     return set(order)
 
 
+_RULE_WRITES = re.compile(r"(?is)\bdo\s+(?:also\s+|instead\s+)?.*\b(?:insert|update|delete|merge|notify)\b")
+
+
 def _made(alias: str) -> str:
     """The condition for a trigger that somebody made. PostgreSQL up to 14 marks as internal, like the triggers of a foreign
     key, also the copy that it makes of a partitioned table's row trigger for each partition: it depends on that trigger."""
@@ -759,7 +762,8 @@ class PostgresEngine(Engine):
                 when = "read" if kind == "read" or kind == "plan" and _constant_call(tx or "") else "write"
                 out.append(Hidden("%s the table %s.%s" % (what.replace("%s", nm), sch, tab), _expr(tx, cl),
                                   names={t for _, t in _above(key, up)} if when == "read" else set(),
-                                  tables=_above(key, up), when=when))
+                                  tables=_above(key, up), when=when, not_read="it writes a table, and what that fires is "
+                                  "not followed: " + NOT_READ if what[:8] == "the rule" and _RULE_WRITES.search(tx or "") else ""))
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
         for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,
