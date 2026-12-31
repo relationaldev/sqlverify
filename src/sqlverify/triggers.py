@@ -1257,12 +1257,16 @@ def compare_entry(run: effects.Run, src: Engine, tgt: Engine, scat: Catalog, tca
         if on_statement is not None:
             on_statement(e.name)
     aside, why = _aside_columns(e, run, sts, runs)
-    calls = []
+    calls: list[dict] = []
+    here: list = []  # of each statement that both sides took: the partitions in which it changed rows, on each side
     for s in sts:
         c = {"tid": s.tid, "origin": "statement", "values_from": s.kind, "values": [s.label],
              "source_sql": s.source_sql, "target_sql": s.target_sql}
         _judge(c, runs, run, aside, rules)
         calls.append(c)
+        if c["outcome"] == "same":  # a row that an UPDATE moves to another partition fires no trigger for UPDATE there
+            took = [{k for k, as_many in runs[(s.tid, side, 1)].partitions if as_many is (e.event == "UPDATE")} for side in ("source", "target")]
+            here += [took] if all(took) else []
     pr = pair_triggers(e.s_trigs, e.t_trigs, e.event)
     rec: dict[str, Any] = {
         "kind": "trigger", "name": e.name, "table": e.table, "event": e.event.lower(), "compared_by": "statements",
@@ -1295,6 +1299,8 @@ def compare_entry(run: effects.Run, src: Engine, tgt: Engine, scat: Catalog, tca
             "level: compared by their effects together" % (e.event, "; ".join(
                 x for x in ("source: " + ", ".join(pr["source_only"]) if pr["source_only"] else "",
                             "target: " + ", ".join(pr["target_only"]) if pr["target_only"] else "") if x))
+    if here:
+        rec["_partitions"] = here
     _verdict(rec, calls, t0, rules, run.timeout_s)
     return rec
 
@@ -1424,7 +1430,8 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
 def told_by_parents(objects: list, entries: list) -> None:
     """PostgreSQL copies a partitioned table's row trigger for each partition. Where every statement on a partition failed
     (its new keys fall into another one), and all triggers that fire there are such copies on both sides, of a table whose
-    own entry has statements that both sides took without a difference, they were compared there: said in both entries.
+    own entry has a statement that both sides took without a difference and that changed rows of this partition on both (a
+    WHEN may be true in one partition only), they were compared there: said in both entries.
     Not where one of the statements failed with another error on the other side."""
     done, at = {o["name"]: o for o in objects}, {(e.skey, e.tkey, e.event): e for e in entries}
     for e in entries:
@@ -1433,11 +1440,13 @@ def told_by_parents(objects: list, entries: list) -> None:
             of = [{t.parent for t in trigs if fires_on(t, e.event)} for trigs in (up.s_trigs, up.t_trigs)]
             up = at.get((*[x.pop() if len(x) == 1 else () for x in of], e.event))
             p = done.get(up.name, {}) if up is not None else {}
-            if p.get("verdict") == NO_DIFFERENCE_STATEMENTS and p["outcomes"].get("same"):
+            if p.get("verdict") == NO_DIFFERENCE_STATEMENTS and any(e.skey in a and e.tkey in b for a, b in p.get("_partitions", ())):
                 del o["every_statement_failed"]
                 o["compared_on"] = p["name"]
                 o["reason"] += "; its triggers are the server's copies of those that %s compares" % p["name"]
                 p.setdefault("same_on_partitions", []).append(o["name"])
+    for o in objects:
+        o.pop("_partitions", None)
 
 
 def _shown(c: dict) -> dict:

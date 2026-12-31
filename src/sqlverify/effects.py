@@ -1137,6 +1137,7 @@ class Run:
         self.timeout_s, self.door = timeout_s, door
         self.cap = {"source": Capturer(src, "source", timeout_s, max_rows, door),
                     "target": Capturer(tgt, "target", timeout_s, max_rows, door)}
+        self.cap["source"].above, self.cap["target"].above = getattr(scat, "above", {}), getattr(tcat, "above", {})
         self.max_rows = max_rows
         self.table_names = table_names  # (side, key) -> the name a table is reported under (the pairing's)
         self.seq_before: dict = {}

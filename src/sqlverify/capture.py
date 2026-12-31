@@ -78,6 +78,8 @@ class Captured:
     changes: dict = field(default_factory=dict)
     txid: str = ""
     seconds: float = 0.0
+    # of the tables changed: {(a partition whose rows changed, whether it holds as many as before)} (`Capturer.above`)
+    partitions: set = field(default_factory=set)
 
 
 def _norm_rows(rows: list) -> list:
@@ -117,6 +119,17 @@ class Capturer:
         self.before: dict[tuple, Result] = {}
         self.sizes: dict[tuple, int | None] = {}
         self.runs = 0
+        self.above: dict[tuple, set] = {}  # PostgreSQL: a partition, or a table that inherits -> the tables above it
+        self._parts: dict[tuple, dict] = {}  # a table with partitions -> what each held before
+
+    def _by_partition(self, spec: TableSpec) -> dict:
+        """{partition: (its rows, a sum of their hashes)} of a table with partitions, inside the transaction of a run."""
+        q, eq = "sqlverify_row", self.eng.op("=")
+        r = self.eng.effects_exec(
+            "SELECT n.nspname, c.relname, pg_catalog.count(*), pg_catalog.sum(pg_catalog.hashtextextended((%s.*)::pg_catalog.text, 0)) FROM "
+            "%s %s JOIN pg_catalog.pg_class c ON c.oid %s %s.tableoid JOIN pg_catalog.pg_namespace n ON n.oid %s c.relnamespace "
+            "GROUP BY c.oid, n.nspname, c.relname" % (q, self.eng.qname(spec.schema, spec.name), q, eq, q, eq))
+        return {(x[0].lower(), x[1].lower()): x[2:] for x in r.rows} if r.ok else {}
 
     def count(self, spec: TableSpec) -> int | None:
         """The table's row count (read once, outside any transaction of a run); None when it cannot be read."""
@@ -151,6 +164,8 @@ class Capturer:
                                              "(--effects-max-rows): not read, the call not made" % (
                                                  spec.schema, spec.name, r.too_many)}, {}, txid, 0.0)
                     self.before[spec.key] = r
+                    if any(spec.key in up for up in self.above.values()):
+                        self._parts[spec.key] = self._by_partition(spec)
             statement, outcome = action()
             if outcome.get("kind") == "limit" and str(outcome.get("limit", "")).startswith("connection lost"):
                 # the session ended: the server rolled its transaction back; nothing to read
@@ -169,7 +184,8 @@ class Capturer:
                     "%s on the %s ended or left the transaction the tool opened (transaction %s before the call, %s "
                     "after it): it committed or rolled back although its text was read as not doing so; the run "
                     "stops here" % (label, self.side, txid, now or "none"))
-            changes = {}
+            changes: dict = {}
+            moved: set = set()
             for spec in tables:
                 r = self._read(spec)
                 if not r.ok:
@@ -184,7 +200,12 @@ class Capturer:
                 ch = diff(r.columns, _norm_rows(b.rows), _norm_rows(r.rows), spec.primary_key)
                 if not ch.empty:
                     changes[spec.key] = ch
-            return Captured(statement, outcome, changes, txid, round(time.time() - t0, 3))
+                    if spec.key in self._parts:
+                        was, now_ = self._parts[spec.key], self._by_partition(spec)
+                        for k in {k for k in {*was, *now_} if was.get(k) != now_.get(k)}:
+                            as_many = k in was and k in now_ and was[k][0] == now_[k][0]
+                            moved |= {(x, as_many) for x in {k} | self.above.get(k, set())}
+            return Captured(statement, outcome, changes, txid, round(time.time() - t0, 3), moved)
         finally:
             self.eng.effects_rollback()
 

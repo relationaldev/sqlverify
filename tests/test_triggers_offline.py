@@ -701,8 +701,10 @@ def test_a_partition_whose_triggers_its_table_compares_is_told_there(parents: tu
         return Trigger("app", "tr", ("app", table), "AFTER", "INSERT", "ROW", parent=parent)
     top = triggers.Entry("p:insert", "p", "INSERT", ("app", "p"), ("app", "p"), [trig("p")], [trig("p")])
     part = triggers.Entry("p0:insert", "p0", "INSERT", ("app", "p0"), ("app", "p0"), [trig("p0", parents[0])], [trig("p0", parents[1])])
-    objects = [{"name": "p:insert", "verdict": verdict, "outcomes": {"same": same, "error_both": 1}, "reason": "x"},
+    objects = [{"name": "p:insert", "verdict": verdict, "outcomes": {"same": abs(same), "error_both": 1}, "reason": "x",
+                "_partitions": [({("app", "p1")}, {("app", "p1")}), ({("app", "p0")}, {("app", "p0")} if same > 0 else set())] if same else []},
                {"name": "p0:insert", "verdict": "CANNOT TELL", "outcomes": {"error_both": 4}, "reason": "y", "every_statement_failed": 4,
                 "failed_alike": alike}]
     triggers.told_by_parents(objects, [top, part])
+    assert "_partitions" not in objects[0]
     assert ("every_statement_failed" not in objects[1]) is told and (objects[0].get("same_on_partitions") == ["p0:insert"]) is told
