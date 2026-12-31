@@ -794,3 +794,36 @@ def test_a_row_policy_on_the_source_is_said_and_the_run_is_not_clean() -> None:
 def test_an_acceptance_file_written_by_this_version_is_read_again() -> None:
     a = acceptance.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "acceptance_0_4_2.toml"))
     assert [(e.object, e.kind) for e in a.entries] == [("net", "function"), ("orders:insert", "trigger"), ("orders:update", "trigger"), ("order_net", "view")]
+
+
+@pytest.mark.parametrize("name", ["plain_v", "my view", "open-orders", "Mixed", "straße", "a.b", 'say "x"', "f(x)", "a:b"])
+def test_the_mark_of_a_view_is_found_whatever_its_name_and_follows_its_options(name: str) -> None:
+    from sqlverify import fingerprint
+
+    def cat(text: str = "SELECT 1", options: str = "", helper: str = "SELECT 2") -> Catalog:
+        c = Catalog(schemas=["app"])
+        c.views = {("app", n.lower()): View("app", n, t, options=o) for n, t, o in (
+            (name, text, options), ("over", 'SELECT * FROM app."%s"' % name.replace('"', '""'), ""), ("the other", helper, ""))}
+        return c
+    for shown in (name, "app." + name, 'app."%s"' % name):
+        for obj in (shown, "app.over"):  # and a view that reads it
+            seen = []
+            for c in (cat(), cat(), cat(helper="SELECT 3"), cat("SELECT 4"), cat(options="security_invoker=true")):
+                o = dict(_obj("x", DIFFERENT), source=obj, target=obj)
+                fingerprint.sign([o], (cat(),), (c,))
+                seen.append(o["signed"])
+            assert seen[0] == seen[1] == seen[2] and len(set(seen)) == 3, (shown, obj, seen)
+
+
+def test_an_entry_whose_code_was_not_found_is_counted_and_named(tmp_path: Any) -> None:
+    s = runner.Settings(acceptance=_acc(tmp_path, '[[accept]]\nobject = "f"\nkind = "function"\nreason = "r"\nby = "b"\n'))
+    res = _res([_obj("f", DIFFERENT, "function")])
+    signoff.finish(res, s)
+    assert res["exit_code"] == 0 and "but not for f, whose code was not found" in signoff.no_code(res) and "1 entry" in signoff.no_code(res)
+
+
+def test_policies_that_the_account_cannot_see_are_one_line_and_change_nothing() -> None:
+    res = _res([_obj("v", NO_DIFFERENCE)], policies_unseen="SELECT 1 FROM sys.dba_audit_policies")
+    signoff.finish(res, runner.Settings())
+    text_ = "\n".join(report._signoff(res))
+    assert res["exit_code"] == 0 and res["signoff"]["clean"] and text_.count("cannot see the audit policies") == 1 and "dba_audit_policies" in text_

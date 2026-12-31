@@ -256,9 +256,10 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
 
 def no_code(res: dict) -> str:
     """The line on the entries applied that hold no fingerprint ('' without one)."""
-    n = (res.get("acceptance") or {}).get("hold_no_code", 0)
+    n, lost = ((res.get("acceptance") or {}).get(k) or none for k, none in (("hold_no_code", 0), ("code_not_found", [])))
     return "%d entr%s of the acceptance file hold%s no fingerprint of the code accepted, and would go on accepting the object after its " \
-        "code has changed; --write-acceptance writes a file that holds them" % (n, *(("y", "s") if n == 1 else ("ies", ""))) if n else ""
+        "code has changed; --write-acceptance writes a file that holds them%s" % (n, *(("y", "s") if n == 1 else ("ies", "")), (
+            ", but not for %s, whose code was not found in the catalogs" % ", ".join(lost)) if lost else "") if n else ""
 
 
 def _refused(objs: list) -> list:

@@ -148,21 +148,27 @@ def _definitions(cats: tuple) -> dict[str, set]:
     return out
 
 
+def _named(text: str, words: set, odd: list) -> set:
+    """The names of `words` that stand in a text (lower case); odd: those that hold a blank, a hyphen .., looked for as they are."""
+    return set(re.findall(r"[\w$#]+", text)) & words | {n for n in odd if n in text or n.replace('"', '""') in text}
+
+
 def sign(objs: list[dict], source: tuple, target: tuple) -> None:
     objs = [o for o in objs if o.get("strict", o).get("verdict") in DIFFERS or o.get("verdict") in DIFFERS or o.get("every_statement_failed")]
     sides = [_definitions(c) for c in (source, target)] if objs else []
-    names: dict[str, set] = {}  # the words of a definition, read once
+    odd = [[n for n in s if re.search(r"[^\w$#]", n)] for s in sides]
+    names: dict[tuple, set] = {}  # the names in a definition, read once
     for o in objs:
         items: list[str] = []
-        for side, known in zip(("source", "target"), sides):
-            todo = re.findall(r"[^\s.\"]+", str(o.get(side) or o["name"]).lower().split("(")[0].split(":")[0])[-2:]
+        for side, known, others in zip(("source", "target"), sides, odd):
+            todo = sorted(_named(str(o.get(side) or o["name"]).lower(), known.keys(), others))
             seen = set(todo)
             for n in todo:  # grows while it is read
                 for t in sorted(known.get(n, ())):
-                    if t not in names:
-                        names[t] = set(re.findall(r"[\w$#]+", t.lower()))
+                    if (side, t) not in names:
+                        names[side, t] = _named(t.lower(), known.keys(), others)
                     items.append(side + "\n" + t)
-                    new = names[t] & known.keys() - seen
+                    new = names[side, t] - seen
                     seen |= new
                     todo += sorted(new)
         if items:

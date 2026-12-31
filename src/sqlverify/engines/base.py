@@ -79,6 +79,7 @@ class View:
     kind: str = "view"
     valid: bool = True
     status: str = ""
+    options: str = ""  # PostgreSQL: security_invoker, security_barrier .. (`fingerprint.sign`)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -213,6 +214,7 @@ class Catalog:
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application
+    policies_unseen: str = ""  # Oracle: the query for a user who can see the policies that this account cannot
     policies: list = field(default_factory=list)  # Oracle: the tables with a row policy or a handler of an audit policy, named
     unread: Any = None  # Oracle: builtins.Unread, what the code depends on and the account cannot read
     # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,

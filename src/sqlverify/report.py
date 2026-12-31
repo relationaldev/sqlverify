@@ -908,6 +908,8 @@ def _signoff(res: dict) -> list[str]:
          "**%s.**%s" % (signoff.headline(res),
                         (" " + "; ".join(so["why_not_clean"]) + ".") if so["why_not_clean"] else ""), "",
          *([signoff.no_code(res), ""] if signoff.no_code(res) else []),
+         *(["This account cannot see the %s of the source; the handler of one runs when its table is read. "
+            "Look for them as a user who can: `%s`" % ("row policies" if "dba_policies" in res["policies_unseen"] else "audit policies", res["policies_unseen"]), ""] if res.get("policies_unseen") else []),
          "| | |", "|---|---|",
          "| differences not accepted | %d%s |" % (so["differences_not_accepted"], (": " + _cell(", ".join(
              "%s (%s, %s%s%s)" % (x["name"], x["kind"], x["verdict"],

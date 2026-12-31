@@ -313,8 +313,9 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
             if e.fingerprint and e.fingerprint != o.get("signed") and not kinds:
                 kinds.append((OTHER_TEXTS, CHANGED + AGAIN % o.get("signed", "")))
             if not kinds:
-                if o.get("signed") and not e.fingerprint:
+                if not e.fingerprint:
                     rec["holds_no_code"] = True
+                    rec.update({} if o.get("signed") else {"code_not_found": True})
                 o["accepted"] = e.as_dict()
                 rec["status"] = APPLIED
                 out.append(rec)
@@ -327,7 +328,8 @@ def apply(acc: Acceptance, res: dict, today: dt.date) -> None:
         no_fit.append({"entry": e.index, "object": e.object, "kind": kinds[0][0], "detail": kinds[0][1],
                        **({"also": rec["also"]} if len(kinds) > 1 else {})})
     res["acceptance"] = dict(acc.describe(), entries=out, applied=sum(r["status"] == APPLIED for r in out),
-                             no_longer_fit=len(no_fit), hold_no_code=sum(bool(r.get("holds_no_code")) for r in out))
+                             no_longer_fit=len(no_fit), hold_no_code=sum(bool(r.get("holds_no_code")) for r in out),
+                             code_not_found=[r["object"] for r in out if r.get("code_not_found")])
     res["no_longer_fit"] = no_fit
 
 

@@ -427,12 +427,14 @@ class OracleEngine(Engine):
         if r.rows:
             raise RuntimeError("the statistics of %s are computed by the type %s (ASSOCIATE STATISTICS), whose code runs when a "
                                "statement is planned and is not read: nothing was read or called on either side" % tuple(r.rows[0]))
-        r = self.run("SELECT object_owner || '.' || object_name || ' (' || pf_owner || '.' || function || ')' FROM sys.all_policies "
-                     "WHERE enable = 'YES' AND object_owner IN %s ORDER BY 1" % sin)
-        _need(r)
-        audit = self.run("SELECT object_schema || '.' || object_name || ' (' || pf_schema || '.' || pf_function || ')' FROM "
-                         "sys.all_audit_policies WHERE enabled = 'YES' AND pf_function IS NOT NULL AND object_schema IN %s ORDER BY 1" % sin)
-        cat.policies = [x[0] for x in r.rows + (audit.rows if audit.ok else [])]  # not every account may read the second view
+        for view, cols in (("policies", "object_owner || '.' || object_name || ' (' || pf_owner || '.' || function || ')' FROM sys.%s WHERE enable "
+                            "= 'YES' AND object_owner IN "), ("audit_policies", "object_schema || '.' || object_name || ' (' || pf_schema || '.' "
+                                                              "|| pf_function || ')' FROM sys.%s WHERE enabled = 'YES' AND pf_function IS NOT "
+                                                              "NULL AND object_schema IN ")):
+            r = self.run("SELECT " + cols % ("all_" + view) + sin + " ORDER BY 1")
+            cat.policies += [x[0] for x in r.rows] if r.ok else []
+            if not r.ok:  # the second view is for few accounts
+                cat.policies_unseen += "; " * bool(cat.policies_unseen) + "SELECT " + cols % ("dba_" + view) + sin
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}

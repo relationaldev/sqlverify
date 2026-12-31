@@ -1,4 +1,4 @@
-# Acceptance file written by sqlverify 0.4.2 (--write-acceptance) from the run started 2026-12-31 15:20:44 UTC.
+# Acceptance file written by sqlverify 0.4.2 (--write-acceptance) from the run started 2026-12-31 15:57:49 UTC.
 # One [[accept]] table per object that differs and is not accepted, and per table and event of which every statement was
 # refused on both sides (cannot_tell). It cannot be used as it is: every entry needs
 # a reason and who accepted it (by); an entry left with an empty reason stops the run (exit code 2). Delete the
@@ -47,7 +47,7 @@ by = "the application owner"
 object = "order_net"
 kind = "view"
 columns = ["net"]
-fingerprint = "fe44281d951071ac"  # the code that is accepted, on both sides
+fingerprint = "28e80d19a2d161b6"  # the code that is accepted, on both sides
 reason = "known and wanted"
 by = "the application owner"
 # until = 2027-12-31

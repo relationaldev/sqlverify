@@ -568,12 +568,14 @@ class PostgresEngine(Engine):
         for sch, tab, col, typ, gen in r.rows:
             t = cat.tables.setdefault((sch.lower(), tab.lower()), Table(sch, tab))
             t.columns.append(Column(col, typ, bool(gen)))
-        r = self.run("SELECT schemaname, viewname, definition, 'view' FROM pg_views WHERE schemaname IN %s "
-                     "UNION ALL SELECT schemaname, matviewname, definition, 'materialized view' FROM pg_matviews "
+        r = self.run("SELECT v.schemaname, v.viewname, v.definition, 'view', pg_catalog.array_to_string(k.reloptions, ', ') FROM pg_views v "
+                     "JOIN pg_namespace m ON m.nspname = v.schemaname JOIN pg_class k ON k.relnamespace = m.oid AND k.relname = v.viewname "
+                     "WHERE v.schemaname IN %s "
+                     "UNION ALL SELECT schemaname, matviewname, definition, 'materialized view', '' FROM pg_matviews "
                      "WHERE schemaname IN %s" % (sin, sin))
         _need(r)
-        for sch, name, text, kind in r.rows:
-            cat.views[(sch.lower(), name.lower())] = View(sch, name, text or "", kind)
+        for sch, name, text, kind, options in r.rows:
+            cat.views[(sch.lower(), name.lower())] = View(sch, name, text or "", kind, options=options or "")
         r = self.run("""SELECT DISTINCT vn.nspname, v.relname, rn.nspname, r.relname, r.relkind
             FROM pg_rewrite rw JOIN pg_class v ON v.oid = rw.ev_class JOIN pg_namespace vn ON vn.oid = v.relnamespace
             JOIN pg_depend d ON d.objid = rw.oid AND d.classid = 'pg_rewrite'::regclass
