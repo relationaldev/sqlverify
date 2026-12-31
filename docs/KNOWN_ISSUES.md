@@ -302,9 +302,10 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   views and in the defaults of columns and parameters (`pg_get_viewdef`, `pg_get_expr`), and leave out the routines that
   use them.
   The same happens with a function of YOUR OWN in a schema that the URL does not name (`ow.h(text)` beside `app.h(int)`)
-  when only a view or a parameter's default sets the path: it ran 256 times in a run that ended clean. When a routine's own
-  text sets the path, the tool leaves the calling routines out. Compare such a schema in a run of its own first, and leave
-  out the routines that read such a view or use such a default.
+  when only a view or a default sets the path: it ran 256 times in a run that ended clean. A check, a policy, a rule or a
+  trigger's condition that sets it can do the same. When a routine's own text sets the path, the tool leaves the calling
+  routines out. Compare such a schema in a run of its own first, and leave out the routines that read such a view, use such
+  a default or write to such a table.
   **Repaired in 0.4.2:** a routine whose path the tool cannot follow, or that uses such a name, is left out; a
   function or an operator of an extension is taken for one that may be reached as soon as anything in the database
   sets a path to it, or sets one outside the text of a routine. **Open in 0.4.2:** a function of your own in a schema

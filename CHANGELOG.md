@@ -77,7 +77,8 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - Every name before a parenthesis is a call, whatever stands around it, unless PostgreSQL's grammar allows none there,
   and a function called as a field is found behind functions and fields too, and before another field: `(x).f.a`.
 - A routine whose `search_path` holds `"$user"` where a schema is named like a role, or whose path is put together, is
-  left out.
+  left out. So is every routine that puts the name of a setting together, also a harmless one that 0.4.1 called:
+  `set_config('app.' || k, v, true)`. With the name in one plain text, `set_config('app.k', v, true)`, it is called.
 - Tables written by code in a rule, a `CHECK`, a `WHEN` or a `DEFAULT`, and partitions in other schemas, are followed
   with their triggers. `ON DELETE SET NULL` and `ON CONFLICT DO UPDATE` are followed as updates, and the operators of
   a foreign key are read.
