@@ -702,6 +702,14 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
             _FN % ("f_%(t)s(k int) RETURNS int", "INSERT INTO sqlverify_t.%(t)s VALUES (k + 100, 1); RETURN k;"))] +
         ["CREATE FUNCTION sqlverify_u.x(sqlverify_t.p2) RETURNS text LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); "
          "RETURN 'x'; END $$", "CREATE CAST (sqlverify_t.p2 AS text) WITH FUNCTION sqlverify_u.x"], {"f_q"}, {"f_p"}),
+    "the table under a view with a trigger for some events": (
+        ["CREATE TABLE sqlverify_t.t (id int PRIMARY KEY, a int)", "INSERT INTO sqlverify_t.t VALUES (1, 1)",
+         "CREATE VIEW sqlverify_t.v AS SELECT id, a FROM sqlverify_t.t", "CREATE FUNCTION sqlverify_t.ti() RETURNS trigger LANGUAGE "
+         "plpgsql AS $$ BEGIN INSERT INTO sqlverify_t.w VALUES (NEW.id + 100, NEW.a); RETURN NEW; END $$",
+         "CREATE TRIGGER vi INSTEAD OF INSERT ON sqlverify_t.v FOR EACH ROW EXECUTE FUNCTION sqlverify_t.ti()",
+         "CREATE TRIGGER tr BEFORE UPDATE ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
+         _FN % ("f() RETURNS int", "UPDATE sqlverify_t.v SET a = a + 1; RETURN 1;"),
+         _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.v VALUES (k, 1); RETURN k;")], {"ok"}, {"f"}),
 }
 
 

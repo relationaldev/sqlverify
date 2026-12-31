@@ -300,6 +300,11 @@ class Reacher:
                         nature[k].add(col)
                 elif what == "view":
                     trig = [x for x in self.triggers.get(k, []) if x.timing == "INSTEAD OF"]
+                    # an event that the trigger does not fire on: the server writes the table under the view
+                    evs = {ev for n, ev in writes.written_events(t, self.eng.engine) if self.resolve(n, own_schema)[1] == k}
+                    if trig and (evs or {"INSERT", "UPDATE", "DELETE"}) - {ev for x in trig for ev in _events(x)}:
+                        unknown.append("writes through the view %s.%s by an event on which its INSTEAD OF trigger does not fire: "
+                                       "the tables it changes are not read (%s)" % (k[0].upper(), k[1].upper(), label))
                     base = self.base_of_view(k) if not trig else None
                     if base is not None:  # PostgreSQL: an automatically updatable view, resolved to its table
                         new_tables.append(base)

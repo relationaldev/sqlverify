@@ -1276,6 +1276,20 @@ def test_a_write_whose_table_is_found_says_nothing_more(engine: str, statement: 
 
 
 @pytest.mark.parametrize("engine", ["oracle", "postgres"])
+@pytest.mark.parametrize("statement,events,told", [
+    ("update v set a = 1;", "INSERT", True), ("delete from v;", "INSERT OR UPDATE", True), ("update v set a = 1;", "UPDATE", False),
+    ("insert into v values (1);", "INSERT", False), ("insert into v values (1); update v set a = 1;", "INSERT", True)])
+def test_a_view_written_by_an_event_its_trigger_does_not_fire_on_leaves_the_routine_out(engine: str, statement: str, events: str,
+                                                                                       told: bool) -> None:
+    text = ("TRIGGER g INSTEAD OF %s ON v FOR EACH ROW BEGIN NULL; END;" if engine == "oracle" else "begin /* %s */ return new; end")
+    cat = _with_table(engine, ("v", "INSTEAD OF", text % events), units={}, views=("v",))
+    cat.triggers[-1].events = events
+    body = "PROCEDURE p IS BEGIN %s END;" if engine == "oracle" else "begin %s end"
+    got = _reacher(cat, engine).read(body % statement, "app")["unknown"]
+    assert any("by an event on which its INSTEAD OF trigger does not fire" in x for x in got) is told, got
+
+
+@pytest.mark.parametrize("engine", ["oracle", "postgres"])
 def test_what_the_trigger_of_a_view_calls_is_read(engine: str) -> None:
     logs = COMMITS % "log_it" if engine == "oracle" else "begin perform dblink_exec('x', 'y'); end"
     text = "TRIGGER g INSTEAD OF UPDATE ON v FOR EACH ROW BEGIN log_it('x'); END;" if engine == "oracle" else \
