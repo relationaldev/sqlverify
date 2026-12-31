@@ -198,6 +198,17 @@ code that acts beyond the call:
   only one of the two, so a function can be judged by the harmless one while it calls the other. In both forms code that
   commits on its own was called and its rows stayed on the source; in the second form a call of `UTL_HTTP` behind such a
   synonym was made too.
+- PostgreSQL, a partition key (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 18): `PARTITION BY RANGE (f(id))` with
+  a function of the application's own, when a routine writes to a partition by its own name, and an operator class of
+  its own in the key (`PARTITION BY RANGE (id app.my_class)`), when a routine reads or writes the table or a partition. The
+  function runs, the tool did not look at it, and the run was "Clean for sign-off", exit code 0.
+- PostgreSQL, a function of the application's own that has the name of a built-in one and other argument types, in a schema
+  that only the routine's own `search_path` names (added 2026-12-31; reproduced with 0.4.1 on PostgreSQL 18): `lower(1)`
+  was taken for PostgreSQL's `lower`; the function ran, and the run was "Clean for sign-off", exit code 0.
+- Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
+  select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
+  `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
+  read.
 - `--plan-only` reads the rows of the tables, without the two options: the row policies (Oracle, PostgreSQL) and virtual
   columns (Oracle) of these tables run for it as for any reader, except those the tool finds and leaves out.
 - Connecting is an event: an Oracle trigger `AFTER LOGON` or `AFTER SERVERERROR` (the tool asks for catalog views that
@@ -449,8 +460,11 @@ run it against a server with `standard_conforming_strings` off.
   text, and the tool does not compare that table. A port that forgot the change of the CLOB was `NO DIFFERENCE IN n
   CALLS` and "Clean for sign-off", exit code 0; a right port, on a table that carries a materialized view log, was
   reported as `DIFFERENT EFFECTS` (both reproduced with 0.4.1 from Oracle to PostgreSQL). `WRITE`, `APPEND`, `COPY`,
-  `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. Search the
-  source for `DBMS_LOB.` and compare the tables of these routines by hand.
+  `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. The JSON
+  types write into a LOB as well (`j.TO_CLOB(c)`, `j.TO_BLOB(b)`, `j.GET_CLOB(key, c)`, `j.GET_BLOB(key, b)`): a function that
+  changes a table's CLOB with `j.TO_CLOB(c)` or `j.GET_CLOB(key, c)` was called, also without `--compare-effects`
+  (reproduced with 0.4.1). Search the source for `DBMS_LOB.` and for these methods with a LOB as an argument, and
+  compare the tables of these routines by hand.
 - **Added 2026-12-31, safety: Oracle, three more places where a trigger on a table of the server's own, or of another
   edition, is not read.** With `--compare-effects` the tool called a routine that writes the table below; the trigger's
   code ran, what it did outside the transaction stayed (in the test, messages in a pipe), and the run was "Clean for
