@@ -91,6 +91,14 @@ def _above(key: tuple, up: dict) -> set:
     return set(order)
 
 
+def _made(alias: str) -> str:
+    """The condition for a trigger that somebody made. PostgreSQL up to 14 marks as internal, like the triggers of a foreign
+    key, also the copy that it makes of a partitioned table's row trigger for each partition: it depends on that trigger."""
+    return ("(NOT {0}.tgisinternal OR EXISTS (SELECT 1 FROM pg_depend up WHERE up.classid = 'pg_trigger'::regclass AND "
+            "up.objid = {0}.oid AND up.refclassid = 'pg_trigger'::regclass) AND NOT EXISTS (SELECT 1 FROM pg_constraint fk "
+            "WHERE fk.oid = {0}.tgconstraint AND fk.contype <> 't'))").format(alias)
+
+
 class PostgresEngine(Engine):
     engine = "postgres"
     dialect = "postgres"
@@ -520,9 +528,9 @@ class PostgresEngine(Engine):
         # (a trigger function no trigger uses is compared nowhere: `functions.trigger_function_reason`)
         r = self.run("""SELECT DISTINCT 't', pn.nspname, p.proname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
             JOIN pg_namespace cn ON cn.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
-            JOIN pg_namespace pn ON pn.oid = p.pronamespace WHERE NOT t.tgisinternal AND cn.nspname IN %s
+            JOIN pg_namespace pn ON pn.oid = p.pronamespace WHERE %s AND cn.nspname IN %s
             UNION SELECT DISTINCT 'e', pn.nspname, p.proname FROM pg_event_trigger e JOIN pg_proc p ON p.oid = e.evtfoid
-            JOIN pg_namespace pn ON pn.oid = p.pronamespace""" % sin)
+            JOIN pg_namespace pn ON pn.oid = p.pronamespace""" % (_made("t"), sin))
         if r.ok:
             cat.trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "t"}  # type: ignore
             cat.event_trigger_functions = {(s.lower(), n.lower()) for k, s, n in r.rows if k == "e"}  # type: ignore
@@ -688,9 +696,9 @@ class PostgresEngine(Engine):
                 substring(pg_catalog.pg_get_triggerdef(g.oid) FROM ' WHEN \\((.*)\\) EXECUTE ') END, %s
                 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_proc p ON p.oid = g.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
-                JOIN pg_language l ON l.oid = p.prolang WHERE NOT g.tgisinternal AND g.tgenabled <> 'D' AND %s
+                JOIN pg_language l ON l.oid = p.prolang WHERE %s AND g.tgenabled <> 'D' AND %s
                 ORDER BY 1, 2, 3""" % (self._CALLS % (self._USED % (("pg_trigger", "g.oid") * 2) + " EXCEPT SELECT g.tgfoid::oid"),
-                                       ours("n"))):
+                                       _made("g"), ours("n"))):
             key = (sch.lower(), tab.lower())
             where = "%s of the table %s.%s" % (name, sch, tab)
             if cond:
@@ -846,7 +854,7 @@ class PostgresEngine(Engine):
     supports_effects = True
 
     def effects_catalog(self, cat: Catalog) -> None:
-        """Triggers (pg_trigger, not internal; the text is their function's), primary keys and the foreign keys that
+        """Triggers (pg_trigger, but the server's own; the text is their function's), primary keys and the foreign keys that
         point at a table with an action (pg_constraint), column defaults and identity or generated columns
         (pg_attrdef, pg_attribute), sequences (pg_sequences) of the schemas read."""
         sin = self._in(cat.schemas)
@@ -860,7 +868,7 @@ class PostgresEngine(Engine):
             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
             JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace pn ON pn.oid = p.pronamespace
             JOIN pg_namespace tn ON tn.oid = c.relnamespace
-            WHERE NOT t.tgisinternal AND cn.nspname IN %s ORDER BY 3, 4, 2""" % sin)
+            WHERE %s AND cn.nspname IN %s ORDER BY 3, 4, 2""" % (_made("t"), sin))
         _need(r)
         for sch, name, tsch, tname, tgtype, enabled, psch, pname, psrc, cols, when, trans in r.rows:
             tt = int(tgtype)

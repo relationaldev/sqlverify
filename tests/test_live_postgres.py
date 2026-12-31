@@ -661,3 +661,42 @@ def test_copy_rows_stops_before_a_trigger_that_is_always_enabled(pg, other, tmp_
     _cli(tmp_path, source, other.url, "--copy-rows")
     assert other.run("SELECT (SELECT count(*) FROM sqlverify_t.t), (SELECT count(*) FROM sqlverify_t.l)").rows == \
         [[2, 0]]
+
+
+# ---------------------------------------------------------------- 0.4.2: code that no text names
+
+_FN = "CREATE FUNCTION sqlverify_t.%s LANGUAGE plpgsql AS $$ BEGIN %s END $$"
+_FAR = ["CREATE SCHEMA sqlverify_u", "CREATE SEQUENCE sqlverify_u.s",
+        "CREATE FUNCTION sqlverify_u.go() RETURNS int LANGUAGE sql AS $$ SELECT nextval('sqlverify_u.s')::int $$",
+        "CREATE FUNCTION sqlverify_u.tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); RETURN NEW; END $$",
+        "CREATE TABLE sqlverify_t.w (id int PRIMARY KEY, a int)", "INSERT INTO sqlverify_t.w VALUES (1, 1), (2, 2)",
+        _FN % ("okw(k int) RETURNS int", "UPDATE sqlverify_t.w SET a = a + 1 WHERE id = k; RETURN k;")]
+UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
+    "the trigger of a partition": (
+        ["CREATE TABLE sqlverify_t.p (id int NOT NULL, a int NOT NULL, PRIMARY KEY (id, a)) PARTITION BY LIST (a)",
+         "CREATE TABLE sqlverify_t.p1 PARTITION OF sqlverify_t.p FOR VALUES IN (1)",
+         "CREATE TABLE sqlverify_t.q (id int NOT NULL, a int NOT NULL, b int REFERENCES sqlverify_t.w, PRIMARY KEY (id, a)) "
+         "PARTITION BY LIST (a)", "CREATE TABLE sqlverify_t.q1 PARTITION OF sqlverify_t.q FOR VALUES IN (1)",
+         "CREATE TRIGGER tr AFTER INSERT ON sqlverify_t.p FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
+         _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.p1 VALUES (k + 100, 1); RETURN k;"),
+         _FN % ("okq(k int) RETURNS int", "INSERT INTO sqlverify_t.q1 VALUES (k + 100, 1); RETURN k;")],
+        {"okq"}, {"f", "p1:insert"}),
+}
+
+
+@pytest.mark.parametrize("what", list(UNSEEN))
+def test_code_that_no_text_names_is_found(pg, other, tmp_path, what):
+    ddl, called, left = UNSEEN[what]
+    pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    try:
+        for eng in (pg, other):
+            for st in _FAR + ddl:
+                r = eng.run(st)
+                assert r.ok, (st, r.error)
+        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+        moved = [e.run("SELECT is_called FROM sqlverify_u.s").rows for e in (pg, other)]
+    finally:
+        pg.run("DROP SCHEMA IF EXISTS sqlverify_u CASCADE")
+    objs = {o["name"] for o in res["objects"]}
+    assert called | {"okw"} <= objs and not left & objs, (objs, res["left_out"])
+    assert moved == [[[False]], [[False]]]
