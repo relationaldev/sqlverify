@@ -363,6 +363,8 @@ class Reacher:
                                          "that runs is unknown (%s)" % (*(x.upper() for x in child), label))
                 if first and facts and facts.unseen_triggers:
                     forbidden.append("%s (%s)" % (facts.unseen_triggers, label))
+                if first and facts and facts.server_writes:
+                    forbidden.append("%s (%s)" % (facts.server_writes, label))
                 if deletes and facts and facts.unseen_children:
                     forbidden.append("%s (%s)" % (facts.unseen_children, label))
         unknown += self._led_elsewhere(texts, own_schema)

@@ -364,6 +364,37 @@ def test_a_table_with_an_index_on_a_function_that_writes_is_not_written(hidden: 
     assert _oracle(["SELECT who FROM hc_l"]) == [[]]
 
 
+def test_code_on_a_view_log_and_a_package_named_like_one_of_oracles_do_not_run(hidden: str, tmp_path: os.PathLike) -> None:
+    """0.4.2: hc_f writes a table whose materialized view log has a trigger that takes a value of a sequence; hc_g a table
+    whose log has none; DBMS_TRANSACTION, DBMS_LOB and DBMS_SESSION of the application write a row that stays."""
+    from sqlverify.engines import connect
+    own = {"dbms_session": "PROCEDURE reset_package", "dbms_transaction": "FUNCTION local_transaction_id(c BOOLEAN DEFAULT FALSE) "
+           "RETURN VARCHAR2", "dbms_lob": "PROCEDURE createtemporary(r IN OUT NOCOPY CLOB, c BOOLEAN)"}
+    drop = ["TABLE hc_m PURGE", "TABLE hc_n PURGE", "FUNCTION hc_f", "FUNCTION hc_g", "SEQUENCE hc_q"] + ["PACKAGE " + n for n in own]
+    make = ["CREATE TABLE hc_%s (id NUMBER(9) PRIMARY KEY)" % t for t in "mn"] + ["CREATE SEQUENCE hc_q NOCACHE"] + [
+        "CREATE MATERIALIZED VIEW LOG ON hc_%s" % t for t in "mn"] + [
+        "CREATE TRIGGER hc_lt AFTER INSERT ON mlog$_hc_m DECLARE n NUMBER; BEGIN n := hc_q.NEXTVAL; END;"] + [
+        "CREATE FUNCTION hc_%s(p NUMBER) RETURN NUMBER IS BEGIN INSERT INTO hc_%s VALUES (77); RETURN 1; END;" % x for x in ("fm", "gn")]
+    for n, head in own.items():
+        make += ["CREATE PACKAGE %s IS %s; END;" % (n, head), "CREATE PACKAGE BODY %s IS %s IS BEGIN hc_log('own package'); %sEND; END;" % (
+            n, head, "RETURN 'x'; " if "RETURN" in head else "")]
+    eng = connect(parse(hidden, "SQLVERIFY_TEST_PG_PASSWORD"))
+    for f, t in ("fm", "gn"):
+        for st in ("CREATE TABLE app.hc_%s (id numeric(9) PRIMARY KEY)" % t, "CREATE FUNCTION app.hc_%s(p numeric) RETURNS numeric "
+                   "LANGUAGE plpgsql AS 'BEGIN INSERT INTO app.hc_%s VALUES (77); RETURN 1; END'" % (f, t)):
+            r = eng.run(st)
+            assert r.ok, r.error
+    eng.close()
+    try:
+        _oracle(make)
+        objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "d"), "--compare-effects")
+        assert _oracle(["SELECT last_number FROM user_sequences WHERE sequence_name = 'HC_Q'", "SELECT who FROM hc_l"]) == [[(1,)], []]
+        assert "hc_g" in objs and "hc_f" not in objs and "MLOG$_HC_M" in left["hc_f"], (objs, left)
+    finally:
+        for x in drop:
+            _oracle(["DROP " + x])
+
+
 # ---------------------------------------------------------------- before both sides are stated to be copies
 
 def _asked_on_the_target(target: str) -> tuple:

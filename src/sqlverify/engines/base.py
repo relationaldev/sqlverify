@@ -164,6 +164,7 @@ class TableFacts:
     referred_by: list = field(default_factory=list)  # [(referring table key, delete rule, update rule)]
     unseen_triggers: str = ""  # why a trigger of this table may exist without being seen
     unseen_children: str = ""  # why a table that a foreign key makes refer to this one may exist without being seen
+    server_writes: str = ""  # why a write to it runs code on a table that the server writes by itself, or may (Oracle)
     defaults: dict = field(default_factory=dict)  # column name (lower) -> default expression (lower case)
     identity: set = field(default_factory=set)  # column names (lower) of identity (or serial) columns
     generated: set = field(default_factory=set)  # column names (lower) of virtual or generated columns (not written)

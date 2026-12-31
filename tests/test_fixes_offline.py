@@ -1409,3 +1409,87 @@ def test_random_values_of_an_extension_change_nothing_on_the_target(name: str, e
         assert got == {"f": [], "g": []}, got
         cat = _tcat({"f": "begin return %s(8)::text; end" % name}, **{name: [("public", "")]})
         assert pg_builtins.unit_reasons(cat, target=True)["f"]  # a function of that name that is no extension's
+
+
+# ---------------------------------------------------------------- 0.4.2, Oracle: an operator in a trigger, a log of a view
+
+@pytest.mark.parametrize("sql,known,told", [
+    ("SELECT is_json(1) INTO v FROM dual;", None, "uses IS_JSON"), ("INSERT INTO log (x) VALUES (app.op_x(1));", None, "APP.OP_X"),
+    ("INSERT INTO log (x) VALUES (NVL(TO_CHAR(:new.a), 'x')); dbms_output.put_line('x');", None, ""),
+    ("SELECT helper(1) INTO v FROM dual; IF v > 0 THEN raise_application_error(-20001, 'no'); END IF;", None, ""),
+    ("v := is_json(1);", None, ""), ("SELECT is_json(1) INTO v FROM dual;", [], ""),
+    ("SELECT is_json(1) INTO v FROM dual;", [("APP", "IS_JSON", "OPERATOR", "")], "uses APP.IS_JSON (operator)")])
+def test_an_operator_that_a_trigger_may_use_is_told(sql: str, known: list | None, told: str) -> None:
+    """DEBUG ANY PROCEDURE shows a trigger's text, but not what it uses, nor an operator; DBA_OBJECTS does (known)."""
+    cat = _seen({}, {}, {"LOG": ["TABLE"], "HELPER": ["FUNCTION"]}, own=True)
+    text = "TRIGGER tg BEFORE INSERT ON t FOR EACH ROW DECLARE v NUMBER; BEGIN %s END;" % sql
+    cat.unread.texts[("APP", "TG", "TRIGGER")] = text
+    if known is not None:
+        cat.unread.refs[("APP", "TG", "TRIGGER")] = known
+    got = cat.unread.of_unit("tg", ("TRIGGER",), text) + [w for n, w in cat.unread.names().items() if n in text]
+    assert (told in " ".join(got)) if told else not got, got
+
+
+def _served(rows: dict, user: str = "APP", dba: bool = False) -> dict:
+    """What `_server_writes` says of the tables T, P and Q; rows: a word of the query -> what it returns."""
+    from sqlverify.engines.base import Table
+    from sqlverify.engines.oracle import OracleEngine
+    eng = OracleEngine.__new__(OracleEngine)
+
+    def run(sql: str, *a: Any, **k: Any) -> Result:
+        if "sys.dba_" in sql and not dba:
+            return Result(error="ORA-00942")
+        if "SELECT USER" in sql:
+            return Result(rows=[(user,)])
+        return Result(rows=next((v for w, v in rows.items() if w in sql), []))
+    eng.run = run  # type: ignore[method-assign]
+    cat = Catalog(schemas=["APP"])
+    cat.tables = {("app", n.lower()): Table("APP", n) for n in "TPQ"}
+    eng._server_writes(cat, "('APP')")
+    return {k[1]: f.server_writes for k, f in cat.facts.items() if f.server_writes}
+
+
+LOG_OF_T = {"_mview_logs": [("APP", "T", "MLOG$_T")]}
+
+
+@pytest.mark.parametrize("rows,user,dba,told", [
+    (LOG_OF_T, "APP", False, {}), ({**LOG_OF_T, "_triggers WHERE": [("APP", "MLOG$_T")]}, "APP", False, {"t": "has a trigger"}),
+    ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", '"APP"."ACT"("ID")')]}, "APP", False, {"t": "has an index on a function"}),
+    ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", 'UPPER("ID")')]}, "APP", False, {}),
+    (LOG_OF_T, "READER", False, {"t": "cannot see what hangs on it"}), (LOG_OF_T, "READER", True, {}),
+    ({"internal": [("T", "MVIEW LOG")]}, "READER", False, {"t": "a table that this account cannot see (mview log)"}),
+    ({"_part_tables": [("APP", "P", "APP", "Q")], "_ind_exp": [("APP", "Q", '"APP"."ACT"("ID")')]}, "APP", False, {"p": "APP.Q"}),
+    ({"_part_tables": [("APP", "P", "APP", "Q")], "_triggers WHERE": [("APP", "Q")]}, "APP", False, {}),
+    ({"_part_tables": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
+     "APP", False, {"p": "MLOG$_Q", "q": "MLOG$_Q"}),
+    ({"'STATEMENT'": [("APP", "T", "APP", "MS")], "_triggers WHERE": [("APP", "MS")]}, "APP", False, {"t": "refreshed on statement"}),
+    ({"'VECTOR'": [("APP", "T", "APP", "VECTOR$I$1")], "_triggers WHERE": [("APP", "VECTOR$I$1")]}, "APP", False, {"t": "vector index"})])
+def test_what_hangs_on_a_table_that_the_server_writes_is_told(rows: dict, user: str, dba: bool, told: dict) -> None:
+    got = _served(rows, user, dba)
+    assert set(got) == set(told) and all(w in got[k] for k, w in told.items()), got
+
+
+def test_what_writes_such_a_table_is_left_out() -> None:
+    from sqlverify.engines.base import TableFacts
+    cat = _with_table("oracle")
+    key = next(iter(cat.tables))
+    text = "PROCEDURE p IS BEGIN INSERT INTO %s VALUES (1); END;" % key[1]
+    assert not _reacher(cat, "oracle").read(text, "app")["forbidden"]
+    cat.facts.setdefault(key, TableFacts()).server_writes = "writes X, and with it"
+    assert "writes X" in _reacher(cat, "oracle").read(text, "app")["forbidden"][0]
+
+
+def test_the_tools_own_statements_name_oracles_packages_with_their_owner() -> None:
+    text = open(__import__("inspect").getsourcefile(OracleEngine), encoding="utf-8").read()
+    assert not re.findall(r"(?:BEGIN|:=|THEN|ELSE|LOOP|\")\s*(?:DBMS|UTL)_\w+\.", text)
+
+
+def test_an_operator_is_asked_for_in_every_trigger_without_an_entry() -> None:
+    from sqlverify.engines.oracle import OracleEngine
+    eng = OracleEngine.__new__(OracleEngine)
+    eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
+        rows=[("APP", "OP_X", "OPERATOR")] if "DISTINCT" in sql else [(1,)])
+    un = builtins.Unread(read={"APP"}, whole={"APP"})
+    un.texts = {("APP", "TG", "TRIGGER"): "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT op_x(1) INTO v FROM dual; END;"}
+    eng._bodies(un)
+    assert un.refs[("APP", "TG", "TRIGGER")] == [("APP", "OP_X", "OPERATOR", "")]

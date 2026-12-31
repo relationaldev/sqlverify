@@ -893,7 +893,77 @@ class OracleEngine(Engine):
                      "ORDER BY 1, 2" % sin)
         _need(r)
         cat.sequences = [(o, n) for o, n in r.rows]
+        self._server_writes(cat, sin)
         cat.effects_read = True
+
+    def _server_writes(self, cat: Catalog, sin: str) -> None:
+        """The tables that the server writes by itself with a table of these schemas: its materialized view log, the log
+        of an updatable materialized view, a view refreshed on statement, the tables of a vector index, a child
+        partitioned by reference (its rows move with the parent's). Where a trigger or an index on a function hangs on
+        one, or the account cannot see whether one does, what writes the table is left out (`TableFacts.server_writes`)."""
+        def ask(sql: str, need: bool = True) -> tuple[list, bool]:
+            r = self.run(sql.replace("{v}", "sys.dba"))
+            if r.ok:
+                return r.rows, True
+            r = self.run(sql.replace("{v}", "sys.all"))
+            if need:
+                _need(r)
+            return (r.rows if r.ok else []), False
+        by: dict[tuple, dict] = {}  # table -> {the table the server writes with it: what that is}
+        for own, tab, log_table in ask("SELECT log_owner, master, log_table FROM {v}_mview_logs WHERE log_owner IN %s" % sin)[0]:
+            by.setdefault((own, tab), {})[(own, log_table)] = "its materialized view log"
+        for own, tab, log_table in ask("SELECT owner, mview_name, update_log FROM {v}_mviews WHERE owner IN %s AND update_log IS "
+                                       "NOT NULL" % sin)[0]:
+            by.setdefault((own, tab), {})[(own, log_table)] = "the log of the updatable materialized view"
+        for town, tab, own, name in ask(
+                "SELECT d.detailobj_owner, d.detailobj_name, m.owner, m.container_name FROM {v}_mviews m JOIN {v}_mview_detail_"
+                "relations d ON d.owner = m.owner AND d.mview_name = m.mview_name WHERE m.refresh_mode = 'STATEMENT' AND "
+                "d.detailobj_owner IN %s" % sin, need=False)[0]:
+            by.setdefault((town, tab), {})[(own, name)] = "a materialized view refreshed on statement"
+        for town, tab, own, name in ask(
+                "SELECT i.table_owner, i.table_name, t.owner, t.table_name FROM {v}_indexes i JOIN {v}_tables t ON t.owner = "
+                "i.owner AND t.table_name LIKE 'VECTOR$' || i.index_name || '$%%' WHERE i.index_type = 'VECTOR' AND "
+                "i.table_owner IN %s" % sin)[0]:
+            by.setdefault((town, tab), {})[(own, name)] = "a table of its vector index"
+        kids = ask("SELECT p.owner, p.table_name, c.owner, c.table_name FROM {v}_part_tables t JOIN {v}_constraints c ON c.owner = "
+                   "t.owner AND c.constraint_name = t.ref_ptn_constraint_name JOIN {v}_constraints p ON p.owner = c.r_owner AND "
+                   "p.constraint_name = c.r_constraint_name WHERE t.partitioning_type = 'REFERENCE' AND p.owner IN %s" % sin)[0]
+        for town, tab, own, name in kids:
+            by.setdefault((town, tab), {})[(own, name)] = "a table partitioned by reference to it"
+        user = self.run("SELECT USER FROM sys.dual")
+        _need(user)
+        rows, all_triggers = ask("SELECT table_owner, table_name FROM {v}_triggers WHERE base_object_type = 'TABLE' AND "
+                                 "status = 'ENABLED'")
+        fires = {tuple(x) for x in rows}
+        rows, all_indexes = ask("SELECT table_owner, table_name, column_expression FROM {v}_ind_expressions WHERE table_owner "
+                                "IN %s" % sin)
+        calls = {(own, tab) for own, tab, text in rows if re.search(r'"[^"]+"\."[^"]+"\s*[(.]', text or "")}
+        for (own, tab), first in by.items():
+            seen: dict = {}
+            todo = dict(first)
+            while todo:  # a table written so may have a log of its own
+                k = next(iter(todo))
+                seen[k] = todo.pop(k)
+                todo.update({x: w for x, w in by.get(k, {}).items() if x not in seen})
+            for k, what in seen.items():
+                hangs = "an index on a function" if k in calls else "a trigger" if k in fires and k not in {
+                    x[2:] for x in map(tuple, kids)} else ""
+                if hangs or k[0] != user.rows[0][0] and not (all_triggers and all_indexes and k[0] in {
+                        s.upper() for s in cat.schemas}):
+                    cat.facts.setdefault((own.lower(), tab.lower()), TableFacts()).server_writes = (
+                        "writes %s.%s, and with it the server writes %s.%s (%s), %s" % (own, tab, *k, what, (
+                            "which has %s: that code is not read" % hangs) if hangs else "of which this account cannot see what "
+                            "hangs on it (GRANT READ ON SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)"))
+                    break
+        # a log this account does not see: Oracle names the tables whose writes it follows, without their owner
+        r = self.run("SELECT DISTINCT table_name, internal_trigger_type FROM sys.all_internal_triggers")
+        for tab, kind in r.rows if r.ok else []:
+            for key, t in cat.tables.items():
+                if t.name == tab and (t.schema, t.name) not in by:
+                    cat.facts.setdefault(key, TableFacts()).server_writes = (
+                        "writes %s.%s, and with it the server writes a table that this account cannot see (%s): what hangs on it "
+                        "is unknown (GRANT READ ON SYS.DBA_MVIEW_LOGS, SYS.DBA_TRIGGERS and SYS.DBA_IND_EXPRESSIONS shows it)" % (
+                            t.schema, t.name, (kind or "").lower()))
 
     def _unseen_triggers(self, cat: Catalog, sin: str) -> None:
         """Without DBA_TRIGGERS, ALL_TRIGGERS shows an account that is not the owner the triggers of the tables granted
