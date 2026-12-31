@@ -1514,7 +1514,9 @@ def test_what_writes_such_a_table_is_left_out() -> None:
 @pytest.mark.parametrize("text,own,told", [
     ("x := UPDATEXML(x, '/a[document(\"/ora' || 'db/A/V\")]', 'q');", (), True), ("x := UPDATEXML(x, '/a/b', p_v);", (), False),
     ("x := UPDATEXML(x, '/a', 'q', '/b' || p, 'r');", (), True), ("x := APPENDCHILDXML(x, p_path, y);", (), True),
-    ("x := INSERTCHILDXMLBEFORE(x, p_path, 'c', y);", (), True), ("x := DELETEXML(x, '/a/b');", (), False),
+    ("x := INSERTCHILDXMLBEFORE(x, p_path, 'c', y);", (), True),
+    ("x := INSERTCHILDXMLAFTER(x, '/a', 'c[' || p || ']', y);", (), True), ("x := INSERTCHILDXML(x, '/a', '@c', p_v);", (), False),
+    ("x := UPDATEXML(x, '/a/b', p_v, '/a/c', p_w, 'xmlns=\"u\"');", (), False), ("x := DELETEXML(x, '/a/b');", (), False),
     ("SELECT XMLQUERY(q'[(\"'\", fn:collection(\"or&#97;db:/A/V\"))]' RETURNING CONTENT) INTO x FROM dual;", (), True),
     ("SELECT XMLQUERY(q'[(\"'\", /a/b)]' PASSING y RETURNING CONTENT) INTO x FROM dual;", (), False),
     ("x := etl.transform(1);", ("etl",), False), ("x := app.transform(1);", ("transform",), False),

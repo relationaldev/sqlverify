@@ -383,6 +383,8 @@ def _by_address(text: str, own: set = frozenset(), read: set = frozenset()) -> l
             paths = re.findall(r"'(?:[^']|'')*'", " ".join(args))
         elif name == "updatexml":
             paths = args[1::2]
+        elif name.startswith("insertchild"):  # the third one is a path too
+            paths = args[1:3]
         else:
             paths = args[0 if m.group(1) else 1:][:1]
         if not paths or any(not re.fullmatch(r"\s*'(?:[^']|'')*'\s*", x) or "(:" in x or
