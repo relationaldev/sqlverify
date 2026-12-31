@@ -654,7 +654,9 @@ run it against a server with `standard_conforming_strings` off.
   address that is put together in `EXISTSNODE`, `EXTRACT` or `EXTRACTVALUE`. (8) The same, with an address that is put
   together, in the functions that change XML: `UPDATEXML`, `DELETEXML`, `INSERTCHILDXML`, `APPENDCHILDXML` and
   `INSERTXMLBEFORE`, and in the third argument, the child's path, of `INSERTCHILDXMLBEFORE` and `INSERTCHILDXMLAFTER`. (9) An address in `XMLQUERY` with a letter written as a character reference (`or&#97;db:`), also in a
-  text quoted as `q'[...]'`. Before a run search the source for these
+  text quoted as `q'[...]'`. (10) In the body of an object type, `X.EXTRACT(..)` with an address that is put together, where
+  `X` is an attribute inherited from the supertype and a function `X` stands alone in the same schema: the tool takes the
+  attribute for that function (tried as the owner only). Before a run search the source for these
   forms, and leave out the routines that use them.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
