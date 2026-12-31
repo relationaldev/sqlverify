@@ -462,6 +462,9 @@ class Resolver:
         if site.link:
             return "uses %s@%s over a database link: what it does is unknown" % (shown, site.link.upper())
         a = parts[0]
+        if a in self.read and len(parts) > 1 and parts[1] in self.synonyms and parts[1] not in self.app:  # OWNER.SYNONYM
+            owner, obj = self.synonyms[parts[1]][:2]
+            return self._to(owner, obj, "", parts[2:], shown, "the synonym %s" % parts[1].upper(), nxt)
         if a in self.app or (a in self.read and len(parts) > 1):
             return None
         if a in self.synonyms:
