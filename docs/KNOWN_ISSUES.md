@@ -319,6 +319,15 @@ run it against a server with `standard_conforming_strings` off.
   with a negative number, a long text or a time of day that no row of the table had. The run ended with "Clean for
   sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). For each ported trigger write statements by
   hand that reach every branch, on both copies, and compare the rows.
+- **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
+  README says that values never tried may still differ; the report does not say which conditions those are, and still
+  says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
+  for example `> 1000` ported as `> 1003` where no row holds a value between the two: in a long `CASE`, inside an
+  argument of `format` or of another function, in `FILTER`, `bool_or`, `RAISE`, `ASSERT`, `CALL` and `RETURNING`, on a
+  value read from JSON or an array, on the counter of a loop, and in an exception handler. All 25 ended with `NO
+  DIFFERENCE IN n CALLS`, exit code 0, with `--compare-effects` too (reproduced with 0.4.1 from PostgreSQL to PostgreSQL
+  18). For each ported routine, call both copies by hand with values just below, at and just above every limit in its
+  text.
 - **Added 2026-12-30: from Oracle, `ADD_MONTHS` ported as `+ interval` can end with no difference.** The two differ only
   at the end of a month: 12 months after 28 February 2027 is 29 February 2028 in Oracle and 28 February in PostgreSQL.
   Such a date was not among the values tried for a procedure in the test: "Clean for sign-off", exit code 0, and the
