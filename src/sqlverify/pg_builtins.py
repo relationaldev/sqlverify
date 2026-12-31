@@ -276,7 +276,7 @@ class Resolver:
         c = clean(text, "postgres")
         # an unqualified name may be that of a schema not read, by the path of the session or of a routine (its own, or
         # that of one that calls it), and by any schema where a text sets the path itself
-        self.path = [x for x in path or self._paths() if x not in self.read] + ["pg_catalog"]
+        self.path = [x for x in path or self._paths() if x not in self.read and x != "pg_catalog"] + ["pg_catalog"]
         out: list[str] = []
         if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
