@@ -97,37 +97,53 @@ def _made(alias: str) -> str:
 
 
 # what PostgreSQL's own objects (OID below FIRST_OID) run of somebody else's. Asked before every other query, for each of
-# them may run it; the query itself calls no function and negates no operator. Casts between two of PostgreSQL's own types are
+# them may run it; the query itself calls no function and negates no operator, and its literals are quoted, so that each takes the
+# type of what it is compared with and no operator of somebody else's fits better. Casts between two of PostgreSQL's own types are
 # not asked for: they are followed (`PostgresEngine._hidden`), and conversions to PostgreSQL have them.
 _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FROM pg_catalog.pg_depend d
-        WHERE d.objid < {o} AND d.objid > 0 AND d.refobjid >= {o} AND d.refclassid <> 3079 AND d.refclassid <> 2615
-        AND NOT (d.refclassid IN (3600, 3601) AND (EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = d.refclassid
-            AND e.objid = d.refobjid AND e.deptype = 'e') OR EXISTS (SELECT 1 FROM pg_catalog.pg_ts_dict y WHERE d.refclassid = 3600
-            AND y.oid = d.refobjid AND (y.dicttemplate < {o} OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE
-                e.classid = 3764 AND e.objid = y.dicttemplate AND e.deptype = 'e')))))
-    UNION ALL SELECT 2617, o.oid, 0, 2617, x.op FROM pg_catalog.pg_operator o CROSS JOIN LATERAL (VALUES (o.oprcom), (o.oprnegate)) x(op)
-        WHERE o.oid < {o} AND x.op >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617
+        WHERE d.objid < '{o}' AND d.objid > '0' AND d.refobjid >= '{o}' AND d.refclassid <> '3079' AND d.refclassid <> '2615'
+        AND NOT (d.refclassid IN ('3600', '3601') AND (EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = d.refclassid
+            AND e.objid = d.refobjid AND e.deptype = 'e') OR EXISTS (SELECT 1 FROM pg_catalog.pg_ts_dict y WHERE d.refclassid = '3600'
+            AND y.oid = d.refobjid AND (y.dicttemplate < '{o}' OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE
+                e.classid = '3764' AND e.objid = y.dicttemplate AND e.deptype = 'e')))))
+    UNION ALL SELECT '2617', o.oid, 0, '2617', x.op FROM pg_catalog.pg_operator o CROSS JOIN LATERAL (VALUES (o.oprcom), (o.oprnegate)) x(op)
+        WHERE o.oid < '{o}' AND x.op >= '{o}' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617'
             AND e.objid = x.op AND e.deptype = 'e')
-    UNION ALL SELECT 2753, a.amopfamily, 0, 2617, a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < {o}
-        AND a.amopopr >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617 AND e.objid = a.amopopr
+    UNION ALL SELECT '2753', a.amopfamily, 0, '2617', a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < '{o}'
+        AND a.amopopr >= '{o}' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617' AND e.objid = a.amopopr
                                     AND e.deptype = 'e')
-    UNION ALL SELECT 1247, k.contypid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.contypid < {o}
-        AND k.contypid > 0
-    UNION ALL SELECT 1259, k.conrelid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.conrelid < {o}
-        AND k.conrelid > 0 AND k.contype IN ('c', 'x')
-    UNION ALL SELECT 1247, y.oid, 0, 0, 0 FROM pg_catalog.pg_type y WHERE y.oid < {o} AND (y.typdefault IS NOT NULL OR
+    UNION ALL SELECT '1247', k.contypid, 0, '2606', k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= '{o}' AND k.contypid < '{o}'
+        AND k.contypid > '0'
+    UNION ALL SELECT '1259', k.conrelid, 0, '2606', k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= '{o}' AND k.conrelid < '{o}'
+        AND k.conrelid > '0' AND k.contype IN ('c', 'x')
+    UNION ALL SELECT '1247', y.oid, 0, '0', '0' FROM pg_catalog.pg_type y WHERE y.oid < '{o}' AND (y.typdefault IS NOT NULL OR
         y.typdefaultbin IS NOT NULL) AND (y.typname <> 'time_stamp' OR y.typdefault IS NULL OR y.typdefault <> 'CURRENT_TIMESTAMP(2)')
-    UNION ALL SELECT 0, 0, 0, 1255, p.oid FROM pg_catalog.pg_proc p WHERE p.oid >= {o} AND p.pronamespace = 11 AND p.proname IN (
+    UNION ALL SELECT '0', '0', 0, '1255', p.oid FROM pg_catalog.pg_proc p WHERE p.oid >= '{o}' AND p.pronamespace = '11' AND (p.proname IN (
         'timezone', 'btrim', 'ltrim', 'rtrim', 'like_escape', 'similar_escape', 'similar_to_escape', 'pg_collation_for', 'is_normalized',
         'overlaps', 'date_part', 'extract', 'normalize', 'position', 'substring', 'overlay', 'xmlexists', 'json_object')
-    UNION ALL SELECT 0, 0, 0, 2620, t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= {o} AND t.tgrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 2604, a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= {o} AND a.adrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 3256, p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= {o} AND p.polrelid < {o}
-    UNION ALL SELECT 0, 0, 0, 2618, r.oid FROM pg_catalog.pg_rewrite r WHERE r.oid >= {o} AND r.ev_class < {o}
-    UNION ALL SELECT 1259, h.inhparent, 0, 1259, h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= {o} AND h.inhparent < {o}
-    UNION ALL SELECT 1259, i.indrelid, 0, 1259, i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= {o}
-        AND i.indrelid < {o} AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= {o})"""
-# (the functions added to pg_catalog are those that SQL calls without their name: AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..)
+        OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc b WHERE b.oid < '{o}' AND b.proname = p.proname AND (p.proargtypes[0] IN ({t})
+            OR p.proargtypes[1] IN ({t}) OR b.proargtypes[0] IN ({a}) OR b.proargtypes[1] IN ({a}))) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '1255'
+                AND e.objid = p.oid AND e.deptype = 'e'))
+    UNION ALL SELECT '0', '0', 0, '2617', o.oid FROM pg_catalog.pg_operator o WHERE o.oid >= '{o}' AND o.oprnamespace = '11' AND
+        (o.oprleft IN ({t}) OR o.oprright IN ({t})) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617'
+            AND e.objid = o.oid AND e.deptype = 'e')
+    UNION ALL SELECT '0', '0', 0, '2605', k.oid FROM pg_catalog.pg_cast k WHERE k.oid >= '{o}' AND k.castfunc >= '{o}'
+        AND k.castsource IN ({t})
+    UNION ALL SELECT '0', '0', 0, '2620', t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= '{o}' AND t.tgrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '2604', a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= '{o}' AND a.adrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '3256', p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= '{o}' AND p.polrelid < '{o}'
+    UNION ALL SELECT '0', '0', 0, '2618', r.oid FROM pg_catalog.pg_rewrite r WHERE r.oid >= '{o}' AND r.ev_class < '{o}'
+    UNION ALL SELECT '1259', h.inhparent, 0, '1259', h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= '{o}' AND h.inhparent < '{o}'
+    UNION ALL SELECT '1259', i.indrelid, 0, '1259', i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= '{o}'
+        AND i.indrelid < '{o}' AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= '{o}')"""
+# (added to pg_catalog: the functions that SQL calls without their name, AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..; and, over
+# the types of the catalogs' own columns, what a query of the tool's may mean: a function named like one of PostgreSQL's, lower(name),
+# an operator, a cast; and any function named like one of PostgreSQL's that takes every type)
+# these types: "char", name, int2vector, regproc, oid, oidvector, pg_node_tree, arrays of the first ones, the other reg.. types, "any" ..
+_CATALOG_TYPES = ", ".join("'%d'" % n for n in (18, 19, 22, 24, 26, 30, 194, 1002, 1003, 1028, 2202, 2203, 2204, 2205, 2206, 2276, 2277,
+                                                2283, 4089, 4096))
+# "any", anyarray, anyelement, anynonarray, anycompatible, .. array, .. nonarray: count(relname) takes an added count(text) before these
+_ANY_TYPES = "'2276', '2277', '2283', '2776', '5077', '5078', '5079'"
 # the functions of PostgreSQL's own (14 to 18) whose body is a text; the others are 'internal', C, or hold no text
 _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog.text)",
                 "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
@@ -135,7 +151,7 @@ _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog
                 "anytextcat": "select $1::pg_catalog.text operator(pg_catalog.||) $2"}
 # the views of PostgreSQL's own (14 to 18) whose text runs a function that may act or run a text: none of those shipped does
 _VIEWS_THAT_RUN = """SELECT DISTINCT 2618, x.oid, 0, 0, 0 FROM (SELECT r.oid, pg_catalog.regexp_matches(r.ev_action::text,
-        ':(?:funcid|opfuncid|aggfnoid|winfnoid) ([0-9]+)', 'g') AS f FROM pg_catalog.pg_rewrite r WHERE r.oid < {o}) x
+        ':(?:funcid|opfuncid|aggfnoid|winfnoid) ([0-9]+)', 'g') AS f FROM pg_catalog.pg_rewrite r WHERE r.oid < '{o}') x
     JOIN pg_catalog.pg_proc p ON p.oid::text = x.f[1] WHERE p.provolatile = 'v' AND p.proname !~
         '^(set_config|pg_(hba_file_rules|ident_file_mappings|lock_status|prepared_xact|sequence_last_value))$|^pg_stat_get_'
         AND p.proname !~ '^pg_(show_|get_(aios|backend_memory_contexts|shmem_allocations|wait_events))'
@@ -222,19 +238,19 @@ class PostgresEngine(Engine):
         self.conn.execute("BEGIN")
         self.conn.execute("SET TRANSACTION READ ONLY")
         try:
-            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID))]
-            bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < %d AND p.prosqlbody "
-                          "IS NULL AND p.prolang <> 12 AND p.prolang <> 13" % FIRST_OID) if num >= 140000 else []
+            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID, t=_CATALOG_TYPES, a=_ANY_TYPES))]
+            bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < '%d' AND p.prosqlbody "
+                          "IS NULL AND p.prolang <> '12' AND p.prolang <> '13'" % FIRST_OID) if num >= 140000 else []
             found += [(1255, o, 0, 0, 0) for o, name, src in bodies if name != "_pg_expandarray" and
                       (name not in _TEXT_BODIES or num < 190000 and " ".join((src or "").split()) != _TEXT_BODIES[name])]
             if not found and num >= 140000:  # every column of the catalogs that holds a function or an operator
                 keys = {"pg_aggregate": "aggfnoid", "pg_range": "rngtypid"}
                 cols = read("SELECT c.relname, k.fkcols[1], k.pktable::oid, c.oid FROM "
-                            "pg_catalog.pg_get_catalog_foreign_keys() k JOIN pg_catalog.pg_class c ON c.oid = k.fktable WHERE "
-                            "k.pktable::oid IN (1255, 2617) AND k.is_array = false AND c.relname <> 'pg_statistic'")
+                            "pg_catalog.pg_get_catalog_foreign_keys() k JOIN pg_catalog.pg_class c ON c.oid = k.fktable::oid WHERE "
+                            "k.pktable::oid IN ('1255', '2617') AND NOT k.is_array AND c.relname <> 'pg_statistic'")
                 found = [tuple(r) for r in read(" UNION ALL ".join(
-                    "SELECT %d, x.%s::oid, 0, %d, x.%s::oid FROM pg_catalog.%s x WHERE x.%s::oid < %d "
-                    "AND x.%s::oid >= %d" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
+                    "SELECT '%d'::oid, x.%s::oid, 0, '%d'::oid, x.%s::oid FROM pg_catalog.%s x WHERE x.%s::oid < '%d' "
+                    "AND x.%s::oid >= '%d'" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
                                              FIRST_OID, col, FIRST_OID)
                     for t, col, pk, cls in cols for k in [keys.get(t, "oid")] if (t, col) != ("pg_aggregate", "aggfnoid")))]
             if not found and 140000 <= num < 190000:
@@ -244,7 +260,7 @@ class PostgresEngine(Engine):
                 if (1255, 3537) in [f[:2] for f in found]:  # the function that gives the names is itself changed
                     return ["pg_catalog.pg_describe_object"]
                 own, other = read("SELECT %s, %s" % tuple(
-                    "pg_catalog.pg_describe_object(%d, %d, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
+                    "pg_catalog.pg_describe_object('%d'::oid, '%d'::oid, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
                 out.append("%s uses %s" % (own, other) if own and other else other or "%s has a changed %s" % (
                     own, "default" if a == 1247 else "body"))
             return out + (["%d more" % (len(found) - 3)] if len(found) > 3 else [])
@@ -798,7 +814,7 @@ class PostgresEngine(Engine):
                 pg_catalog.format_type(c.casttarget, NULL), c.castsource::int8, c.casttarget::int8, %s AS calls FROM pg_cast c
                 WHERE c.castfunc <> 0) x WHERE calls IS NOT NULL ORDER BY 1, 2""" % (
                     self._CALLS % "c.castfunc::oid")):
-            of_type.append((Hidden("the cast from %s to %s" % (a, b), calls), [oa, ob]))
+            of_type.append((Hidden("the cast from %s to %s%s" % (a, b, " (one that only converts can be made WITH INOUT)" * (b == "text")), calls), [oa, ob]))
         for sch, name, oa, ob, calls in rows("""SELECT * FROM (SELECT n.nspname, o.oprname, o.oprleft::int8,
                 o.oprright::int8, %s AS calls FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace) x
                 WHERE calls IS NOT NULL ORDER BY 1, 2, 3, 4""" % (

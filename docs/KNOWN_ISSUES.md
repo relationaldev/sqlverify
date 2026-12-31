@@ -520,9 +520,15 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   server, and the run ended "Clean for sign-off", exit code 0. Look for them on both sides before a run: `SELECT
   oid::regprocedure FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND oid >= 16384`. If the list holds more
   than functions of extensions you know, leave the routines that use them out with `--exclude`.
-  **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, the run ends before anything is
-  read or called, with exit code 2 and its name. A function of another name added there is a reason to leave out what
-  calls it.
+  The same day: the tool's own questions to the catalog can run such a function too, and then `--exclude` does not help. With a
+  `pg_catalog.quote_ident(name)` that a superuser had added, the function ran and wrote its file although no routine of the
+  application calls it, and the run ended clean, exit code 0. If the list holds a function with the name of one of
+  PostgreSQL's own and no extension you know brought it, drop it on the copy before a run.
+  **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, or over the types of the
+  catalogs' own columns (`name`, `oid`) one with the name of any of PostgreSQL's own functions, an operator or a
+  cast, or one named like a function of PostgreSQL's that takes every type (`count(text)`), and no extension brought
+  it, the run ends before anything is read or called, with exit code 2 and its name; the question that finds it
+  cannot run it. A function of another name added there is a reason to leave out what calls it.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
@@ -558,6 +564,20 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   p.pronamespace <> 'pg_catalog'::regnamespace AND EXISTS (SELECT 1 FROM pg_proc b WHERE b.pronamespace =
   'pg_catalog'::regnamespace AND b.proname = p.proname)`, and leave the routines that call them out.
   **Repaired in 0.4.2:** such a function counts behind a dot as it does in a call.
+- **Added 2026-12-31, safety: PostgreSQL, a function called as a field is not seen when another field follows it.** PostgreSQL
+  reads `(x).f.a` as `(f(x)).a` when `f` is a function that takes the row type of `x` and returns a row. The tool takes the
+  `f` there for the name of a table or a value. With `SELECT max((q).f.a) FROM app.t q` in a routine, the routine was called,
+  the function wrote a file on the server, and the run ended "Clean for sign-off", exit code 0, also with `f` in a schema that
+  is read (reproduced with 0.4.1 on PostgreSQL 17, on databases stated to be copies). The same outcome with an own IMPLICIT
+  cast from a row type to `text`: `q.f` then calls an `f(text)` of a schema that is not read. Look for functions that take a
+  row: `SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_type t ON t.oid = p.proargtypes[0] WHERE p.pronargs = 1 AND
+  t.typtype = 'c' AND p.pronamespace <> 'pg_catalog'::regnamespace`, and for such casts: `SELECT castsource::regtype,
+  castfunc::regprocedure FROM pg_cast JOIN pg_type t ON t.oid = castsource WHERE t.typtype = 'c' AND castcontext = 'i'`.
+  Leave the routines and views that use those which do more than compute out with `--exclude`.
+  **Repaired in 0.4.2:** a name behind `(x).` is a call, also when another field follows. Where a row really has a
+  field of that name (`(o).addr.z` with a function `addr` that must not run), the two cannot be told apart, and the
+  routine or view is left out with the function's name: rename the function on both copies, or compare the routine by
+  hand. **The case of the IMPLICIT cast from a row type to `text` is open in 0.4.2.**
 - **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
   COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
   such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
@@ -859,6 +879,16 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   reads, ends UNDEFINED ON THIS DATA** with exit code 0, not SHAPE.
 - **`--call-timeout 0` means no time limit**, without a message; the stop after three time limits then never
   comes.
+
+## It can leave a whole database out
+
+- **Added 2026-12-31, new in 0.4.2: PostgreSQL, the script of implicit casts to text.** Many databases that came from
+  PostgreSQL 8.2 or older hold functions `pg_catalog.text(integer)`, `pg_catalog.text(bigint)` and so on, each with a
+  `CREATE CAST .. AS IMPLICIT`. Any comparison may run them, and nobody has read them: 0.4.2 leaves out every routine and
+  view of such a database, or ends before it reads anything, both with exit code 2. 0.4.1 compared it. **What to do:** on
+  both copies replace each cast: `DROP CAST (integer AS text); CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT;`, the
+  other types alike. The text is the same, and no function runs. If the cast to text of `oid` is among them, drop its
+  function `pg_catalog.text(oid)` too.
 
 ## It can take hours, or seem to hang
 

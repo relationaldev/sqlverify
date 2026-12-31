@@ -1024,7 +1024,9 @@ def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs
 
 @pytest.mark.parametrize("text,name", [
     ("select (1).w1", "w1"), ("select ($1) . \"w1\"", "w1"), ("select $1.w1", "w1"), ("select (array[1])[1].w1", "w1"),
-    ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", "")])
+    ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", ""),
+    ("select (r).w1.a from app.t r", "w1"), ("select ((r).w1).a from app.t r", "w1"), ("select w1.a from app.t w1", ""),
+    ("select app.w1.a from app.w1", ""), ("select (r).w1 .. 3", "w1")])
 def test_a_function_called_as_a_field_of_an_expression_is_a_call(text: str, name: str) -> None:
     from sqlverify import pg_builtins
     cat = _tcat({"w1": "select util.log_it('x')", "f": text})

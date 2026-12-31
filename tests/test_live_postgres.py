@@ -1023,15 +1023,43 @@ def test_a_default_of_a_view_is_followed_when_a_routine_writes_through_it(pg, ot
     assert {"w_plain", "v", "over_"} <= names and not names & {"w_v", "w_over_"}, names
 
 
-@pytest.mark.parametrize("sql", ["btrim(point) RETURNS text", "timezone(text, point) RETURNS int"])
+@pytest.mark.parametrize("sql", ["btrim(point) RETURNS text", "timezone(text, point) RETURNS int", "lower(name) RETURNS text",
+                                 "quote_ident(name) RETURNS text"])
 def test_a_function_that_sql_calls_without_its_name_added_to_pg_catalog_ends_the_run(pg, other, tmp_path, capsys, sql):
-    """TRIM(x), x AT TIME ZONE 'UTC' .. call the function of pg_catalog that fits, also one that somebody added."""
-    assert other.run("CREATE FUNCTION pg_catalog.%s LANGUAGE sql AS 'SELECT NULL::%s'" % (sql, sql.split()[-1])).ok
+    """TRIM(x), x AT TIME ZONE 'UTC' and the tool's own lower(nspname) call the function of pg_catalog that fits, also one that
+    somebody added: it raises an error here, which would be told."""
+    assert other.run("CREATE FUNCTION pg_catalog.%s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$" % sql).ok
     try:
         assert _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)[0] == 2
-        assert sql.split("(")[0] in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "function %s(" % sql.split("(")[0] in err and "SVTRAP" not in err, err
     finally:
         other.run("DROP FUNCTION pg_catalog.%s" % sql.split(" RETURNS")[0])
+
+
+@pytest.mark.parametrize("made,dropped,told", [
+    ("FUNCTION pg_catalog.pg_describe_object(a int, b int, c int) RETURNS text %s", "", ""),
+    ("FUNCTION pg_catalog.lower(a int) RETURNS text %s", "", ""),
+    ("FUNCTION public.sv_o(a oid, b int) RETURNS boolean %s", "OPERATOR pg_catalog.< (oid, int)", "operator"),
+    ("FUNCTION public.sv_c(a oid) RETURNS text %s", "CAST (oid AS text)", "cast from oid to text"),
+    ("FUNCTION public.sv_a(a bigint, b text) RETURNS bigint %s", "AGGREGATE pg_catalog.count(text)", "function count(text)")])
+def test_the_question_for_what_was_added_runs_nothing_of_it(pg, other, tmp_path, capsys, made, dropped, told):
+    body = "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$"
+    name = made[len("FUNCTION "):].split(" RETURNS")[0]
+    assert other.run("CREATE " + made % body).ok
+    try:
+        if dropped:
+            assert other.run({"OP": "CREATE OPERATOR pg_catalog.< (LEFTARG = oid, RIGHTARG = int, FUNCTION = public.sv_o)",
+                              "CA": "CREATE CAST (oid AS text) WITH FUNCTION public.sv_c(oid)",
+                              "AG": "CREATE AGGREGATE pg_catalog.count(text) (sfunc = public.sv_a, stype = bigint, initcond = 0)"}[
+                                  dropped[:2]]).ok
+        code = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)[0]
+        err = capsys.readouterr().err
+        assert "SVTRAP" not in err and (code == 2 and told in err if told else "were changed" not in err), err
+    finally:
+        if dropped:
+            other.conn.execute("DROP " + dropped)
+        other.conn.execute("DROP FUNCTION " + name)
 
 
 @pytest.mark.parametrize("path_set", [True, False])

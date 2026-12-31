@@ -480,9 +480,12 @@ def named_calls(c: str, held: Callable[[str], bool], field: Callable[[str, bool]
     out = []
     for m in _PG_WORD.finditer(c):
         name = _unq(m.group(0))
-        if not held(name) or re.match(r"\s*\.(?!\.)", c[m.end():m.end() + 200]):
+        if not held(name):
             continue
         q = _PG_QUALS.search(c[max(0, m.start() - 400):m.start()])
+        # a name before a dot is that of a schema, a table or a value, but for a field of an expression: (x).name.a
+        if not q.group(1) and re.match(r"\s*\.(?!\.)", c[m.end():m.end() + 200]):
+            continue
         quals = [_unq(x) for x in re.findall(_PG_IDENT, q.group(2))]
         dot = bool(q.group(1) or quals)
         if re.match(r"\s*\(", c[m.end():]):

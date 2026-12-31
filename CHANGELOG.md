@@ -69,15 +69,24 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
   `pg_catalog` alone. An operator or function of the application that fits the catalogs' types better is no longer
   taken. Statements in the report show this as `OPERATOR(pg_catalog.=)`.
 - Every name before a parenthesis is a call, whatever stands around it, unless PostgreSQL's grammar allows none there,
-  and a function called as a field is found behind functions and fields too.
+  and a function called as a field is found behind functions and fields too, and before another field: `(x).f.a`.
 - A routine whose `search_path` holds `"$user"` where a schema is named like a role, or whose path is put together, is
   left out.
 - Tables written by code in a rule, a `CHECK`, a `WHEN` or a `DEFAULT`, and partitions in other schemas, are followed
   with their triggers. `ON DELETE SET NULL` and `ON CONFLICT DO UPDATE` are followed as updates, and the operators of
   a foreign key are read.
-- What was added to `pg_catalog` after the server was made is read as code of the application.
+- What was added to `pg_catalog` after the server was made is read as code of the application. Where the tool's own
+  questions could run it, the run ends with exit code 2 and its name: a function named like one of PostgreSQL's own
+  (`lower(name)`), an operator or a cast, added over the types of the catalogs' own columns and by no extension; and any
+  function or aggregate named like one of PostgreSQL's own that takes every type (`count(text)`, `format(text, text)`).
 - `DO '...'` behind a name `case`, and in an SQL function with a cursor, is found.
 - With `standard_conforming_strings` off, a text value can no longer end a statement of the tool.
+
+**Implicit casts to text by a script.** A database that holds the script of implicit casts to text for applications of
+PostgreSQL 8.2 and older (functions `pg_catalog.text(integer)` and so on, each with a `CREATE CAST .. AS IMPLICIT`) is now
+left out whole, with exit code 2: any comparison may run these functions, and no one has read them. Version 0.4.1 compared
+it. On both copies replace each cast: `DROP CAST (integer AS text); CREATE CAST (integer AS text) WITH INOUT AS IMPLICIT;`.
+The text is the same, and no function runs. Drop `pg_catalog.text(oid)` too, if the script made it.
 
 ### Fixed: Oracle, code that was called without being read
 
