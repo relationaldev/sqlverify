@@ -478,6 +478,15 @@ run it against a server with `standard_conforming_strings` off.
   rows that other rows refer to, a partitioned table whose key ends with the partition column (`PRIMARY KEY (id, day)`:
   the new keys fall into no partition). Search `report.json` for `0 with no difference found in their effects` and compare
   such a trigger by hand.
+- **Added 2026-12-31: three more ways to a "Clean for sign-off" over code that was never tried** (each reproduced with
+  0.4.1 on PostgreSQL 17, exit code 0, with a port that was wrong there). (1) A function that does not compare the parameter
+  itself: with `v := upper(p)`, or in `substr(p, 1, 3) = 'C17'`, at most 12 constants are tried too, and with
+  `p = ANY(ARRAY['C01', ...])` none. (2) Two parameters that must hold two certain values at the same time
+  (`p = 'A12' AND q = 'B12'`): each value is tried, the pair only while the lists are short (found with 5, not with 12). (3) A
+  trigger whose own `RAISE` refuses every statement of the tool, because a row in another table is missing: what stands
+  behind the `RAISE` never ran, and the entry reads `NO DIFFERENCE IN n STATEMENTS`. The same with a partition that takes none
+  of the tool's new keys. For (3) search `report.json` for `0 with no difference found in their effects`; for (1) and (2)
+  call such a routine by hand with the values of its text.
 - **Added 2026-12-31: Oracle, with `--compare-effects` a change made through a LOB locator is not seen.** A routine that reads
   a table's CLOB with `SELECT .. INTO .. FOR UPDATE` and changes it with `DBMS_LOB.WRITEAPPEND` has no `UPDATE` in its
   text, and the tool does not compare that table. A port that forgot the change of the CLOB was `NO DIFFERENCE IN n
