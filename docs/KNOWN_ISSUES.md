@@ -370,6 +370,14 @@ run it against a server with `standard_conforming_strings` off.
   (`dblink`, `nextval`), the routine was called on both copies with `--compare-effects`, and that code ran, exit code 0
   (reproduced with 0.4.1 on PostgreSQL 18). Before a run look in `pg_proc.proconfig` for a `search_path` with a name in
   double quotes that holds capitals, and leave such routines out.
+- **Added 2026-12-31, safety: an own cast from the row type of a partition is not followed when the routine names only the
+  parent table.** In the test a partition had a row trigger with `NEW::text`, and the application had its own
+  `CREATE CAST (partition AS text) WITH FUNCTION ...`. A routine that inserts into the parent runs that function. The
+  tool did not see it: with `--compare-effects` it called the routine on both copies, the function took a value of a
+  sequence in a schema that the run does not read, which no rollback gives back, and the run was "Clean for sign-off",
+  exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). A trigger on a partition that calls such code directly is seen,
+  and the routine is left out. Before a run look in `pg_cast` for casts whose source type is the row type of a partition
+  and whose function is your own, and leave out the routines that write to its parent table.
 - **Added 2026-12-30: a difference that shows only in another session time zone is not found by one run.** The tool sets
   the session's time zone to UTC on both sides unless `--time-zone` names another. A view and a function with
   `(ts AT TIME ZONE 'UTC')::date` on the source and `ts::date` on the target agree there: "Clean for sign-off", exit
