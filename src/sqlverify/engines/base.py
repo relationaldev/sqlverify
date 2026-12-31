@@ -207,6 +207,7 @@ class Catalog:
     func_deps: dict = field(default_factory=dict)  # (schema, name) of a function -> set of keys it reads
     sources: list = field(default_factory=list)  # [(name, unit type, text)]: functions, procedures, packages, triggers
     packages: dict = field(default_factory=dict)  # Oracle: (schema, name) lower case -> Package
+    unsure: dict = field(default_factory=dict)  # Oracle: a name, lower case, that two objects have -> the reason
     synonyms: dict = field(default_factory=dict)  # Oracle: private synonym name lower -> (owner, object name); the
     # owner is '@' + the link for a synonym over a database link
     supplied: Any = None  # Oracle: builtins.Supplied, what the catalog says of code outside the application

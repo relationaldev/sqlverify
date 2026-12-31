@@ -412,6 +412,10 @@ class OracleEngine(Engine):
         r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM sys.all_synonyms WHERE owner IN %s" % sin)
         _need(r)
         for syn, town, tname, link in r.rows:
+            to = ("@" + link if link else town or "", tname or "")
+            if cat.synonyms.get(syn.lower(), to) != to:  # each of two schemas read has one: which is meant is not known
+                cat.unsure[syn.lower()] = ("uses the synonym %s, which leads to %s.%s in one of the schemas read and to %s.%s in "
+                                           "another" % (syn, *cat.synonyms[syn.lower()], *to))
             if link:
                 cat.synonyms[syn.lower()] = ("@" + link, tname or "")
             elif town and tname:

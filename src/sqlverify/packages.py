@@ -299,6 +299,8 @@ class Reach:
             if a in self.read:
                 if (a, b) in self.models:
                     return self._pkg_call((a, b), parts[2:])
+                if b in self.scat.synonyms and b not in self.units:
+                    return self._synonym(b, Site(parts[1:], site.next))
                 return [("unit", b)] if b in self.units else []
             key = self.package(a, cur)
             if key is not None:
@@ -309,11 +311,13 @@ class Reach:
                 return self._synonym(a, site)
             if self.units.get(a, "").lstrip()[:4].upper() == "TYPE":  # a static method of an object type: ty.g()
                 return [("unit", a)]
+        if a in self.outside.sup.public and self.outside.sup.public[a][0].lower() in self.read:
+            return self._synonym(a, site)  # a public synonym of the application's own code
         why = self.outside.outside(site)
         return [why] if why else []
 
     def _synonym(self, a: str, site: Site) -> list:
-        town, tname = self.scat.synonyms[a][:2]
+        town, tname = (self.scat.synonyms.get(a) or self.outside.sup.public[a])[:2]
         tk = (town.lower(), tname.lower())
         if tk in self.models:
             return self._pkg_call(tk, site.parts[1:])
