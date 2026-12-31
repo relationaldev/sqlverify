@@ -298,6 +298,8 @@ def unplaced(c: str, engine: str) -> list[str]:
     if re.search(r'(?<![\w$])u&"', c):
         out.append('holds a name written U&"...", which is not read: %s' % NOT_READ)
     # a DO block whose body was read here as PL/pgSQL, but whose language, named behind it, is another
+    if re.search(r"(?<![\w$.])treat\s*\(", c):  # TREAT(x AS f) is no cast on PostgreSQL: it calls the function f(x)
+        out.append("holds TREAT(... AS name), which calls the function of that name: %s" % NOT_READ)
     if re.search(r"(?<![\w$.])do\b(?!\s+(?:nothing|update|also|instead)\b)", c) and \
             any(x != "plpgsql" for x in re.findall(r"(?<![\w$.\"])language\s*(\"?[\w$]+|'')", c)):
         out.append(_DO_NOT_READ)

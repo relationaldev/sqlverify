@@ -866,6 +866,17 @@ def test_a_do_block_that_is_read_and_does_nothing_changes_nothing(text: str) -> 
     assert sources.direct_reasons(text, "postgres") == []
 
 
+@pytest.mark.parametrize("call", ["treat('r'::text as wipe)", "TREAT ( p AS wipe )", "treat(/**/p as app.wipe)", "treat(p\nas wipe)"])
+def test_treat_calls_the_function_of_the_name_it_gives(call: str) -> None:
+    from sqlverify import pg_builtins, writes
+    cat = _tcat({"f": "begin perform %s; return 1; end" % call, "k": "select f()", "g": "begin perform app.treat_all(1); return 1; end",
+                 "h": "select treat, 'treat(1 as x)' from app.t", "treat_all": "select 1"})
+    got = functions.closure(cat, "postgres", pg_builtins.unit_reasons(cat, target=True))
+    assert "holds TREAT" in got["f"][0] and "holds TREAT" in got["k"][0] and not got["g"] and not got["h"], got
+    assert any("holds TREAT" in x for x in writes.forbidden(cat.units["f"], "postgres"))
+    assert not [x for x in sources.direct_reasons("select treat(o as app.t2) from app.t", "oracle") if "TREAT" in x]
+
+
 def test_a_view_or_a_place_without_a_text_is_not_taken_for_harmless() -> None:
     from sqlverify import pg_builtins
     cat = _with_hidden({"f": "select 1 from v", "g": "select 1 from util.w"}, ("the view util.w", "", {"names": {"util.w"}, "view": ("util", "w")}),
