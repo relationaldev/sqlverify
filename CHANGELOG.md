@@ -63,7 +63,8 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - `--copy-rows` stops before it changes anything when another table inherits from one that is to be copied.
 - `--copy-rows` stops too for a trigger or a rule set to `ENABLE REPLICA`, and for an event trigger that a refresh
   fires. A materialized view whose code writes is not refreshed, and a table with statistics that run code of the
-  application is not copied.
+  application is not copied. Where the account may not set `session_replication_role`, the message says which right it
+  needs.
 - The tool's own questions to the catalogs, also those of a run without the two options, are read by the server under
   `pg_catalog` alone. An operator or function of the application that fits the catalogs' types better is no longer
   taken. Statements in the report show this as `OPERATOR(pg_catalog.=)`.
@@ -95,12 +96,14 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - A name with a dollar that begins like a word of SQL is a name: `OPEN c FOR select$x` is dynamic SQL, and `INSERT ALL
   INTO a (x$select) ... INTO t` writes `t` too.
 - A text that holds an `oradb` address, by which an XPath or XQuery reads a table or a view, is left out, and so is
-  whatever runs a stylesheet, or an XPath or XQuery that is not one plain text.
+  whatever runs a stylesheet, or an XPath or XQuery that is not one plain text, also in `UPDATEXML`, `DELETEXML` and
+  the other functions that change XML, and in a text quoted as `q'[...]'`.
 - What the catalog does not show is a reason to leave out, with the grant that shows it: an unknown type of object, a
   name that was not read, a question that failed. Whose an operator is comes from its owner, not from its name.
 - Analytic views, hierarchies and property graphs, storage tables of nested tables and path tables, types of
   `ASSOCIATE STATISTICS` and of indexes, packages named like Oracle's but for capitals or like their schema, and
-  synonyms written with their schema or public ones are followed or left out.
+  synonyms written with their schema or public ones are followed or left out. Where a public synonym to a package has the
+  name of a schema that is read, Oracle takes the package in `SCHEMA.NAME`: the routines of that schema are left out.
 - What names `ORA_IS_COLUMN_AUTHORIZED` is left out unless `DBA_OBJECTS` shows that no object has that name: in a query
   Oracle runs the application's function of that name, and `ALL_DEPENDENCIES` does not say so.
 - A row policy (`DBMS_RLS`) on a table of the source, and the handler of an audit policy that the account can see, is

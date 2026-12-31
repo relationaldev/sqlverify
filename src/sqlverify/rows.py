@@ -201,7 +201,12 @@ def copy_tables(src: Engine, tgt: Engine, scat: Catalog, tcat: Catalog, tp: Pair
             kept.add((sch, mv))
             log.warning("--copy-rows: the materialized view %s.%s will not be refreshed, since it runs code that must not run: "
                         "%s", sch, mv, why[:300])
-    conn.execute("SET session_replication_role = replica")
+    try:
+        conn.execute("SET session_replication_role = replica")
+    except Exception as e:  # noqa: BLE001 (the right is missing)
+        raise ValueError("--copy-rows: this account may not set session_replication_role, which keeps the target's triggers from firing "
+                         "(%s): connect as a superuser or, on PostgreSQL 15 and later, GRANT SET ON PARAMETER session_replication_role TO "
+                         "the account; nothing was changed" % str(e).strip().split("\n")[0]) from e
     path = tgt.application_path()  # type: ignore[attr-defined]  # a CHECK, a default or a type of the tables runs under it
     path.__enter__()
     try:

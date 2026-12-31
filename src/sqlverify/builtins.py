@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 
 from .plsql import Site, call_sites, tokens, wrapped
-from .sources import _closing, split_args, strip_comments
+from .sources import _closing, literal_end, split_args, strip_comments
 
 # Oracle-supplied packages whose every routine changes no data and acts nowhere outside the call
 PURE_PACKAGES = {
@@ -64,6 +64,9 @@ PURE_ROUTINES = {
 }
 # Oracle-supplied standalone functions that public synonyms name and that SQL itself defines as its own functions
 PURE_STANDALONE = {"xmlagg": "SQL's XMLAGG aggregate", "collect": "SQL's COLLECT aggregate",
+                   # as ALL_DEPENDENCIES names XMLAGG, COLLECT, XMLSEQUENCE and XMLTABLE
+                   "sys_ixmlagg": "XMLAGG", "sys_nt_collect": "COLLECT", "xmlsequencefromxmltype": "XMLSEQUENCE, XMLTABLE",
+                   "xqsequencefromxmltype": "XMLTABLE", "xmlsequencefromrefcursor2": "XMLSEQUENCE of a cursor",
                    "sys_xmlagg": "SQL's SYS_XMLAGG aggregate"}
 # Oracle-supplied packages whose calls act outside the call or its transaction (jobs, files, the network, pipes,
 # alerts, queues, locks, statistics, sessions): named as changing data rather than as unknown
@@ -92,6 +95,7 @@ class Supplied:
     routines: dict = field(default_factory=dict)  # Oracle-supplied package (lower) -> its routine names (lower)
     lob_out: set = field(default_factory=set)  # its routines and methods with a LOB, or what may hold one, as OUT or IN OUT
     lob_unseen: set = field(default_factory=set)  # packages the tool lets run whose arguments the account does not see
+    over: set = field(default_factory=set)  # public synonyms (lower) named like a schema read, to what is no table or view
 
 
 # names of SQL's own functions by which a statement of a unit runs a function of the application of that name without a
@@ -101,10 +105,10 @@ UNNOTED = {"ora_is_column_authorized"}
 # with methods is not known (DBURITYPE reads a view through a text, HTTPURITYPE sends a request)
 PURE_TYPES = frozenset((
     "xmltype anydata anytype anydataset sdo_geometry json_element_t json_object_t json_array_t json_scalar_t "
-    "json_key_list xmlgenformattype").split())
+    "json_key_list xmlgenformattype aggxmlimp sys_nt_collect_imp").split())  # the last two: XMLAGG and COLLECT in a view
 # what a unit may depend on without running code through it (a table's rows, a stored result, a name)
 _NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT", "EDITION", "XML SCHEMA", "CONTEXT",
-            "DIRECTORY")
+            "DIRECTORY", "DOMAIN")
 # of Oracle's own: a package is judged by the routine that the text calls (`Resolver`), and an operator is SQL's
 _OF_ORACLE = ("PACKAGE", "PACKAGE BODY", "TYPE", "VIEW", "SYNONYM", "OPERATOR", "INDEXTYPE", "DOMAIN", "LANGUAGE")
 # code whose text no catalog view of the tool shows
@@ -154,9 +158,9 @@ class Unread:
                 name.lower() not in PURE_TYPES:
             return "uses %s, an Oracle-supplied object type that is not on the list of those known to change no data: " \
                    "%s" % (shown, _UNKNOWN)
-        if owner in self.maintained and typ in ("FUNCTION", "PROCEDURE") and name.lower() not in PURE_STANDALONE:
-            return "calls %s, an Oracle-supplied routine that is not on the list of built-ins known to change no data: %s" % (
-                shown, _UNKNOWN)
+        if owner in self.maintained and typ in ("FUNCTION", "PROCEDURE"):
+            return "" if name.lower() in PURE_STANDALONE else (
+                "calls %s, an Oracle-supplied routine that is not on the list of built-ins known to change no data: %s" % (shown, _UNKNOWN))
         if typ in _NO_CODE or owner in self.maintained and typ in _OF_ORACLE:
             return ""
         if typ == "SYNONYM":
@@ -337,21 +341,38 @@ _XPATH = set("text node comment element attribute processing-instruction count s
              "last contains starts-with ends-with matches concat substring substring-before substring-after string-length string-join "
              "normalize-space translate upper-case lower-case name local-name namespace-uri floor ceiling round abs data exists empty "
              "distinct-values if in return and or then else where satisfies".split())
-_XML_READS = re.compile(r"(?i)(?<![\w$#])((?:[\w$#]+\s*|\)\s*|\"\s*)\.\s*)?\"?(xmltransform|transform|xmlquery|xmltable|xmlexists|existsnode|extract|extractvalue)"
-                        r"\"?\s*\(")
+_XML_READS = re.compile(r"(?i)(?<![\w$#])((?:[\w$#]+\s*|\)\s*|\"\s*)\.\s*)?\"?(xmltransform|transform|xmlquery|xmltable|xmlexists|existsnode|extract|extractvalue|"
+                        r"updatexml|deletexml|insertchildxml(?:before|after)?|appendchildxml|insertxml(?:before|after))\"?\s*\(")
+_CHAIN = re.compile(r'(?<![\w$#".])((?:"?[\w$#]+"?\s*\.\s*){1,2})$')
 
 
-def _by_address(text: str, own: set = frozenset()) -> list[str]:
+def _one_quote(text: str) -> str:
+    """The text with each q'[..]' written as a plain literal."""
+    out: list = []
+    i, j = 0, text.find("'")
+    while j >= 0:
+        end, q = literal_end(text, j), re.search(r"(?i)(?<![\w$#])n?q$", text[max(i, j - 3):j])
+        out += [text[i:j - len(q.group())], "'%s'" % text[j + 2:end - 2].replace("'", "''")] if q else [text[i:end]]
+        i, j = end, text.find("'", end)
+    return "".join(out) + text[i:]
+
+
+def _by_address(text: str, own: set = frozenset(), read: set = frozenset()) -> list[str]:
     """An XPath, XQuery or stylesheet reads a table or a view, and what that view runs, by its address. A stylesheet may stand in
     a table: whatever runs one gives a reason; whatever runs an XPath or XQuery gives one too, unless that is one plain text
-    that calls nothing but `_XPATH` (own: the names of the application's packages, whose own routines of these names are none)."""
-    t = strip_comments(text or "")
+    that calls nothing but `_XPATH` (own: the names of the application's packages and units, whose own routines of these names
+    are none; read: its schemas)."""
+    t = _one_quote(strip_comments(text or ""))
     if re.search(r"(?i)oradb", t):
         return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
     for m in _XML_READS.finditer(t):
-        before, name = (m.group(1) or "").strip(' ."\n\t').lower(), m.group(2).lower()
-        if before in own and not re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(before), t) or \
-                name == "transform" and not m.group(1):
+        name, chain = m.group(2).lower(), _CHAIN.search(t[max(0, m.start() - 300):m.end(1)]) if m.group(1) else None
+        path = re.sub(r'["\s]', "", chain.group(1)).lower().split(".")[:-1] if chain else []
+        # PACKAGE.NAME, OWNER.NAME or OWNER.PACKAGE.NAME of the application, where no variable, alias or column has the first name
+        ours = path[-1:] and (path[-1] in own and (len(path) == 1 or path[0] in read) or path[0] in read and len(path) == 1 and name in own)
+        if ours and not re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(path[0]), re.sub(
+                r'(?i)\b(?:package(?:\s+body)?|end)\s+(?:"?[\w$#]+"?\s*\.\s*)?"?%s"?(?=\s*(?:;|(?:is|as|authid)\b))' % re.escape(
+                    path[-1]), " ", t)) or name == "transform" and not m.group(1):
             continue
         args = split_args(t[m.end():_closing(t, m.end())])
         if name == "extract" and not m.group(1) and len(args) == 1:
@@ -360,6 +381,8 @@ def _by_address(text: str, own: set = frozenset()) -> list[str]:
             return ["runs a stylesheet, which may read any table or view by its address: %s" % _UNKNOWN]
         if name[:3] == "xml":  # the grammar takes texts only
             paths = re.findall(r"'(?:[^']|'')*'", " ".join(args))
+        elif name == "updatexml":
+            paths = args[1::2]
         else:
             paths = args[0 if m.group(1) else 1:][:1]
         if not paths or any(not re.fullmatch(r"\s*'(?:[^']|'')*'\s*", x) or "(:" in x or
@@ -391,7 +414,7 @@ class Resolver:
         self.views: dict[str, str] = {}  # the views whose reading runs code that must not run (`resolver_for`)
         # the schemas read whose name a unit or a synonym of the application has too: Oracle takes that one first in S.R
         self.locks = False  # whether a text of the application locks rows by FOR UPDATE (`resolver_for`)
-        self.shadowed = {s for s in self.read if s in app_names or s in synonyms}
+        self.shadowed = {s for s in self.read if s in app_names or s in synonyms or s in self.sup.over}
 
     def is_supplied_package(self, name: str) -> bool:
         if name in self.app:
@@ -515,7 +538,7 @@ class Resolver:
         """The reasons of a unit that its text does not show (`Unread.of_unit`), and that of a call by its schema's name."""
         owners = {k[0].lower() for t in types or _UNIT_TYPES for k in self.unread.units_named().get((name, t), [])} if self.unread and \
             self.shadowed else set()
-        return [self._shadow(o, "%s.%s" % (o, name)) for o in sorted(owners & self.shadowed)] + _by_address(text, self.app) + (
+        return [self._shadow(o, "%s.%s" % (o, name)) for o in sorted(owners & self.shadowed)] + _by_address(text, self.app, self.read) + (
             self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text) if self.unread is not None else [])
 
     def lob(self, text: str) -> str:
@@ -530,7 +553,7 @@ class Resolver:
         out: list[str] = []
         if wrapped(text):
             out.append("the text is wrapped: what it does is unknown")
-        out += _by_address(text, self.app) + [x for x in [self.lob(text)] if x]
+        out += _by_address(text, self.app, self.read) + [x for x in [self.lob(text)] if x]
         for s in call_sites(text):
             r = self.outside(s)
             if r and r not in out:

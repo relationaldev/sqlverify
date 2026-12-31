@@ -1474,6 +1474,8 @@ LOG_OF_T = {"_mview_logs": [("APP", "T", "MLOG$_T")]}
     ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", 'UPPER("ID")')]}, "APP", False, {}),
     (LOG_OF_T, "READER", False, {"t": "cannot see what hangs on it"}), (LOG_OF_T, "READER", True, {}),
     ({"internal": [("T", "MVIEW LOG")]}, "READER", False, {"t": "a table that this account cannot see (mview log)"}),
+    ({"nested =": [], "_all_tables": [("APP", "LOG$T")], "_triggers WHERE": [("APP", "LOG$T")]}, "APP", False, {}),
+    ({"_triggers WHERE": [("APP", "MLOG$_X")]}, "APP", False, {n: "does not say with which table" for n in "tpq"}),
     ({"REFERENCE": [("APP", "P", "APP", "Q")], "_ind_exp": [("APP", "Q", '"APP"."ACT"("ID")')]}, "APP", False, {"p": "APP.Q"}),
     ({"REFERENCE": [("APP", "P", "APP", "Q")], "_triggers WHERE": [("APP", "Q")]}, "APP", False, {}),
     ({"REFERENCE": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
@@ -1505,6 +1507,46 @@ def test_what_writes_such_a_table_is_left_out() -> None:
     assert not _reacher(cat, "oracle").read(text, "app")["forbidden"]
     cat.facts.setdefault(key, TableFacts()).server_writes = "writes X, and with it"
     assert "writes X" in _reacher(cat, "oracle").read(text, "app")["forbidden"][0]
+
+
+@pytest.mark.parametrize("text,own,told", [
+    ("x := UPDATEXML(x, '/a[document(\"/ora' || 'db/A/V\")]', 'q');", (), True), ("x := UPDATEXML(x, '/a/b', p_v);", (), False),
+    ("x := UPDATEXML(x, '/a', 'q', '/b' || p, 'r');", (), True), ("x := APPENDCHILDXML(x, p_path, y);", (), True),
+    ("x := INSERTCHILDXMLBEFORE(x, p_path, 'c', y);", (), True), ("x := DELETEXML(x, '/a/b');", (), False),
+    ("SELECT XMLQUERY(q'[(\"'\", fn:collection(\"or&#97;db:/A/V\"))]' RETURNING CONTENT) INTO x FROM dual;", (), True),
+    ("SELECT XMLQUERY(q'[(\"'\", /a/b)]' PASSING y RETURNING CONTENT) INTO x FROM dual;", (), False),
+    ("x := etl.transform(1);", ("etl",), False), ("x := app.transform(1);", ("transform",), False),
+    ("x := app.etl.transform(1);", ("etl",), False), ("x := app.transform(1);", (), True), ("x := t.etl.transform(1);", ("etl",), True),
+    ("etl XMLTYPE; x := etl.transform(y);", ("etl",), True), ("app XMLTYPE; x := app.transform(y);", ("transform",), True),
+    ("PACKAGE BODY app.etl IS FUNCTION g RETURN NUMBER IS BEGIN RETURN etl.transform(1); END; END etl;", ("etl",), False)])
+def test_what_reads_by_an_address_in_a_text_of_oracle(text: str, own: tuple, told: bool) -> None:
+    assert bool(builtins._by_address(text, set(own), {"app"})) == told
+
+
+@pytest.mark.parametrize("sql,refs,told", [
+    ("SELECT app.a FROM app", {("W", "VIEW"): [("APP", "TABLE")]}, False),
+    ("SELECT app.a FROM app", {("W", "VIEW"): [("A", "FUNCTION")]}, True),  # an object that the account does not see
+    ("SELECT app.a FROM app", {}, True), ("SELECT app.a(1) FROM app", {("W", "VIEW"): [("APP", "TABLE")]}, True)])
+def test_a_column_of_what_is_named_like_the_schema_is_no_object(sql: str, refs: dict, told: bool) -> None:
+    cat = _seen({}, refs, {"APP": ["TABLE"]}, {"W": sql}, own=True)
+    assert ("names APP.A" in packages.views_that_run(cat).get("w", "")) == told
+
+
+@pytest.mark.parametrize("ref,why", [
+    (("SYS", "SYS_IXMLAGG", "FUNCTION"), ""), (("SYS", "SYS_NT_COLLECT_IMP", "TYPE"), ""), (("SYS", "XQSEQUENCEFROMXMLTYPE", "FUNCTION"), ""),
+    (("APP", "EMAIL", "DOMAIN"), ""), (("SYS", "OTHER_F", "FUNCTION"), "not on the list"), (("SYS", "OTHER_T", "TYPE"), "not on the list"),
+    (("APP", "SYS_IXMLAGG", "FUNCTION"), "whose text this account cannot see"), (("OTH", "SYS_NT_COLLECT", "FUNCTION"), "not read"),
+    (("APP", "AGGXMLIMP", "TYPE"), "cannot see")])
+def test_what_oracle_notes_for_xmlagg_collect_and_xmltable_is_harmless_only_as_its_own(ref: tuple, why: str) -> None:
+    got = builtins.Unread(read={"APP"}, maintained={"SYS"}).why(*ref)
+    assert why in got if why else not got, got
+
+
+def test_a_public_synonym_named_like_the_schema_hides_it() -> None:
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS BEGIN RETURN app.g; END;", "g": "FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;"})
+    assert not builtins.unit_reasons(cat)["f"]
+    cat.supplied = builtins.Supplied(over={"app"})
+    assert "which Oracle takes first" in builtins.unit_reasons(cat)["f"][0]
 
 
 def test_the_tools_own_statements_name_oracles_packages_with_their_owner() -> None:

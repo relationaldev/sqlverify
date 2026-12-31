@@ -535,7 +535,8 @@ both sides: the row count and a checksum of all rows (read through the drivers, 
 its midnight), over the columns both hold. A table whose stored columns differ, or whose rows differ, is listed,
 and every view and function that reads it (through other views and functions, from the engines' dependency
 catalogs and the functions' texts) is left out with that reason. With `--copy-rows` the rows are first copied from
-the source (triggers and foreign keys not fired while loading), then checked the same way.
+the source (triggers and foreign keys not fired while loading), then checked the same way. For that the target account
+must be a superuser or, on PostgreSQL 15 and later, hold `SET` on the parameter `session_replication_role`.
 
 ### How functions are called
 

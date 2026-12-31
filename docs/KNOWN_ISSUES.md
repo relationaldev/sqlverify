@@ -468,8 +468,13 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   both read as 0.3, and the verdict is `NO DIFFERENCE`, without a word about it (reproduced with 0.4.1 on PostgreSQL 17; the
   same routines without the setting are `DIFFERENT`). Before a run search the texts of your routines for
   `extra_float_digits`, and compare those that lower it by hand.
-  **Repaired in 0.4.2:** a routine or a view whose text, or that of what it calls, may set it is left out, with this
-  reason. A `SET` in the routine's own header is taken back at its end and does no harm.
+  The same, much rarer, with `DateStyle` and `timestamptz` (reproduced with 0.4.1 on PostgreSQL 18; also for ranges and
+  arrays of it): a routine that sets a style other than ISO gets the zone printed as letters. Where a clock change repeats
+  an hour and both hours carry the same letters (`Europe/Moscow` on 2014-10-26), two times one hour apart are printed
+  alike, and the verdict is `NO DIFFERENCE`.
+  **Repaired in 0.4.2:** a routine or a view whose text, or that of what it calls, may set `extra_float_digits` is
+  left out, with this reason. A `SET` in the routine's own header is taken back at its end and does no harm. **The
+  case of `DateStyle` is open in 0.4.2.**
 - **Added 2026-12-30: a parameter of some types is called with `NULL` alone, and the report does not say so.** The tool
   has no values of its own for `uuid`, `bytea`, `time`, `timetz`, `inet`, `cidr`, `bit`, `varbit`, `oid`, `tsvector`,
   `point`, ranges, domains and composite types. Unless a column with the parameter's name holds values, a function that
@@ -734,8 +739,8 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
 - **Added 2026-12-31, safety: Oracle, more code that the tool does not see and runs** (each reproduced with 0.4.1 from
   Oracle to PostgreSQL, with `--compare-effects`, as the owner of the schema and, where nothing else is said, also with the
   rights that the README lists; the code sent messages through `DBMS_PIPE`, which no rollback takes back; "Clean for
-  sign-off", exit code 0, except for the path table in (2), the reservable column in (3), (6) and (7), where the run told a
-  difference for another reason).
+  sign-off", exit code 0, except for the path table in (2), the reservable column in (3), (6), (7) and (8), where the run
+  told a difference for another reason).
   (1) A function reads an analytic view, a hierarchy or a property graph, and the view below calls a function of the
   application. (2) An index on a function of the application stands on the storage table of a nested table, or on the
   path table of an XML index: an `INSERT` into the main table runs it. (3) Beside a materialized view log with a trigger,
@@ -743,16 +748,21 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   looked at. The same for a child partitioned by reference that the account has no right on. (4) An XQuery reads a view
   through an address (`oradb:/SCHEMA/VIEW`), in six spellings (tried as the owner only).
   (5) A package has the name of its schema: a call written `"S"."F"` goes to the package's function `F`, the tool
-  read the function `F` that stands alone (acted as the owner only). (6) An `UPDATE` or `DELETE` over a query behind
-  a word that ends in
+  read the function `F` that stands alone (acted as the owner only). The same with a **public** synonym that has the name
+  of the schema and leads to a package of the application, when `F` writes data (acted with every set of rights
+  tried). (6) An `UPDATE` or `DELETE` over a query behind a word that ends in
   `KEY`, `FOR` or `FUNCTION`, such as `FORALL i IN 1..KEY UPDATE (SELECT c, a FROM t) SET ..`: the table is not taken as
   written, and its trigger ran.
   (7) A stylesheet that stands in a table and reads a view with `document('/oradb/..')`, and the same `document` with an
-  address that is put together in `EXISTSNODE`, `EXTRACT` or `EXTRACTVALUE`. Before a run search the source for these
+  address that is put together in `EXISTSNODE`, `EXTRACT` or `EXTRACTVALUE`. (8) The same, with an address that is put
+  together, in the functions that change XML: `UPDATEXML`, `DELETEXML`, `INSERTCHILDXML`, `APPENDCHILDXML` and
+  `INSERTXMLBEFORE`. (9) An address in `XMLQUERY` with a letter written as a character reference (`or&#97;db:`), also in a
+  text quoted as `q'[...]'`. Before a run search the source for these
   forms, and leave out the routines that use them.
   **Repaired in 0.4.2:** (1), (2) and (3) are looked for, and where the account cannot see them the reason names the
-  grant; (4) and (7) whatever runs a stylesheet, or an XQuery or XPath that is not one plain text, is left out; (5)
-  such a name is ambiguous, and the routine is left out; (6) the table is taken as written.
+  grant; (4), (7), (8) and (9) whatever runs a stylesheet, or an XQuery or XPath that is not one plain text, is left
+  out; (5) such a name is ambiguous, also when a public synonym has it, and the routine is left out; (6) the table is
+  taken as written.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:

@@ -149,6 +149,10 @@ class Reach:
             self.by_name[k[1]].append(k)
         self.pkg_names = set(self.by_name)
         self.seen = None if scat.unread is None else {(o.lower(), n.lower()) for o, n in scat.unread.objects}
+        refs = scat.unread.refs if scat.unread is not None else {}
+        self.used = {(r[0].lower(), r[1].lower()) for rows in refs.values() for r in rows}  # also what the account cannot see
+        self.listed = {(o.lower(), n.lower(), t) for o, n, t in refs}  # the units of which the catalog says what they use
+        self.at: tuple = ()  # the node that `edges` reads
         self.units = {n: t for n, t in scat.units.items() if n not in self.pkg_names}
         # code outside the application: Oracle-supplied packages, other schemas, synonyms, database links
         self.outside: Resolver = resolver_for(scat, other_schemas, views=views)
@@ -227,6 +231,7 @@ class Reach:
         if node in self.cache:
             return self.cache[node]
         cur = node[1] if node[0] in ("own", "r", "init") else None
+        self.at = node
         out: list = []
         if cur is not None and node[0] != "init":
             out.append(("init", cur))
@@ -300,7 +305,7 @@ class Reach:
                     return self._pkg_call((a, b), parts[2:])
                 if b in self.scat.synonyms and b not in self.units:
                     return self._synonym(b, Site(parts[1:], site.next))
-                return [("unit", b)] if b in self.units else self._no_unit(a, b)
+                return [("unit", b)] if b in self.units else self._no_unit(a, b, len(parts) == 2 and site.next != "(")
             key = self.package(a, cur)
             if key is not None:
                 return self._pkg_call(key, parts[1:])
@@ -315,9 +320,15 @@ class Reach:
         why = self.outside.outside(site)
         return [why] if why else []
 
-    def _no_unit(self, a: str, b: str) -> list:
+    def _no_unit(self, a: str, b: str, column: bool = False) -> list:
         """A name of a schema read that is no unit: nothing for an object that holds no code or whose reason is said
-        elsewhere (`Resolver.outside`), else that it is not seen."""
+        elsewhere (`Resolver.outside`), else that it is not seen. column: it may be the column of a table, an alias or a
+        record named like the schema; it is, where the catalog lists what the unit uses and no such object."""
+        if column and (a, b) not in self.used and self.at[0] in ("own", "r", "init"):
+            keys = [(*k, "VIEW") for k in self.scat.views if k[1] == self.at[2]] if self.at[1] is None else [
+                (*self.at[1], t) for t in ("PACKAGE", "PACKAGE BODY") if t == "PACKAGE" or self.models[self.at[1]].pkg.body]
+            if keys and self.listed.issuperset(keys):
+                return []
         return [] if self.seen is None or (a, b) in self.seen else [
             "names %s.%s, which this account cannot see: what it does is unknown" % (a.upper(), b.upper())]
 

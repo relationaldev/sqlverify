@@ -450,6 +450,11 @@ class OracleEngine(Engine):
                       "o.oracle_maintained FROM sys.all_synonyms s LEFT JOIN sys.all_objects o ON o.owner = s.table_owner "
                       "AND o.object_name = s.table_name AND o.object_type IN ('PACKAGE', 'FUNCTION', 'PROCEDURE') "
                       "WHERE s.owner = 'PUBLIC' AND (s.db_link IS NOT NULL OR o.object_type IS NOT NULL)")
+        r = self.run("SELECT s.synonym_name FROM sys.all_synonyms s WHERE s.owner = 'PUBLIC' AND s.synonym_name IN %s AND NOT EXISTS (SELECT "
+                     "1 FROM sys.all_objects o WHERE o.owner = s.table_owner AND o.object_name = s.table_name AND o.object_type IN "
+                     "('TABLE', 'VIEW', 'SEQUENCE'))" % sin)
+        _need(r)
+        sup.over = {x[0].lower() for x in r.rows}
         if not (r1.ok and r2.ok and r3.ok):
             log.warning("the catalog of Oracle-supplied code could not be read (%s); its names are used instead",
                         (r1.error or r2.error or r3.error)[:200])
@@ -1034,7 +1039,8 @@ class OracleEngine(Engine):
         # tables no routine writes by name, or whose name says that it may be so
         odd = {tuple(x) for x in ask("SELECT owner, table_name FROM {v}_all_tables WHERE owner IN %s AND (nested = 'YES' OR secondary = "
                                      "'Y' OR iot_type IN ('IOT_OVERFLOW', 'IOT_MAPPING'))" % sin)[0]}
-        odd |= {k for k in fires | calls | columns if "$" in k[1] and k[0] in cat.schemas}
+        odd |= {k for k in fires | calls | columns if k[0] in cat.schemas and re.match(
+            r"\w*\$_|(?:DR|AW|DM|CR|SYS|BIN|VECTOR)\$|SYS_\w*\$", k[1])}  # as Oracle names its own: LOG$T is a table like any other
         odd |= {tuple(x) for x in ask("SELECT table_owner, table_name FROM {v}_xml_out_of_line_tables", need=False)[0]}
         # one that the account is not shown: DBA_OBJECTS alone says whether it is of that kind
         rows, all_objects = ask("SELECT owner, object_name FROM {v}_objects WHERE secondary = 'Y' AND owner IN %s" % sin)
