@@ -681,6 +681,16 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.p1 VALUES (k + 100, 1); RETURN k;"),
          _FN % ("okq(k int) RETURNS int", "INSERT INTO sqlverify_t.q1 VALUES (k + 100, 1); RETURN k;")],
         {"okq"}, {"f", "p1:insert"}),
+    "the cast of an array": (
+        ["CREATE TYPE sqlverify_t.mood AS ENUM ('a', 'b')", "CREATE TYPE sqlverify_t.hue AS ENUM ('a', 'b')",
+         "CREATE TABLE sqlverify_t.m (id int PRIMARY KEY, m sqlverify_t.mood)", "INSERT INTO sqlverify_t.m VALUES (1, 'a')",
+         "CREATE TABLE sqlverify_t.h (id int PRIMARY KEY, h sqlverify_t.hue)", "INSERT INTO sqlverify_t.h VALUES (1, 'a')",
+         "CREATE FUNCTION sqlverify_u.x(sqlverify_t.mood[]) RETURNS text LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); "
+         "RETURN 'x'; END $$", "CREATE CAST (sqlverify_t.mood[] AS text) WITH FUNCTION sqlverify_u.x AS IMPLICIT",
+         "CREATE FUNCTION sqlverify_t.y(sqlverify_t.hue[]) RETURNS text LANGUAGE sql AS $$ SELECT 'y'::text $$",
+         "CREATE CAST (sqlverify_t.hue[] AS text) WITH FUNCTION sqlverify_t.y AS IMPLICIT",
+         _FN % ("f() RETURNS text", "RETURN (SELECT upper(array_agg(m)) FROM sqlverify_t.m);"),
+         _FN % ("ok() RETURNS text", "RETURN (SELECT upper(array_agg(h)) FROM sqlverify_t.h);")], {"ok"}, {"f"}),
 }
 
 

@@ -719,6 +719,17 @@ class PostgresEngine(Engine):
         it, to any depth, and the routines with a parameter or a result of any of them. A type of PostgreSQL's own is
         named nowhere for sure: any text may hold it."""
         seeds = sorted({o for _, oids in of_type for o in oids if o >= FIRST_OID})
+        # a text makes an array of the values of a type, and a multirange of its ranges, and names neither
+        made_of: dict[int, int] = {}
+        new = list(seeds)
+        while new:
+            found = dict(rows("""SELECT t.oid::int8, t.typelem::int8 FROM pg_type t WHERE t.typlen = -1
+                AND t.typelem::int8 >= %d AND t.oid::int8 = ANY(%s)%s""" % (FIRST_OID, _oids(new), "" if 0 < self.major < 14
+                else """ UNION SELECT g.rngmultitypid::int8, g.rngtypid::int8 FROM pg_range g WHERE g.rngmultitypid::int8
+                = ANY(%s)""" % _oids(new))))
+            made_of.update(found)
+            new = [o for o in dict.fromkeys(found.values()) if o not in seeds]
+            seeds += new
         holds: dict[int, set] = {}  # a type -> the types that hold it directly
         seen, new = set(seeds), list(seeds)
         while new:
@@ -750,7 +761,7 @@ class PostgresEngine(Engine):
             h.always = not own
             order = list(own)
             for o in order:  # grows while it is read
-                order += [x for x in holds.get(o, ()) if x not in order]
+                order += [x for x in [*holds.get(o, ()), made_of.get(o, o)] if x not in order]
             h.names |= {named[o] for o in order if o in named}
             for t, sch, name in users:
                 if t in order:
