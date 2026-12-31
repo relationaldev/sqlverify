@@ -276,6 +276,10 @@ code that acts beyond the call:
   rollback takes back. No routine names this code, and the report does not say that it ran. Before `--copy-rows` look for
   `tgenabled = 'R'` in `pg_trigger`. An event trigger on `ddl_command_end` runs too when the copy refreshes a materialized
   view (reproduced in the same way): look into `pg_event_trigger`.
+  A notification goes out as well: the copy is committed, so when a `CHECK` of a copied table or a refreshed materialized
+  view calls a function with `pg_notify` or `NOTIFY`, every program that listens on the target gets the message (reproduced
+  in the same way: four messages on the target, none on the source, and none on either side without `--copy-rows`). Stop
+  the programs that listen on the target before `--copy-rows`.
 - Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
   select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
   `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
