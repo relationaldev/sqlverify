@@ -449,6 +449,13 @@ run it against a server with `standard_conforming_strings` off.
   server, and the run ended "Clean for sign-off", exit code 0. Look for them on both sides before a run: `SELECT
   oid::regprocedure FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND oid >= 16384`. If the list holds more
   than functions of extensions you know, leave the routines that use them out with `--exclude`.
+- **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
+  name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
+  left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
+  `FUNCTION = crosstab`, the routine was called and the query ran, with a function of the application in it that wrote a file
+  on the server. The run ended with `CANNOT TELL` and exit code 2, not as clean (reproduced with 0.4.1 on PostgreSQL 17).
+  Before a run search the texts of your routines and views for `.crosstab`, look in `pg_operator` for operators whose
+  `oprcode` is `crosstab`, and leave the routines that use them out.
 - **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
   COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
   such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
