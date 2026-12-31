@@ -407,7 +407,7 @@ class OracleEngine(Engine):
         synonyms of code, and the routines of the Oracle-supplied packages the application's texts name
         (`builtins.Supplied`). When a query fails, the names in `builtins` are used instead (and more is left
         out)."""
-        from ..builtins import Supplied
+        from ..builtins import UNNOTED, Supplied
         from ..plsql import calls_in
         r = self.run("SELECT synonym_name, table_owner, table_name, db_link FROM sys.all_synonyms WHERE owner IN %s" % sin)
         _need(r)
@@ -435,6 +435,11 @@ class OracleEngine(Engine):
             cat.policies += [x[0] for x in r.rows] if r.ok else []
             if not r.ok:  # the second view is for few accounts
                 cat.policies_unseen += "; " * bool(cat.policies_unseen) + "SELECT " + cols % ("dba_" + view) + sin
+        for name in UNNOTED - set(cat.units) - set(cat.synonyms):
+            r = self.run("SELECT COUNT(*) FROM sys.dba_objects WHERE object_name = %s" % self.string_literal(name.upper()))
+            if not r.ok or _i(r.rows[0][0]):
+                cat.unsure[name] = ("calls %s, by which Oracle runs a function of the application where it has one, which "
+                                    "this account cannot tell" % name.upper())
         sup = Supplied()
         cat.supplied = sup
         read = {s.lower() for s in cat.schemas}

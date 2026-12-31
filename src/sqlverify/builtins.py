@@ -94,6 +94,9 @@ class Supplied:
     lob_unseen: set = field(default_factory=set)  # packages the tool lets run whose arguments the account does not see
 
 
+# names of SQL's own functions by which a statement of a unit runs a function of the application of that name without a
+# row in ALL_DEPENDENCIES (asked of every name in V$SQLFN_METADATA and V$RESERVED_WORDS on Oracle 23ai)
+UNNOTED = {"ora_is_column_authorized"}
 # Oracle-supplied object types none of whose methods changes data or acts outside the call; any other type of Oracle's
 # with methods is not known (DBURITYPE reads a view through a text, HTTPURITYPE sends a request)
 PURE_TYPES = frozenset((

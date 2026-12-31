@@ -505,6 +505,18 @@ def test_a_package_of_oracle_that_the_account_may_not_execute_is_still_a_package
     assert any("DBMS_ALERT, an Oracle package whose calls act outside" in r for r in _reasons_of(cat, "g"))
 
 
+@pytest.mark.parametrize("seen, left", [(None, True), (1, True), (0, False)])
+def test_a_function_that_sql_calls_without_a_noted_dependency_is_asked_for_by_its_name(seen: int | None, left: bool) -> None:
+    """ORA_IS_COLUMN_AUTHORIZED(c) in a query runs the application's function of that name, and ALL_DEPENDENCIES says nothing."""
+    eng = object.__new__(OracleEngine)
+    eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
+        error="ORA-00942" if seen is None else None, rows=[[seen]]) if "sys.dba_objects" in sql else Result(rows=[])
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS v NUMBER; BEGIN SELECT ora_is_column_authorized(c) INTO v FROM t; RETURN v; END;",
+                      "g": "FUNCTION g RETURN NUMBER IS v NUMBER; BEGIN SELECT UPPER(c) INTO v FROM t; RETURN v; END;"})
+    eng._outside(cat, "('APP')")
+    assert any("ORA_IS_COLUMN_AUTHORIZED" in r for r in _reasons_of(cat, "f")) is left and _reasons_of(cat, "g") == []
+
+
 def test_a_view_that_runs_what_must_not_run_is_not_read_nor_the_function_that_reads_it() -> None:
     w = "FUNCTION w(p NUMBER) RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO l VALUES (p); COMMIT; END;"
     texts = {"W": w, "F": "FUNCTION f RETURN NUMBER IS BEGIN SELECT MAX(a) INTO x FROM v_on; RETURN x; END;",
