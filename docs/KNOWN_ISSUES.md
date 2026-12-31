@@ -326,9 +326,13 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   rollback takes back. No routine names this code, and the report does not say that it ran. Before `--copy-rows` look for
   `tgenabled = 'R'` in `pg_trigger`. An event trigger on `ddl_command_end` runs too when the copy refreshes a materialized
   view (reproduced in the same way): look into `pg_event_trigger`.
+  A notification goes out as well: the copy is committed, so when a `CHECK` of a copied table or a refreshed materialized
+  view calls a function with `pg_notify` or `NOTIFY`, every program that listens on the target gets the message (reproduced
+  in the same way: four messages on the target, none on the source, and none on either side without `--copy-rows`). Stop
+  the programs that listen on the target before `--copy-rows`.
   **Repaired in 0.4.2:** with such a trigger or event trigger the run stops before it changes anything, with exit
-  code 2 and the name; a table with such statistics is not copied, and such a materialized view is not refreshed:
-  both are named.
+  code 2 and the name; a table with such statistics is not copied, and a materialized view whose function writes is
+  not refreshed: both are named. **The notification is open in 0.4.2:** it still goes out.
 - Oracle, a name with a dollar that begins like a word of SQL (added 2026-12-31; reproduced with 0.4.1): `OPEN c FOR
   select$x` runs the text held in the variable `select$x` and was not taken for dynamic SQL; with `--compare-effects`, in
   `INSERT ALL INTO a (x$select) VALUES (1) INTO t ...` the table `t` was not seen, and its trigger ran without having been
@@ -478,6 +482,14 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   with a negative number, a long text or a time of day that no row of the table had. The run ended with "Clean for
   sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). For each ported trigger write statements by
   hand that reach every branch, on both copies, and compare the rows. **Open in 0.4.2.**
+- **Added 2026-12-31: an `ORDER BY` that the port lost is not told while the rows happen to lie in the same order.** The
+  tool compares what both sides return today. A function that takes one row (`SELECT note INTO v FROM t ORDER BY id LIMIT 1`),
+  one that returns the first of several, or a view with `row_number() OVER (ORDER BY id)` gives the same without its
+  `ORDER BY` as long as the table was filled in that order; after one `UPDATE` of a row it can give another. Reproduced with
+  0.4.1 between two PostgreSQL 17 databases: such a function, a second one and such a view, each without its `ORDER BY` on the
+  target: "no difference", "same", "Clean for sign-off", exit code 0. By the way the tool works it is the same from the other
+  engines. Until this is repaired, compare the `ORDER BY`s of both sides yourself wherever code takes one row, numbers
+  rows or puts rows together into one value. **Open in 0.4.2.**
 - **Added 2026-12-31: a condition inside a function or procedure that no call tried is not named in the report.** The
   README says that values never tried may still differ; the report does not say which conditions those are, and still
   says "Clean for sign-off". In the test 25 functions and procedures were each ported with one mistake in a condition,
