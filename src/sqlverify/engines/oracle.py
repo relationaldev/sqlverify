@@ -794,9 +794,9 @@ class OracleEngine(Engine):
     def reset_package_state(self) -> None:
         """Every package of this session back to its initial state: the next call instantiates the packages again
         (their initialisation runs again). Writes nothing."""
-        r = self.run("BEGIN DBMS_SESSION.RESET_PACKAGE; END;")
+        r = self.run("BEGIN SYS.DBMS_SESSION.RESET_PACKAGE; END;")
         if not r.ok:
-            log.warning("DBMS_SESSION.RESET_PACKAGE failed: %s", r.error)
+            log.warning("SYS.DBMS_SESSION.RESET_PACKAGE failed: %s", r.error)
 
     # ---- phase 3: calls through PL/SQL, and calls compared by their effects
     supports_effects = True
@@ -944,7 +944,7 @@ class OracleEngine(Engine):
         cur = self.con.cursor()
         try:
             v = cur.var(oracledb.DB_TYPE_VARCHAR, 200)
-            cur.execute("BEGIN :t := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(%s); END;" % ("TRUE" if create else
+            cur.execute("BEGIN :t := SYS.DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(%s); END;" % ("TRUE" if create else
                                                                                         "FALSE"), t=v)
             return v.getvalue()
         finally:
@@ -992,14 +992,14 @@ class OracleEngine(Engine):
         import oracledb
         if not cat.schemas:
             return {}
-        block = ("DECLARE r CLOB; v NUMBER; BEGIN DBMS_LOB.CREATETEMPORARY(r, TRUE); "
+        block = ("DECLARE r CLOB; v NUMBER; BEGIN SYS.DBMS_LOB.CREATETEMPORARY(r, TRUE); "
                  "FOR s IN (SELECT sequence_owner o, sequence_name n, last_number l FROM sys.all_sequences "
                  "WHERE sequence_owner IN %s ORDER BY 1, 2) LOOP BEGIN "
-                 "EXECUTE IMMEDIATE 'SELECT \"' || s.o || '\".\"' || s.n || '\".CURRVAL FROM dual' INTO v; "
-                 "DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || TO_CHAR(v) || CHR(10)); "
+                 "EXECUTE IMMEDIATE 'SELECT \"' || s.o || '\".\"' || s.n || '\".CURRVAL FROM sys.dual' INTO v; "
+                 "SYS.DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || TO_CHAR(v) || CHR(10)); "
                  "EXCEPTION WHEN OTHERS THEN IF SQLCODE = -8002 THEN "
-                 "DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || CHR(10)); "
-                 "ELSE DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|?' || CHR(10)); END IF; END; "
+                 "SYS.DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|' || CHR(10)); "
+                 "ELSE SYS.DBMS_LOB.APPEND(r, s.o || '.' || s.n || '|' || TO_CHAR(s.l) || '|?' || CHR(10)); END IF; END; "
                  "END LOOP; :r := r; END;" % self._in(cat.schemas))
         cur = self.con.cursor()
         try:
