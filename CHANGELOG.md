@@ -15,7 +15,7 @@ the tool logs in with its row in the application's own user table on both copies
 through. Where neither is possible, accept each one in the acceptance file, which `--write-acceptance` prepares.
 
 A run takes longer. A large PostgreSQL application (943 functions, triggers and views compared) took 5,595 seconds with
-0.4.1 and 7,000 with 0.4.2 on the same computer, the second time beside other work that kept it busy.
+0.4.1 and 6,105 with 0.4.2 on the same computer, measured once each, the second time beside other work.
 
 ### Changed: the acceptance file
 
