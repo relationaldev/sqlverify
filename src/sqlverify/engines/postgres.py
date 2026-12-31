@@ -97,9 +97,13 @@ def _made(alias: str) -> str:
 # not asked for: they are followed (`PostgresEngine._hidden`), and conversions to PostgreSQL have them.
 _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FROM pg_catalog.pg_depend d
         WHERE d.objid < {o} AND d.objid > 0 AND d.refobjid >= {o} AND d.refclassid <> 3079 AND d.refclassid <> 2615
-    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprcom FROM pg_catalog.pg_operator o WHERE o.oid < {o} AND o.oprcom >= {o}
-    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprnegate FROM pg_catalog.pg_operator o
-        WHERE o.oid < {o} AND o.oprnegate >= {o}
+        AND NOT (d.refclassid IN (3600, 3601) AND (EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = d.refclassid
+            AND e.objid = d.refobjid AND e.deptype = 'e') OR EXISTS (SELECT 1 FROM pg_catalog.pg_ts_dict y WHERE d.refclassid = 3600
+            AND y.oid = d.refobjid AND (y.dicttemplate < {o} OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE
+                e.classid = 3764 AND e.objid = y.dicttemplate AND e.deptype = 'e')))))
+    UNION ALL SELECT 2617, o.oid, 0, 2617, x.op FROM pg_catalog.pg_operator o CROSS JOIN LATERAL (VALUES (o.oprcom), (o.oprnegate)) x(op)
+        WHERE o.oid < {o} AND x.op >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617
+            AND e.objid = x.op AND e.deptype = 'e')
     UNION ALL SELECT 2753, a.amopfamily, 0, 2617, a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < {o}
         AND a.amopopr >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617 AND e.objid = a.amopopr
                                     AND e.deptype = 'e')
