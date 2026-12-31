@@ -1269,19 +1269,11 @@ class OracleEngine(Engine):
             self.open()
         self.con.autocommit = False
         self.con.call_timeout = timeout_s * 1000
-        # as in SQL, where the first call was made, the routine must not commit
-        barrier = not self._commit_disabled and not self.allow_commit_in_procedure
         try:
-            if barrier:
-                with self.con.cursor() as cur:
-                    cur.execute("ALTER SESSION DISABLE COMMIT IN PROCEDURE")
             return self.call_block(fn, params, values, returns)
         finally:
             try:
                 self.con.rollback()
-                if barrier:
-                    with self.con.cursor() as cur:
-                        cur.execute("ALTER SESSION ENABLE COMMIT IN PROCEDURE")
                 self.con.autocommit = True
                 self.con.call_timeout = self.call_timeout_s * 1000
             except Exception as e:  # the connection broke (a call that reached its time limit does not end the session
