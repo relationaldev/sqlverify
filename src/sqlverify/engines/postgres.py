@@ -634,7 +634,16 @@ class PostgresEngine(Engine):
                 %s AS calls FROM pg_range g) x WHERE calls IS NOT NULL ORDER BY 1""" % (
                     self._CALLS % "g.rngcanonical::oid, g.rngsubdiff::oid")):
             of_type.append((Hidden("the range type %s" % typ, calls), [oid]))
+        # the places of a table: of a partition or a child too, which a statement on the parent reaches
+        up: dict[tuple, set] = {}
+        for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
+                JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
+                JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'f')"""):
+            up.setdefault((a.lower(), b.lower()), set()).add((c.lower(), d.lower()))
         self._reached_by_type(of_type, rows)
+        for h, _ in of_type:  # a write to the parent writes the partition's row, whose type its trigger may turn into another
+            h.names |= {t for key in up if key[1] in h.names for _, t in _above(key, up)}
         out += [h for h, _ in of_type]
         for sch, name, text, calls in rows("""SELECT n.nspname, p.proname, pg_catalog.pg_get_expr(p.proargdefaults, 0), %s
                 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.proargdefaults IS NOT NULL
@@ -646,13 +655,6 @@ class PostgresEngine(Engine):
                 ORDER BY 1, 2""" % (ours("n"), sin)):
             out.append(Hidden("the view %s.%s" % (sch, name), text or "", names={"%s.%s" % (sch.lower(), name.lower())},
                               view=(sch.lower(), name.lower())))
-        # the places of a table: of a partition or a child too, which a statement on the parent reaches
-        up: dict[tuple, set] = {}
-        for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
-                JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
-                JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace
-                WHERE c.relkind IN ('r', 'p', 'f')"""):
-            up.setdefault((a.lower(), b.lower()), set()).add((c.lower(), d.lower()))
         for key in [k for k in up if "%s.%s" % k in cat.foreign_tables]:
             for s, t in _above(key, up) - {key}:
                 cat.foreign_tables.setdefault("%s.%s" % (s, t), cat.foreign_tables["%s.%s" % key])

@@ -691,6 +691,17 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          "CREATE CAST (sqlverify_t.hue[] AS text) WITH FUNCTION sqlverify_t.y AS IMPLICIT",
          _FN % ("f() RETURNS text", "RETURN (SELECT upper(array_agg(m)) FROM sqlverify_t.m);"),
          _FN % ("ok() RETURNS text", "RETURN (SELECT upper(array_agg(h)) FROM sqlverify_t.h);")], {"ok"}, {"f"}),
+    "the cast of a partition's row": (
+        ["CREATE TABLE sqlverify_t.log (x text)", "CREATE FUNCTION sqlverify_t.tl() RETURNS trigger LANGUAGE plpgsql AS "
+         "$$ BEGIN INSERT INTO sqlverify_t.log VALUES (NEW::text); RETURN NEW; END $$"] +
+        [st % {"t": t} for t in ("p", "q") for st in (
+            "CREATE TABLE sqlverify_t.%(t)s (id int, a int, PRIMARY KEY (id, a)) PARTITION BY LIST (a)",
+            "CREATE TABLE sqlverify_t.%(t)s1 PARTITION OF sqlverify_t.%(t)s FOR VALUES IN (1, 2) PARTITION BY LIST (a)",
+            "CREATE TABLE sqlverify_t.%(t)s2 PARTITION OF sqlverify_t.%(t)s1 FOR VALUES IN (1)",
+            "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.%(t)s2 FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tl()",
+            _FN % ("f_%(t)s(k int) RETURNS int", "INSERT INTO sqlverify_t.%(t)s VALUES (k + 100, 1); RETURN k;"))] +
+        ["CREATE FUNCTION sqlverify_u.x(sqlverify_t.p2) RETURNS text LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); "
+         "RETURN 'x'; END $$", "CREATE CAST (sqlverify_t.p2 AS text) WITH FUNCTION sqlverify_u.x"], {"f_q"}, {"f_p"}),
 }
 
 
