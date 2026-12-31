@@ -629,6 +629,8 @@ def test_a_sequence_the_text_does_not_show_and_an_oracle_type_off_the_list() -> 
         got = _reasons_of(cat, "f")
         assert any(want in r for r in got) if want else got == [], (call, got)
     cat.unread.refs[("APP", "F", "FUNCTION")] = [("SYS", "XMLTYPE", "TYPE", ""), ("SYS", "ODCINUMBERLIST", "TYPE", "")]
+    assert "SYS.ODCINUMBERLIST" in " ".join(_reasons_of(cat, "f"))  # a type that the catalog does not show is not known
+    cat.unread.methods[("SYS", "ODCINUMBERLIST")] = 0
     assert _reasons_of(cat, "f") == []
 
 
@@ -1449,9 +1451,9 @@ LOG_OF_T = {"_mview_logs": [("APP", "T", "MLOG$_T")]}
     ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", 'UPPER("ID")')]}, "APP", False, {}),
     (LOG_OF_T, "READER", False, {"t": "cannot see what hangs on it"}), (LOG_OF_T, "READER", True, {}),
     ({"internal": [("T", "MVIEW LOG")]}, "READER", False, {"t": "a table that this account cannot see (mview log)"}),
-    ({"_part_tables": [("APP", "P", "APP", "Q")], "_ind_exp": [("APP", "Q", '"APP"."ACT"("ID")')]}, "APP", False, {"p": "APP.Q"}),
-    ({"_part_tables": [("APP", "P", "APP", "Q")], "_triggers WHERE": [("APP", "Q")]}, "APP", False, {}),
-    ({"_part_tables": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_ind_exp": [("APP", "Q", '"APP"."ACT"("ID")')]}, "APP", False, {"p": "APP.Q"}),
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_triggers WHERE": [("APP", "Q")]}, "APP", False, {}),
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
      "APP", False, {"p": "MLOG$_Q", "q": "MLOG$_Q"}),
     ({"'STATEMENT'": [("APP", "T", "APP", "MS")], "_triggers WHERE": [("APP", "MS")]}, "APP", False, {"t": "refreshed on statement"}),
     ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")]}, "APP", False, {"t": "cannot see what hangs on it"}),

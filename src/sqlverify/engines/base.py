@@ -164,6 +164,7 @@ class TableFacts:
     primary_key: list = field(default_factory=list)  # column names, in key order
     referred_by: list = field(default_factory=list)  # [(referring table key, delete rule, update rule)]
     unseen_triggers: str = ""  # why a trigger of this table may exist without being seen
+    unseen_parts: str = ""  # why a table partitioned by reference to this one may exist without being seen (Oracle)
     unseen_children: str = ""  # why a table that a foreign key makes refer to this one may exist without being seen
     server_writes: str = ""  # why a write to it runs code on a table that the server writes by itself, or may (Oracle)
     defaults: dict = field(default_factory=dict)  # column name (lower) -> default expression (lower case)

@@ -294,7 +294,7 @@ class Reacher:
             forbidden += ["%s (%s)" % (r, label) for r in says + unread]
             for w in bad:
                 changes = True
-                if re.search("outside the call|dynamic SQL|unknown", self.bad_views[w]):
+                if not re.search(r"must not run: (?:(?:calls|through) [^:;]+: )*a sequence$", self.bad_views[w]):
                     forbidden.append("%s (%s)" % (self.bad_views[w], label))
             catalogs += ["%s (%s)" % (x, label) for x in cats]
             new_tables: list[tuple] = []
@@ -373,6 +373,8 @@ class Reacher:
                     forbidden.append("%s (%s)" % (facts.server_writes, label))
                 if deletes and facts and facts.unseen_children:
                     forbidden.append("%s (%s)" % (facts.unseen_children, label))
+                if (deletes or updates) and facts and facts.unseen_parts:
+                    forbidden.append("%s (%s)" % (facts.unseen_parts, label))
         unknown += self._led_elsewhere(texts, own_schema)
         if tables:
             changes = True

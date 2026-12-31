@@ -393,7 +393,8 @@ def test_a_table_on_which_every_statement_failed_on_both_sides_is_not_in_agreeme
     got = rec(long, check, long)
     assert got["verdict"] == "CANNOT TELL" and got["reason"] == (
         "every statement failed on both sides; the commonest error on the source (2 of 3 statements): ORA-12899: too long; the "
-        "commonest error on the target (2 of 3 statements): StringDataRightTruncation: too long"), got
+        "commonest error on the target (2 of 3 statements): StringDataRightTruncation: too long; what stands behind the refusal was "
+        "never run"), got
     assert rec(long, ("", ""))["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"
     raised = rec(long, ("ORA-20001: ORA-20001: closed ORA-06512: at", "RaiseException: closed CONTEXT: x"))
     assert raised["verdict"] == "CANNOT TELL" and raised["every_statement_failed"] == 2  # a RAISE of the trigger's own is a refusal too

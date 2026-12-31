@@ -98,7 +98,10 @@ PURE_TYPES = frozenset((
     "xmltype anydata anytype anydataset sdo_geometry json_element_t json_object_t json_array_t json_scalar_t "
     "json_key_list xmlgenformattype").split())
 # what a unit may depend on without running code through it (a table's rows, a stored result, a name)
-_NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT")
+_NO_CODE = ("TABLE", "MATERIALIZED VIEW", "SEQUENCE", "CLUSTER", "INDEX", "NON-EXISTENT", "EDITION", "XML SCHEMA", "CONTEXT",
+            "DIRECTORY")
+# of Oracle's own: a package is judged by the routine that the text calls (`Resolver`), and an operator is SQL's
+_OF_ORACLE = ("PACKAGE", "PACKAGE BODY", "TYPE", "VIEW", "SYNONYM", "OPERATOR", "INDEXTYPE", "DOMAIN", "LANGUAGE")
 # code whose text no catalog view of the tool shows
 _NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "JAVA RESOURCE", "ASSEMBLY",
              "MLE MODULE", "MLE ENVIRONMENT")
@@ -190,11 +193,14 @@ class Unread:
         if typ == "TABLE" and owner in self.read and (owner, name) not in self.objects:
             return "reads the table %s, which this account cannot see: whether its rows are the same on both sides, " \
                    "and what its columns run, is unknown" % shown
-        if typ == "TYPE" and owner in self.maintained and self.methods.get((owner, name)) and \
+        if typ == "TYPE" and owner in self.maintained and self.methods.get((owner, name), 1) and \
                 name.lower() not in PURE_TYPES:
             return "uses %s, an Oracle-supplied object type that is not on the list of those known to change no data: " \
                    "%s" % (shown, _UNKNOWN)
-        if owner in self.maintained or typ in _NO_CODE:
+        if owner in self.maintained and typ in ("FUNCTION", "PROCEDURE") and name.lower() not in PURE_STANDALONE:
+            return "calls %s, an Oracle-supplied routine that is not on the list of built-ins known to change no data: %s" % (
+                shown, _UNKNOWN)
+        if typ in _NO_CODE or owner in self.maintained and typ in _OF_ORACLE:
             return ""
         if typ == "SYNONYM":
             return self._synonym(owner, name, shown, hops)
@@ -202,9 +208,9 @@ class Unread:
             return "uses %s (%s), whose code this version does not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if typ == "TYPE" and self.methods.get((owner, name)) == 0:
             return ""  # a collection, or an object type without methods: no code
+        if typ not in _CODE + ("VIEW",):  # an analytic view, a property graph, a kind of a later version
+            return "uses %s (%s), which may run code that this version does not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if owner not in self.read:
-            if typ not in ("FUNCTION", "PROCEDURE", "PACKAGE", "VIEW", "TYPE"):
-                return ""
             return "uses %s, a %s of a schema that is not read: %s" % (shown, typ.lower(), _UNKNOWN)
         if typ in ("FUNCTION", "PROCEDURE", "VIEW"):
             return self._text(owner, name, typ, "the %s %s" % (typ.lower(), shown))
@@ -218,7 +224,7 @@ class Unread:
                 return ""  # there is no body
             return "calls %s, of which this account cannot see whether it has a body, nor its text: %s" % (
                 shown, _UNKNOWN)
-        return ""
+        return _UNKNOWN
 
     def _text(self, owner: str, name: str, typ: str, what: str) -> str:
         if not self.texts.get((owner, name, typ), "").strip():
@@ -278,7 +284,7 @@ class Unread:
             for own, name in [(key[0].upper(), up[0])] + ([up[:2]] if len(up) > 1 else []) + [("PUBLIC", up[0])]:
                 types = found.get((own, name), ())
                 got += [(own, n, t, "") for n, t in sorted(types) if t != "SEQUENCE" and (own, n, t, "") not in got
-                        and ((own, n) != key[:2] or t == "OPERATOR")]
+                        and (own, n, t) != key]
                 if types:
                     break
         for own, name, typ, _ in got:  # grows
@@ -304,7 +310,7 @@ class Unread:
         out: dict[str, str] = {}
         for (own, name, typ), refs in self.refs.items():
             calls = ["%s.%s();" % x[:2] for x in refs if typ == "TABLE" and x[0] not in self.maintained and
-                     x[2] in ("FUNCTION", "PACKAGE", "TYPE", "SYNONYM")]
+                     x[2] not in _NO_CODE]
             if calls:
                 out[name.lower()] = out.get(name.lower(), "") + "\n".join(calls).lower()
         return out
@@ -346,7 +352,7 @@ class Unread:
         out: dict[str, set] = {}
         for (own, name, typ), refs in self.refs.items():
             if typ in _UNIT_TYPES:
-                got = {r[1].lower() for r in refs if r[2] in _CODE and not r[3] and r[0] in self.read}
+                got = {r[1].lower() for r in refs if r[2] not in _NO_CODE and not r[3] and r[0] in self.read}
                 out.setdefault(name.lower(), set()).update(got)
         return out
 
@@ -356,7 +362,7 @@ class Unread:
         said = {p for s in call_sites(text) for p in s.parts}
         said |= {synonyms[p] for p in said if p in synonyms}
         return sorted({r[1].lower() for t in types for k in self.units_named().get((name, t), [])
-                       for r in self.refs.get(k, []) if r[2] in _CODE and not r[3] and r[0] in self.read} - said)
+                       for r in self.refs.get(k, []) if r[2] not in _NO_CODE and not r[3] and r[0] in self.read} - said)
 
     def units_named(self) -> dict[tuple, list]:
         if not self._named:
@@ -369,10 +375,17 @@ def _up(parts: tuple | list) -> str:
     return ".".join(parts).upper()
 
 
-def _by_address(text: str) -> list[str]:
-    """An XPath or XQuery reads a table or a view, and what that view runs, by its address: oradb:/SCHEMA/NAME."""
-    return ["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN] \
-        if re.search(r"(?i)oradb", strip_comments(text or "")) else []
+def _by_address(text: str, own: set = frozenset()) -> list[str]:
+    """An XPath, XQuery or stylesheet reads a table or a view, and what that view runs, by its address: oradb:/SCHEMA/NAME.
+    A stylesheet may stand in a table: whatever runs one gives a reason, whatever the text shows of it (own: the names of
+    the application's packages, whose own routine TRANSFORM is none)."""
+    t = strip_comments(text or "")
+    runs = re.search(r"(?i)\bxmltransform\b", t) or any(
+        m.group(1).lower() not in own or re.search(r'(?i)(?<![\w$#])%s"?(?!["\s]*\.)(?![\w$#])' % re.escape(m.group(1)), t)
+        for m in re.finditer(r'(?i)([\w$#]*)["\s]*\.\s*"?transform"?\s*\(', t))
+    return (["holds an address (oradb) by which an XPath or XQuery reads a table or a view: %s" % _UNKNOWN]
+            if re.search(r"(?i)oradb", t) else []) + (
+        ["runs a stylesheet, which may read any table or view by its address: %s" % _UNKNOWN] if runs else [])
 
 
 class Resolver:
@@ -475,9 +488,9 @@ class Resolver:
         if len(parts) == 1:
             if a in self.sup.standalone and nxt in ("(", ";"):
                 return self.standalone(a, self.sup.standalone[a], shown)
-            if a in self.sup.public and nxt in ("(", ";"):
+            if a in self.sup.public:  # with or without a parenthesis
                 owner, obj, typ, link = self.sup.public[a]
-                if link:
+                if link and nxt in ("(", ";"):
                     return self._to("@" + link, obj, typ, (), shown, "the public synonym %s" % a.upper(), nxt)
                 if typ in ("FUNCTION", "PROCEDURE") and owner.lower() not in self.users:
                     return self._to(owner, obj, typ, (), shown, "the public synonym %s" % a.upper(), nxt)
@@ -507,7 +520,7 @@ class Resolver:
 
     def unnamed(self, name: str, text: str, types: tuple = ()) -> list[str]:
         """The reasons of a unit that its text does not show (`Unread.of_unit`)."""
-        return _by_address(text) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
+        return _by_address(text, self.app) + (self.unread.of_unit(name, types or _UNIT_TYPES + ("VIEW",), text)
                                     if self.unread is not None else [])
 
     def lob(self, site: Site, text: str) -> str:
@@ -530,7 +543,7 @@ class Resolver:
         out: list[str] = []
         if wrapped(text):
             out.append("the text is wrapped: what it does is unknown")
-        out += _by_address(text)
+        out += _by_address(text, self.app)
         for s in call_sites(text):
             r = self.outside(s)
             r = self.lob(s, text) or r

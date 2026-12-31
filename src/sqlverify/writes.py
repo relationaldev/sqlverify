@@ -202,7 +202,7 @@ def unplaced_kinds(c: str, engine: str) -> list[str]:
             if not named(_AFTER_INSERT.match(c, m.end() + m2.end()), 1, _NO_TABLE):
                 add("INSERT")
     for m in re.finditer(r"(?<![\w.$#])update\b(?!\s*(?:set|on|of|or)(?![\w$#]))(?=[^;]*\bset\b)", c):
-        if re.search(r"\b(?:for|key)\s+$", c[max(0, m.start() - 20):m.start()]) or \
+        if re.search(r"(?<![\w$#])for\s+(?:no\s+key\s+)?$", c[max(0, m.start() - 20):m.start()]) and c[m.end():].lstrip()[:1] != "(" or \
                 not re.match(r"\s*(?:\(|%s)" % ANY_NAME, c[m.end():]):
             continue  # FOR UPDATE; a name of the application
         if not named(_AFTER_UPDATE.match(c, m.end()), 1, _NO_TABLE):
@@ -210,7 +210,7 @@ def unplaced_kinds(c: str, engine: str) -> list[str]:
     # DELETE without FROM is Oracle's: in PostgreSQL delete(h, k) is a call
     begins = r"(?:from\b|\(|(?:only|table|the)\s*\()" if engine != "postgres" else r"from\b"
     for m in re.finditer(r"(?<![\w.$#])delete\b(?=\s*%s)" % begins, c):
-        if re.search(r"\b(?:procedure|function)\s+$", c[max(0, m.start() - 20):m.start()]):
+        if re.search(r"(?<![\w$#])(?:procedure|function)\s+$", c[max(0, m.start() - 20):m.start()]):
             continue
         a = _AFTER_DELETE.match(c, m.end())
         if not named(a, 2, _NO_TABLE if a and a.group(1) else _NO_TABLE_ALONE):
