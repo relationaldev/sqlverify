@@ -441,6 +441,20 @@ run it against a server with `standard_conforming_strings` off.
   out. Look for them: `SELECT oid::regprocedure FROM pg_proc WHERE proname IN ('substring', 'overlay') AND pronamespace <>
   'pg_catalog'::regnamespace` and `SELECT oid::regoperator FROM pg_operator WHERE oprcode = 'pg_input_is_valid'::regproc`
   (PostgreSQL 16 and later), and leave the routines that use them out with `--exclude`.
+- **Added 2026-12-31, safety: PostgreSQL, a function that somebody has added to `pg_catalog` is not followed when SQL calls
+  it without its name.** `TRIM(x)` calls `btrim`, `x AT TIME ZONE 'UTC'` calls `timezone`, `COLLATION FOR (x)` calls
+  `pg_collation_for`, `LIKE x ESCAPE 'c'` calls `like_escape`. When a superuser has made a function of such a name in
+  `pg_catalog` for a type of the application, PostgreSQL runs it, and the tool takes the expression for the server's own.
+  Reproduced with 0.4.1 on PostgreSQL 17 for these four, on databases stated to be copies: the function wrote a file on the
+  server, and the run ended "Clean for sign-off", exit code 0. Look for them on both sides before a run: `SELECT
+  oid::regprocedure FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND oid >= 16384`. If the list holds more
+  than functions of extensions you know, leave the routines that use them out with `--exclude`.
+- **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
+  COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
+  such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
+  code 0 (reproduced with 0.4.1 on PostgreSQL 17; the same default on the table itself is seen, and the routine is left
+  out). Look for them: `SELECT d.adrelid::regclass, pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d JOIN pg_class c ON
+  c.oid = d.adrelid WHERE c.relkind = 'v'`, and leave the routines that insert into these views out.
 - **Added 2026-12-30, safety: a schema with capital letters in a routine's `search_path` is taken for the one in small
   letters.** With `SET search_path = "APP", public` the server looks in `"APP"` and then in `public`, and passes over a
   schema that does not exist; the tool looks in `app`. If `app` and `public` hold a table of the same name, the tool
