@@ -316,6 +316,13 @@ run it against a server with `standard_conforming_strings` off.
   Such a date was not among the values tried for a procedure in the test: "Clean for sign-off", exit code 0, and the
   report does not say so. Reproduced with 0.4.1. Until the next release, call such routines by hand with the last day of
   February, April and a month with 31 days.
+- **Added 2026-12-30: PostgreSQL, rows that a row policy hides from the account are not compared, and the report does not
+  say so.** Run by an account that row-level security limits, a view that differs only in hidden rows is reported as the
+  same, and so is a routine whose `UPDATE` differs only in rows that the policy for `UPDATE` keeps from the account,
+  even when it may read them. Both end clean, with exit code 0; as superuser the same databases show the differences
+  (reproduced with 0.4.1 on PostgreSQL 18). Look for tables with policies before a run (`relrowsecurity` in `pg_class`),
+  and compare them on the copies with an account that they do not limit (`BYPASSRLS`, or the owner where
+  `relforcerowsecurity` is off).
 - **Added 2026-12-30: with `--compare-effects`, a PostgreSQL trigger that runs only at `COMMIT` is never run, and the
   report does not say so.** Every call is rolled back, so a constraint trigger that is `DEFERRABLE INITIALLY DEFERRED`
   does nothing in it. In the test it added 1 to a table on the source and 7 on the target, and in a second test it raised
