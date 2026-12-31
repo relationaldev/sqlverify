@@ -793,11 +793,11 @@ def fail_text(n: int, noun: str = "call") -> str:
     return "%s fail%s" % (calls_text(n, noun), "s" if n == 1 else "")
 
 
-def both_failed_text(pairs: list[tuple[str, str]], noun: str = "routine") -> str:
+def both_failed_text(pairs: list[tuple[str, str]], noun: str = "routine", call: str = "call") -> str:
     """The reason of CANNOT TELL when every call failed on both sides (pairs: the two errors of each call): the
     commonest error of each side, and, when every call failed with the same error on each side, that the routine may
     need its package to be set up by another call first (each routine is called in a fresh state)."""
-    s = "every call failed on both sides"
+    s = "every %s failed on both sides" % call
     if not pairs:
         return s
     if all(str(e or "").startswith("RaiseException") for p in pairs for e in p):
@@ -810,9 +810,9 @@ def both_failed_text(pairs: list[tuple[str, str]], noun: str = "routine") -> str
         errs = [" ".join(str(p[i] or "").split())[:160] for p in pairs]
         counts = collections.Counter(errs)
         e, n = counts.most_common(1)[0]
-        s += "; the commonest error on the %s (%d of %d calls): %s" % (side, n, len(errs), e)
+        s += "; the commonest error on the %s (%d of %d %ss): %s" % (side, n, len(errs), call, e)
         same_each = same_each and len(counts) == 1
-    if same_each and len(pairs) > 1:
+    if same_each and len(pairs) > 1 and noun:
         s += "; every call failed with the same error on each side: the %s may need its package to be set up by " \
              "another call first, since each routine is called in a fresh state" % noun
     return s

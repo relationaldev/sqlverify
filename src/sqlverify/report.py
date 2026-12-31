@@ -711,6 +711,8 @@ def _trigger_lines(o: dict) -> list[str]:
             if o.get("statements_varied") else "", (
             "; %d more not run: %s (outcome %s)" % (o[STOPPED]["calls"], o[STOPPED]["why"], NOT_MADE))
             if o.get(STOPPED) else ""))
+    if o.get("every_statement_failed"):
+        L.append("Not compared: %s." % o["reason"])
     return L
 
 

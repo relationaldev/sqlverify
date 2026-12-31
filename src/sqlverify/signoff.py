@@ -11,8 +11,8 @@ Exit code (the last step of a run that could be made):
 Without --accept and --exit-on-new this is the exit code of 0.1.0: 1 when an object differs.
 
 The run is clean for sign-off when something was compared, no object differs that is not accepted, every object paired
-on both sides was run (no --recheck, --only, --exclude, and both views and functions), and no table changed during the
-function calls.
+on both sides was run (no --recheck, --only, --exclude, and both views and functions), no table changed during the
+function calls, and no table with triggers was one on which every statement failed on both sides.
 """
 from __future__ import annotations
 
@@ -157,6 +157,10 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     why += partial
     if res.get("tables_after_calls", {}).get("changed"):
         why.append("tables changed during the function calls")
+    failed = sorted(o["name"] for o in objs if o.get("every_statement_failed") and o["verdict"] == CANNOT)
+    if failed:
+        why.append("every statement run on %d table%s with triggers failed on both sides, so these triggers were not "
+                   "compared: %s" % (len(failed), "" if len(failed) == 1 else "s", ", ".join(failed)))
     per: dict[str, int] = {}
     for o in objs:
         for r, n in (o.get("agree_only_under") or {}).items():

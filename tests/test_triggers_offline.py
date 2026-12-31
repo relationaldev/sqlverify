@@ -383,6 +383,22 @@ def test_the_verdicts_of_a_table_and_an_event() -> None:
     assert rec["fingerprint"]["items"] == 1
 
 
+def test_a_table_on_which_every_statement_failed_on_both_sides_is_not_in_agreement() -> None:
+    def rec(*errors: tuple) -> dict:
+        r: dict = {"kind": "trigger", "name": "t:insert", "by_nature": {"columns": []}}
+        triggers._verdict(r, [{"tid": "a%d" % i, "values_from": "insert", "values": ["x"], "outcome": "same" if not a else "error_both",
+                               "source": {"error": a}, "target": {"error": b}} for i, (a, b) in enumerate(errors)], 0.0, None)
+        return r
+    long, check = ("ORA-12899: too long", "StringDataRightTruncation: too long"), ("ORA-02290: check", "CheckViolation: check")
+    got = rec(long, check, long)
+    assert got["verdict"] == "CANNOT TELL" and got["reason"] == (
+        "every statement failed on both sides; the commonest error on the source (2 of 3 statements): ORA-12899: too long; the "
+        "commonest error on the target (2 of 3 statements): StringDataRightTruncation: too long"), got
+    assert rec(long, ("", ""))["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"
+    raised = rec(long, ("ORA-20001: ORA-20001: closed ORA-06512: at", "RaiseException: closed CONTEXT: x"))
+    assert raised["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"  # the triggers ran, and raised the same error
+
+
 def test_a_trigger_on_one_side_only_is_a_difference_of_its_own_kind() -> None:
     from sqlverify.verdicts import DIFFERS, ONE_SIDE_ONLY
     calls = [{"tid": "a1", "values_from": "update itself", "values": ["x"], "outcome": "same"}]

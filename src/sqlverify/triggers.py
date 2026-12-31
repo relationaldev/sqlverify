@@ -1349,6 +1349,11 @@ def _verdict(rec: dict, calls: list, t0: float, rules: Any, timeout_s: int = 0) 
         elif unstable and not same and not both:
             out.update(verdict=UNDEFINED, reason="every statement gave another result when run again on the same "
                        "side%s%s" % (tail, stop_tail))
+        elif both and not same and not any(all(raised_text(str((c.get(x) or {}).get("error", ""))) for x in (
+                "source", "target")) for c in both):  # no statement ran through, and no trigger raised its own error
+            out["every_statement_failed"] = len(both)
+            out.update(verdict=CANNOT, reason=functions.both_failed_text([tuple(str((c.get(x) or {}).get(
+                "error", "")) for x in ("source", "target")) for c in both], noun="", call="statement") + tail + stop_tail)
         elif same or both:
             nl = sum(c["outcome"] == "limit" for c in cs)
             out.update(verdict=NO_DIFFERENCE_STATEMENTS, n=len(same) + len(both),
