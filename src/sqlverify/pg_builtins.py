@@ -344,7 +344,7 @@ class Resolver:
             first = [x for x in self.outside.get(name, []) if x[0] in self.path and not (
                 x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
             return self._outside(name, first) if first else ""
-        own = [x for x in self.outside.get(name, []) if x == ("public", "")]
+        own = [x for x in self.outside.get(name, []) if x == ("public", "") or not x[1] and x[0] in self.path[:-1]]
         if own and not qual and (name in PURE_NAMES or name in CONDITIONAL):  # an overload that no one read
             return self._outside(name, own)
         if name in CONDITIONAL:
