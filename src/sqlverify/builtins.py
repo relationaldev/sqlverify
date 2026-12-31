@@ -103,6 +103,16 @@ _NOT_READ = ("OPERATOR", "INDEXTYPE", "LIBRARY", "JAVA CLASS", "JAVA SOURCE", "J
              "MLE MODULE", "MLE ENVIRONMENT")
 _CODE = ("FUNCTION", "PROCEDURE", "PACKAGE", "TYPE")  # code that a unit's text may name, followed (`Unread.uses`)
 _UNKNOWN = "what it does is unknown"
+# names before a '(' that are no operator of the application's: SQL's own functions, which come before an operator of
+# the same name (asked of Oracle 23.26 for each), and the words of PL/SQL
+_SQL_OWN = frozenset((
+    "abs add_months avg cast ceil chr coalesce concat count decode floor greatest initcap instr last_day least length listagg lnnvl "
+    "lower lpad ltrim max min mod months_between nullif numtodsinterval nvl nvl2 power regexp_count regexp_instr regexp_like "
+    "regexp_replace regexp_substr replace round rpad rtrim sign sqrt substr sum sys_context to_char to_clob to_date to_number "
+    "to_timestamp translate trim trunc upper char column else exists for from group having in insert into is like minus "
+    "not number on or order raise_application_error select set table then union update user values varchar varchar2 where with "
+    "and as between by all if elsif while when return using case updating extend next prior").split())
+_SQL_WORD = re.compile(r"\b(?:select|insert|update|delete|merge|open)\b", re.I)
 _GRANTS = "GRANT DEBUG ANY PROCEDURE ON SCHEMA %s, or GRANT READ ON SYS.DBA_OBJECTS,"
 
 
@@ -165,6 +175,11 @@ class Unread:
         if not self.texts.get((owner, name, typ), "").strip():
             return "calls or reads %s, whose text this account cannot see: %s" % (what, _UNKNOWN)
         valid = self.objects.get((owner, name), {}).get(typ, "VALID") == "VALID"
+        if typ == "TRIGGER" and valid and (owner, name, typ) not in self.refs and owner in self.whole:
+            # DEBUG ANY PROCEDURE shows neither what a trigger uses nor an operator: the names called in its SQL are asked
+            odd = self._may_be_operators(owner, name)
+            return "" if not odd else "calls or reads %s, which uses %s: an operator of the application's own, if it is one, " \
+                "is not shown to this account (GRANT READ ON SYS.DBA_OBJECTS shows it): %s" % (what, ", ".join(odd[:3]).upper(), _UNKNOWN)
         if owner in self.whole and (valid or (owner, name, typ) not in self.errors):
             return ""
         if not valid:  # its dependencies are not complete
@@ -173,6 +188,16 @@ class Unread:
             return "calls or reads %s, of which this account cannot see what it uses (%s shows it): %s" % (
                 what, _GRANTS % owner, _UNKNOWN)
         return ""
+
+    def _may_be_operators(self, owner: str, name: str) -> list[str]:
+        """The names a trigger's text calls that are neither SQL's own functions nor objects of the schema seen here."""
+        text = self.texts[(owner, name, "TRIGGER")]
+        head, *body = re.split(r"(?i)\b(?=declare\b|begin\b|compound\b)", strip_comments(text), maxsplit=1)
+        if not re.search(r"(?i)\bwhen\b", head) and not _SQL_WORD.search("".join(body) or head):  # PL/SQL takes no operator
+            return []
+        return sorted({".".join(s.parts) for s in call_sites(text) if s.next == "(" and s.parts[-1] not in _SQL_OWN and not (
+            (owner, s.parts[0].upper()) in self.objects or s.parts[0].upper() in self.maintained or s.parts[0] in PURE_PACKAGES
+            or s.parts[0] in PURE_ROUTINES or s.parts[0] in EFFECT_PACKAGES or SUPPLIED_NAME.match(s.parts[0]))})
 
     def _synonym(self, owner: str, name: str, shown: str, hops: int) -> str:
         to = self.synonyms.get((owner, name))

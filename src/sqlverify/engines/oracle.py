@@ -551,7 +551,7 @@ class OracleEngine(Engine):
         Without that view they stay without an entry, which leaves out what uses them."""
         from ..plsql import call_sites
         keys = [k for k in sorted(un.texts) if k[2] in ("PACKAGE BODY", "TYPE", "TYPE BODY", "TRIGGER") and
-                k not in un.refs and k[0] not in un.whole]
+                k not in un.refs and (k[0] not in un.whole or k[2] == "TRIGGER")]
         if not keys or not self.run("SELECT COUNT(*) FROM sys.dba_objects WHERE ROWNUM < 2").ok:
             return
         names = sorted({p.upper() for k in keys for s in call_sites(un.texts[k]) for p in s.parts[:2]})
