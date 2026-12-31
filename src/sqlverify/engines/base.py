@@ -218,7 +218,8 @@ class Catalog:
     schemas_by_case: set = field(default_factory=set)  # PostgreSQL: names, lower case, that two schemas have, one of them read
     role_schemas: set = field(default_factory=set)  # PostgreSQL: the schemas that have the name of a role
     session_path: list = field(default_factory=list)  # PostgreSQL: the schemas of the session's search_path, as the server says
-    by_case: set = field(default_factory=set)  # PostgreSQL: names of tables and views that two hold but for upper and lower case
+    # PostgreSQL: names of tables and views, lower case, that two hold but for upper and lower case -> the one read, '' if both are
+    by_case: dict = field(default_factory=dict)
     # (schema, name) of such a routine -> how x.name can call it: "row" (x may be a row), "value", "" (not at all)
     outside_fields: dict = field(default_factory=dict)
     steady_routines: set = field(default_factory=set)

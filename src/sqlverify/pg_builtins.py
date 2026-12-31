@@ -303,8 +303,7 @@ class Resolver:
             hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
             if hit:
                 out.append("reads or writes the foreign table %s, which reaches another server" % hit)
-        out += ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
-                for n in sorted(words(text, "postgres") & self.cat.by_case)] + self._other_case(text, c)
+        out += self._other_case(text, c)
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
@@ -332,13 +331,15 @@ class Resolver:
         return "row" in fields or "value" in fields and not row
 
     def _other_case(self, text: str, c: str) -> list[str]:
-        """The names of schemas a text says (c: cleaned) that are, letter by letter, not those that are read."""
-        if not self.cat.schemas_by_case:
+        """The names of tables, views and schemas a text says (c: cleaned) that are, letter by letter, not those read."""
+        if not self.cat.schemas_by_case and not self.cat.by_case:
             return []
         said = {x.replace('""', '"') for x in re.findall(r'"((?:[^"]|"")+)"', strip_comments(text, "postgres"))} | \
             set(re.findall(IDENT, re.sub(r'"(?:[^"]|"")*"', " ", c)))
         low = [s.lower() for s in self.cat.schemas]
-        return ["names the schema %s, and two schemas differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+        return ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+                for n in sorted(said) if self.cat.by_case.get(n.lower(), n) != n] + [
+            "names the schema %s, and two schemas differ in that name by upper and lower case only: %s" % (n, NOT_READ)
                 for n in sorted(said) if n.lower() in self.cat.schemas_by_case and (
                     n not in self.cat.schemas or low.count(n.lower()) > 1)]
 
@@ -558,7 +559,7 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
         rs = reasons("view " + v)
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, shortened("; ".join(rs), 300))
-    for v in set(views) & cat.by_case:
+    for v in [v for v in views if cat.by_case.get(v) == ""]:
         out[v] = "reads the view %s, whose name another one has but for upper and lower case: %s" % (v, NOT_READ)
     places = []
     for n, h in hidden.items():

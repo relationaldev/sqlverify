@@ -722,9 +722,10 @@ class PostgresEngine(Engine):
                                                "pg_catalog.count(*) > 1 AND pg_catalog.bool_or(n.nspname IN %s)" % sin)}
         cat.role_schemas = {n for n, in rows("SELECT n.nspname FROM pg_namespace n JOIN pg_roles r ON r.rolname = n.nspname")}
         cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
-        cat.by_case = {n for n, in rows("""SELECT pg_catalog.lower(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid =
-            c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING pg_catalog.count(DISTINCT c.relname) > 1
-            AND pg_catalog.bool_or(n.nspname IN %s)""" % sin)}
+        cat.by_case = {n: a if a == b else "" for n, a, b in rows("""SELECT pg_catalog.lower(c.relname), pg_catalog.min(c.relname::text)
+            FILTER (WHERE n.nspname IN %s), pg_catalog.max(c.relname::text) FILTER (WHERE n.nspname IN %s) FROM pg_class c JOIN
+            pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') GROUP BY 1 HAVING
+            pg_catalog.count(DISTINCT c.relname) > 1 AND pg_catalog.bool_or(n.nspname IN %s)""" % (sin, sin, sin))}
         # the places of a table: of a partition or a child too, which a statement on the parent reaches
         up: dict[tuple, set] = {}
         for a, b, c, d in rows("""SELECT cn.nspname, c.relname, pn.nspname, p.relname FROM pg_inherits i
