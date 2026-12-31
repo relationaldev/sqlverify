@@ -721,3 +721,40 @@ def test_code_that_no_text_names_is_found(pg, other, tmp_path, what):
     objs = {o["name"] for o in res["objects"]}
     assert called | {"okw"} <= objs and not left & objs, (objs, res["left_out"])
     assert moved == [[[False]], [[False]]]
+
+
+HUNG = {  # what is hung on PostgreSQL's own objects, or changed of them -> what the sentence names
+    "CREATE OR REPLACE FUNCTION pg_catalog.repeat(text, integer DEFAULT sqlverify_u.go()) RETURNS text LANGUAGE internal "
+    "IMMUTABLE STRICT AS 'repeat'": "function repeat(text,integer) uses function sqlverify_u.go()",
+    "CREATE OR REPLACE FUNCTION pg_catalog.repeat(text, integer) RETURNS text LANGUAGE sql AS 'SELECT ''x''::text'":
+        "function repeat(text,integer) has a changed body",
+    "CREATE OPERATOR sqlverify_u.!@> (LEFTARG = anyarray, RIGHTARG = anyarray, FUNCTION = arraycontains, NEGATOR = "
+    "OPERATOR(pg_catalog.@>))": "uses operator sqlverify_u.!@>",
+    "ALTER DOMAIN information_schema.sql_identifier ADD CONSTRAINT c CHECK (sqlverify_u.go() > 0)": "constraint c",
+    "CREATE TRIGGER tr BEFORE INSERT ON information_schema.sql_parts FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()": "trigger tr",
+    "ALTER TABLE information_schema.sql_parts ALTER comments SET DEFAULT sqlverify_u.go()::text": "default value",
+    "CREATE INDEX ix ON information_schema.sql_parts ((length(comments::text)))": "index information_schema.ix",
+    "CREATE POLICY po ON information_schema.sql_parts USING (sqlverify_u.go() > 0)": "policy po",
+    "CREATE RULE ru AS ON INSERT TO information_schema.sql_parts DO ALSO SELECT sqlverify_u.go()": "rule ru"}
+
+
+@pytest.mark.parametrize("ddl", list(HUNG))
+@pytest.mark.parametrize("extra", [[], ["--plan-only"]])
+def test_a_database_with_code_hung_on_postgresql_itself_is_not_read(pg, other, tmp_path, capsys, ddl, extra):
+    for eng in (pg, other):
+        assert eng.run("CREATE FUNCTION sqlverify_t.ok(k int) RETURNS int LANGUAGE sql AS 'SELECT k'").ok
+    for st in _FAR[:4] + ["CREATE FUNCTION pg_catalog.repeat(boolean) RETURNS text LANGUAGE sql AS 'SELECT ''y''::text'",
+                          "CREATE FUNCTION sqlverify_t.num(boolean) RETURNS numeric LANGUAGE sql AS 'SELECT 1.0'",
+                          "CREATE CAST (boolean AS numeric) WITH FUNCTION sqlverify_t.num(boolean) AS ASSIGNMENT"]:
+        assert other.run(st).ok, st
+    source = URL.split("?")[0] + "?schema=sqlverify_t"
+    assert _cli(tmp_path, source, other.url, *extra)[0] == 0  # an overload and a cast of the application's own: no hit
+    (tmp_path / "out" / "report.json").unlink()
+    capsys.readouterr()
+    other.run("SET allow_system_table_mods = on")
+    r = other.run(ddl)
+    assert r.ok, r.error
+    code, res = _cli(tmp_path, source, other.url, *extra)
+    err = capsys.readouterr().err
+    assert code == 2 and not res and "on the target" in err and HUNG[ddl] in err, err
+    assert other.run("SELECT is_called FROM sqlverify_u.s").rows == [[False]]

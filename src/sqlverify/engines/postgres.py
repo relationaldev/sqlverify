@@ -99,6 +99,35 @@ def _made(alias: str) -> str:
             "WHERE fk.oid = {0}.tgconstraint AND fk.contype <> 't'))").format(alias)
 
 
+# what PostgreSQL's own objects (OID below FIRST_OID) run of somebody else's. Asked before every other query, for each of
+# them may run it; the query itself calls no function and negates no operator. Casts between two of PostgreSQL's own types are
+# not asked for: they are followed (`PostgresEngine._hidden`), and conversions to PostgreSQL have them.
+_CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FROM pg_catalog.pg_depend d
+        WHERE d.objid < {o} AND d.objid > 0 AND d.refobjid >= {o} AND d.refclassid <> 3079 AND d.refclassid <> 2615
+    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprcom FROM pg_catalog.pg_operator o WHERE o.oid < {o} AND o.oprcom >= {o}
+    UNION ALL SELECT 2617, o.oid, 0, 2617, o.oprnegate FROM pg_catalog.pg_operator o
+        WHERE o.oid < {o} AND o.oprnegate >= {o}
+    UNION ALL SELECT 2753, a.amopfamily, 0, 2617, a.amopopr FROM pg_catalog.pg_amop a WHERE a.amopfamily < {o}
+        AND a.amopopr >= {o} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = 2617 AND e.objid = a.amopopr
+                                    AND e.deptype = 'e')
+    UNION ALL SELECT 1247, k.contypid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.contypid < {o}
+        AND k.contypid > 0
+    UNION ALL SELECT 1259, k.conrelid, 0, 2606, k.oid FROM pg_catalog.pg_constraint k WHERE k.oid >= {o} AND k.conrelid < {o}
+        AND k.conrelid > 0 AND k.contype IN ('c', 'x')
+    UNION ALL SELECT 0, 0, 0, 2620, t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= {o} AND t.tgrelid < {o}
+    UNION ALL SELECT 0, 0, 0, 2604, a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= {o} AND a.adrelid < {o}
+    UNION ALL SELECT 0, 0, 0, 3256, p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= {o} AND p.polrelid < {o}
+    UNION ALL SELECT 0, 0, 0, 2618, r.oid FROM pg_catalog.pg_rewrite r WHERE r.oid >= {o} AND r.ev_class < {o}
+    UNION ALL SELECT 1259, h.inhparent, 0, 1259, h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= {o} AND h.inhparent < {o}
+    UNION ALL SELECT 1259, i.indrelid, 0, 1259, i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= {o}
+        AND i.indrelid < {o} AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= {o})"""
+# the functions of PostgreSQL's own (14 to 18) whose body is a text; the others are 'internal', C, or hold no text
+_TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog.text)",
+                "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
+                "textanycat": "select $1 operator(pg_catalog.||) $2::pg_catalog.text",
+                "anytextcat": "select $1::pg_catalog.text operator(pg_catalog.||) $2"}
+
+
 class PostgresEngine(Engine):
     engine = "postgres"
     dialect = "postgres"
@@ -143,6 +172,10 @@ class PostgresEngine(Engine):
             str(self.conn.execute("SHOW search_path").fetchone()[0])
         if ep.schemas or re.search(r'(?i)(?<![\w"])"?pg_catalog"?(?![\w"])', path):
             self.conn.execute("SET search_path = %s" % (path if ep.schemas else "pg_catalog, " + path))
+        if not hasattr(self, "changed"):
+            self.changed = self._changed()
+        if self.changed:
+            return
         # the two reads at connecting: on a source of upgrade mode (ep.read_only_source, set before connecting, or a
         # session made read only), and on its target without the door (ep.read_only_target), inside a transaction
         # declared READ ONLY and rolled back, as every other statement
@@ -159,6 +192,40 @@ class PostgresEngine(Engine):
         self.version = "%s; database collation %s" % (r.rows[0][0].split(" on ")[0], r.rows[0][1]) if r.ok else ""
         self.version_num = int(r.rows[0][2]) if r.ok and r.rows and str(r.rows[0][2]).isdigit() else 0
         self.major = self.version_num // 10000
+
+    def _changed(self) -> list[str]:
+        """What somebody hung on PostgreSQL's own functions, operators, types or relations, or changed of its functions:
+        any query, the tool's own too, may run it, so nothing is asked of such a database (`runner.run`). A changed body
+        is found from PostgreSQL 14 on, and where it is written in SQL or PL/pgSQL."""
+        num = self.conn.info.server_version
+        read = lambda sql: self.conn.execute(sql).fetchall()  # noqa: E731
+        self.conn.execute("BEGIN TRANSACTION READ ONLY")
+        try:
+            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID))]
+            bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < %d AND p.prosqlbody "
+                          "IS NULL AND p.prolang <> 12 AND p.prolang <> 13" % FIRST_OID) if num >= 140000 else []
+            found += [(1255, o, 0, 0, 0) for o, name, src in bodies if name != "_pg_expandarray" and
+                      (name not in _TEXT_BODIES or num < 190000 and " ".join((src or "").split()) != _TEXT_BODIES[name])]
+            if not found and num >= 140000:  # every column of the catalogs that holds a function or an operator
+                keys = {"pg_aggregate": "aggfnoid", "pg_range": "rngtypid"}
+                cols = read("SELECT c.relname, k.fkcols[1], k.pktable::oid, c.oid FROM "
+                            "pg_catalog.pg_get_catalog_foreign_keys() k JOIN pg_catalog.pg_class c ON c.oid = k.fktable WHERE "
+                            "k.pktable::oid IN (1255, 2617) AND k.is_array = false AND c.relname <> 'pg_statistic'")
+                found = [tuple(r) for r in read(" UNION ALL ".join(
+                    "SELECT %d, x.%s::oid, 0, %d, x.%s::oid FROM pg_catalog.%s x WHERE x.%s::oid < %d "
+                    "AND x.%s::oid >= %d" % (1247 if t == "pg_range" else 1255 if t == "pg_aggregate" else cls, k, pk, col, t, k,
+                                             FIRST_OID, col, FIRST_OID)
+                    for t, col, pk, cls in cols for k in [keys.get(t, "oid")] if (t, col) != ("pg_aggregate", "aggfnoid")))]
+            found, out = list(dict.fromkeys(found)), []
+            for a, b, sub, c, d in found[:3]:
+                if (1255, 3537) in [f[:2] for f in found]:  # the function that gives the names is itself changed
+                    return ["pg_catalog.pg_describe_object"]
+                own, other = read("SELECT %s, %s" % tuple(
+                    "pg_catalog.pg_describe_object(%d, %d, %d)" % x if x[0] else "''" for x in ((a, b, sub), (c, d, 0))))[0]
+                out.append("%s uses %s" % (own, other) if own and other else other or "%s has a changed body" % own)
+            return out + (["%d more" % (len(found) - 3)] if len(found) > 3 else [])
+        finally:
+            self.conn.execute("ROLLBACK")
 
     def make_read_only(self, side: str = "source") -> str:
         """The source's session (upgrade mode, a PostgreSQL source), and the target's in upgrade mode without the door

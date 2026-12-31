@@ -381,6 +381,11 @@ def apply_statement_timeouts(src: Engine, tgt: Engine) -> None:
 
 
 def _run(src: Engine, tgt: Engine, src_ep: Endpoint, tgt_ep: Endpoint, s: Settings, res: dict) -> None:
+    for side, eng in (("source", src), ("target", tgt)):
+        if getattr(eng, "changed", None):  # `PostgresEngine._changed`
+            raise CannotRun("on the %s, PostgreSQL's own functions, operators, types or relations were changed, or run code of "
+                            "somebody else: %s. Any query may run it, so nothing was read or called on either side" % (
+                                side, "; ".join(eng.changed)))  # type: ignore[attr-defined]
     for eng in (src, tgt):
         if hasattr(eng, "statement_timeout_s"):
             eng.statement_timeout_s = s.statement_timeout_s  # type: ignore[attr-defined]
