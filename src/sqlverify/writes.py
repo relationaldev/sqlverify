@@ -46,7 +46,7 @@ FORBIDDEN = [
     ("COMMIT", r"\bcommit\b"),
     ("ROLLBACK (it ends the transaction)", r"\brollback\b(?!\s+(?:work\s+)?to\b)"),
     ("an autonomous transaction", r"\bautonomous_transaction\b"),
-    ("TRUNCATE (DDL)", r"\btruncate\s+(?:table\s+)?[\w\"]"),
+    ("TRUNCATE (DDL)", r"\btruncate(?:\s+table\b)?(?:\s+[\w\"]|\")"),
     ("DDL", r"\b(?:create\s+(?:or\s+replace\s+)?(?:global\s+|local\s+|unique\s+|bitmap\s+|materialized\s+|"
             r"temporary\s+|temp\s+)*(?:table|index|sequence|view|function|procedure|trigger|package|type|synonym|"
             r"user|role|schema|extension|database|tablespace)\b|alter\s+(?:table|index|sequence|trigger|view|"

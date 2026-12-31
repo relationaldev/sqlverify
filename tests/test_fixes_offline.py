@@ -1501,3 +1501,23 @@ def test_a_backslash_ends_no_literal_where_the_strings_do_not_conform(setting: s
     eng = PostgresEngine(None)
     eng.conn = type("C", (), {"info": type("I", (), {"parameter_status": staticmethod(lambda k: setting)})})()
     assert eng.string_literal(text) == literal
+
+
+@pytest.mark.parametrize("text,calls", [
+    ("select id from t order by hash(id)", ["hash"]), ("select sum(a) over (partition by list(b)) from t", ["list"]),
+    ("create table x (a int) partition by hash (a)", []), ("select max(index) from t join u on ring(u.id)", ["ring"]),
+    ("create unique index i on ring (a)", []), ("select app.t.pay from app.t", ["pay"]), ("select app.pay from app.t app", ["pay"]),
+    ("select g.ring from generate_series(1, 2) g", ["ring"]), ("select g.ring from t g", []), ("select t.pay, t.ring from t", ["pay"]),
+    ("declare x text := $\U0001F600$it's$\U0001F600$; begin perform ring(1); x := 'a'; end", ["ring"])])
+def test_a_function_is_seen_where_a_word_of_the_grammar_or_a_column_may_stand(text: str, calls: list) -> None:
+    cat = Catalog(schemas=["app"])
+    cat.functions = [Function("app", n, [Param("p", t, "IN", t.replace("integer", "pg_catalog.int4"))], "integer", "x") for n, t in (
+        ("hash", "integer"), ("list", "integer"), ("ring", "integer"), ("pay", "app.t"))]
+    assert sources.Units(cat, "postgres").calls(text) == calls
+
+
+def test_truncate_without_a_blank_is_ddl() -> None:
+    from sqlverify import writes
+    said = [bool(writes.forbidden("begin %s; end" % t, "postgres")) for t in (
+        'truncate"app"."t"cascade', "truncate table t", 'truncate table"t"', "truncate t", "truncated := 1", "x := truncate(1)")]
+    assert said == [True] * 4 + [False] * 2

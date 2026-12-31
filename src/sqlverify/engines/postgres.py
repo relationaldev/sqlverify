@@ -74,7 +74,8 @@ def _constant_call(text: str) -> bool:
     c = clean(text, "postgres")
     for m in _PG_CALL.finditer(c):
         args = re.sub(r"::\s*%s(?:\s*\([\d\s,]*\))?" % QUALIFIED, " ", c[m.end():_closing(c, m.end())])
-        if not set(re.findall(r"(?:%s)(?!\s*\()" % _PG_IDENT, args)) - {"true", "false", "null", "array"}:
+        if not set(re.findall(r"(?:%s)(?!\s*\()" % _PG_IDENT, args)) - {  # the words of a type's name too
+                "true", "false", "null", "array", "varying", "precision", "with", "without", "time", "zone"}:
             return True
     return False
 
@@ -782,6 +783,14 @@ class PostgresEngine(Engine):
                                   names={t for _, t in _above(key, up)} if when == "read" else set(),
                                   tables=_above(key, up), when=when, not_read="it writes a table, and what that fires is "
                                   "not followed: " + NOT_READ if what[:8] == "the rule" and _RULE_WRITES.search(tx or "") else ""))
+        for sch, tab, nm, tx, cl in rows("""SELECT n.nspname, c.relname, x.stxname, pg_catalog.array_to_string(
+                pg_catalog.pg_get_statisticsobjdef_expressions(x.oid), ', '), %s FROM pg_statistic_ext x JOIN pg_class c ON c.oid =
+                x.stxrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE x.stxexprs IS NOT NULL AND %s ORDER BY 1, 2, 3""" % (
+                    used("pg_statistic_ext", "x.oid"), ours("n"))) if not 0 < self.major < 14 else []:
+            of = _above((sch.lower(), tab.lower()), up)
+            if _constant_call(tx or ""):  # computed when a query over the table is planned
+                out.append(Hidden("the statistics %s of the table %s.%s" % (nm, sch, tab), _expr(tx, cl), when="read",
+                                  names={t for _, t in of}, tables=of))
         # triggers: a condition, a function whose text is not read, and those of a partition or a child, which a write to
         # the parent fires (the text of a trigger of the table itself: `effects.Reacher`)
         for sch, tab, name, fn, lang, src, conf, cond, calls in rows("""SELECT n.nspname, c.relname, g.tgname,

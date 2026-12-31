@@ -78,7 +78,7 @@ def dynamic(c: str, engine: str) -> int:
 
 # a PostgreSQL dollar quote's opening tag: $$ or $tag$ (a tag is an identifier without $), never inside a word ($1, a
 # parameter, and v$session, an Oracle name, are none)
-_DOLLAR = re.compile(r"\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$")
+_DOLLAR = re.compile(r"\$(?:[A-Za-z_\u0080-\U0010ffff][A-Za-z0-9_\u0080-\U0010ffff]*)?\$")
 # a dollar-quoted string that is code, not a literal: the body of CREATE FUNCTION or PROCEDURE (after AS) and of DO
 _BODY_AS = re.compile(r"(?<![\w$])as\s*$")
 _BODY_DO = re.compile(r"(?:^|[^\w$.])do(?:\s+language\s+[\w\"]+)?\s*$")
@@ -427,7 +427,7 @@ _PG_CLAUSE = {"filter": r"\)\s*$", "over": r"\)\s*$", "include": r"\)\s*$", "gro
 _PG_IDENT = r'"(?:[^"]|"")+"|' + IDENT
 _PG_START = r'(?:(?<![\w$."])|(?<=\.\.))'  # where a name may begin (behind the two dots of 1..f(3) too)
 _PG_CALL = re.compile(_PG_START + r'(?:(%s)\s*\.\s*)?(?:(%s)\s*\.\s*)?(%s)\s*\(' % (_PG_IDENT, _PG_IDENT, _PG_IDENT))
-_PG_ATTRIBUTE = re.compile(_PG_START + r'(%s)\s*\.\s*(%s)(?![\w$"])(?!\s*[.(])' % (_PG_IDENT, _PG_IDENT))
+_PG_ATTRIBUTE = re.compile(_PG_START + r'(?:%s)(?:\s*\.\s*(?:%s))+(?![\w$"])' % (_PG_IDENT, _PG_IDENT))
 _PG_EXPRESSION = re.compile(r'(?:[)\]]|\$\d+)\s*\.\s*(%s)(?!\s*[.(])' % _PG_IDENT)
 _WORD_AT = re.compile(r'"([^"]+)"|\[([^\[\]]+)\]|(%s)' % IDENT)
 
@@ -588,11 +588,15 @@ class Units:
                 if name in self.one or not self.known and name in self.by_name:
                     found += self._resolve(name, "", path)
             for m in _PG_ATTRIBUTE.finditer(c):
-                q, name = _unq(m.group(1)), _unq(m.group(2))
-                # without the routines' parameters (a dict of texts) every unit may be called so
-                if (name in self.attribute or not self.known) and name in self.by_name and q not in self.schemas \
-                        and not self._pg_qualifies(q, name):
-                    found += self._resolve(name, "", path)
+                parts = [_unq(x) for x in re.findall(_PG_IDENT, m.group(0))]
+                if re.match(r"\s*\(", c[m.end():]):  # the last is called with parentheses: above
+                    parts.pop()
+                for q, name in zip(parts, parts[1:]):
+                    # without the routines' parameters (a dict of texts) every unit may be called so; the alias of a function
+                    # or of a query may stand for a value that is no row
+                    if name in self.by_name and (name in self.attribute or not self.known or name in self.one and re.search(
+                            r"\)\s*(?:as\s+)?\"?%s(?![\w$])" % re.escape(q), c)):
+                        found += self._resolve(name, "", path)
         else:
             grammar, special = (x.get(self.engine, x["db2"]) for x in (GRAMMAR, SQL_WORDS))
             for m in _WORD_AT.finditer(c):
@@ -613,9 +617,6 @@ class Units:
                 out.append(k)
         return out
 
-    def _pg_qualifies(self, q: str, name: str) -> bool:
-        return any(self.schema_of.get(k) == q for k in self.by_name.get(name, []))
-
     def _resolve(self, name: str, qual: str, path: list[str]) -> list[str]:
         keys = self.by_name[name]
         if qual:
@@ -631,8 +632,11 @@ class Units:
         before = c[max(0, start - 200):start]
         if _PG_NOT_CALL_BEFORE.search(before):
             return False
-        if _PG_INDEX_ON.search(before) and re.search(r"\bindex\b", c[c.rfind(";", 0, start) + 1:start]):
+        statement = c[c.rfind(";", 0, start) + 1:start]
+        if _PG_INDEX_ON.search(before) and re.search(r"\bcreate\s+(?:unique\s+)?index\b", statement):
             return False
+        if name in ("range", "list", "hash") and not re.search(r"\bcreate\b", statement):  # ORDER BY hash(a): a function
+            return True
         pat = _PG_CLAUSE.get(name)
         return not (pat and re.search(pat, before))
 
