@@ -1235,3 +1235,27 @@ def test_the_uses_of_orafce_that_a_port_from_oracle_has_are_called(pg, tmp_path)
             assert len(harmless_code(cat)) >= 50 and ("oracle" in cat.path_schemas) is bool(more)
     finally:
         pg.run("DROP EXTENSION IF EXISTS orafce CASCADE")
+
+
+@pytest.mark.parametrize("effects", [True, False])
+def test_the_default_of_a_parameter_of_an_extensions_function_is_read(pg, other, tmp_path, effects):
+    """It runs with the call that leaves the argument out and stands in no text of the function; a compiled one has no text."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    made = lambda name, second, how: [  # noqa: E731
+        "CREATE FUNCTION sqlverify_u.%s(x text, z %s) RETURNS int %s" % (name, second, how),
+        "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.%s(text, %s)" % (name, second.split()[0])]
+    calls = lambda n, call: (_FN % ("%s(k int) RETURNS int" % n, "RETURN %s;" % call)).replace(  # noqa: E731
+        "LANGUAGE", "SET search_path = sqlverify_t, sqlverify_u LANGUAGE")
+    text, compiled = "LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN 1; END $$", "LANGUAGE internal IMMUTABLE AS 'hashtext'"
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             _FN % ("act() RETURNS int", _ACT), *made("sinh", "int DEFAULT sqlverify_t.act()", text), calls("f_text", "sinh('a'::text)"),
+             *made("cosh", "int DEFAULT sqlverify_t.act()", compiled), calls("f_compiled", "cosh('a'::text)"),
+             *made("second", "int DEFAULT sqlverify_t.act()", compiled), *made("exp", "int DEFAULT sqlverify_u.second('a')", text),
+             calls("f_chain", "exp('a'::text)"), *made("vol", "int DEFAULT 5", "LANGUAGE internal VOLATILE AS 'hashtext'"),
+             calls("f_volatile", "sqlverify_u.vol('a'::text)"), *made("sign", "int DEFAULT 1", text), calls("ok_text", "sign('a'::text)"),
+             *made("sqrt", "int DEFAULT 5", compiled),
+             calls("ok_compiled", "sqrt('a'::text)"), *made("mod", "text DEFAULT lower('A')", text), calls("ok_call", "mod('a'::text)"))
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *["--compare-effects"][:effects])
+    names = {o["name"] for o in res["objects"]}
+    assert {"ok_text", "ok_compiled", "ok_call"} <= names and not names & {"f_text", "f_compiled", "f_chain", "f_volatile", "act"}, (names, res["left_out"])

@@ -1932,3 +1932,24 @@ def test_an_overload_that_citext_brings_is_taken_from_its_text_on_either_side(pa
         cat.path_schemas, cat.extension_code = path, {("public", "replace"): text}
         cat.outside_routines["regexp_replace"] = [("pg_catalog", "")]
         assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [good, good]
+
+
+def test_the_default_of_a_parameter_of_an_extensions_function_is_a_part_of_its_text(monkeypatch) -> None:
+    """A default runs with the call that leaves the argument out, that of a compiled function too: a function that has one is
+    judged by its text, to which the default belongs."""
+    from sqlverify.engines.base import Result
+    from sqlverify.engines.postgres import PostgresEngine
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    said: list = []
+    eng = PostgresEngine.__new__(PostgresEngine)
+    eng.major, eng._strings = 17, "on"
+    monkeypatch.setattr(eng, "run", lambda q, *a, **k: said.append(q) or Result(), raising=False)
+    monkeypatch.setattr(eng, "_set_path", lambda app: None)
+    eng._outside(_tcat({"f": "select 1"}), "('app')")
+    assert "p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL" in said[0]
+    assert "'SELECT ' || pg_catalog.pg_get_expr(p.proargdefaults, 0)" in said[1] and said[1].count("p.proargdefaults IS NOT NULL") == 1
+    for default, called in (("5", True), ("1, lower('A')", True), ("app.g(1)", False), ("1, util.log_it(1)", False)):
+        cat = _tcat({"f": "select sinh(p)", "g": "begin perform util.log_it(1); return 1; end"}, sinh=[("pg_catalog", ""), ("ex", "x" + WRITTEN)])
+        cat.path_schemas, cat.extension_code = {"app", "ex"}, {("ex", "sinh"): "BEGIN RETURN 1; END \n;\n SELECT " + default}
+        assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [called, called], default

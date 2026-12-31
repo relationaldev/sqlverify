@@ -732,7 +732,7 @@ class PostgresEngine(Engine):
         by name, those whose every overload is PostgreSQL's or compiled code of an extension and declared to change nothing
         (IMMUTABLE or STABLE), and the foreign tables of the database."""
         r = self.run("""SELECT p.proname, CASE WHEN n.nspname = 'pg_catalog' AND e.oid IS NULL AND p.oid::int8 >= %d THEN %s ELSE
-            n.nspname::text END, COALESCE(e.extname || CASE WHEN p.prolang NOT IN (12, 13) OR EXISTS (SELECT 1
+            n.nspname::text END, COALESCE(e.extname || CASE WHEN p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL OR EXISTS (SELECT 1
               FROM pg_aggregate a JOIN pg_proc g ON g.oid IN (a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
               a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn) WHERE a.aggfnoid = p.oid AND g.prolang NOT IN
               (12, 13)) THEN %s ELSE '' END, ''),
@@ -761,10 +761,13 @@ class PostgresEngine(Engine):
         cat.steady_routines -= unsteady
         cat.outside_routines = outside
         text = "p.prosrc" if 0 < self.major < 14 else "pg_catalog.concat_ws('', p.prosrc, pg_catalog.pg_get_function_sqlbody(p.oid))"
-        r = self.run("""SELECT n.nspname, p.proname, pg_catalog.string_agg(CASE WHEN p.prolang IN (12, 13) THEN '' ELSE %(t)s END, ' \n;\n '),
+        # the default of a parameter runs with the call, also that of a compiled function
+        r = self.run("""SELECT n.nspname, p.proname, pg_catalog.string_agg(pg_catalog.concat_ws(' \n;\n ', CASE WHEN p.prolang IN (12, 13)
+                THEN '' ELSE %(t)s END, 'SELECT ' || pg_catalog.pg_get_expr(p.proargdefaults, 0)), ' \n;\n '),
                 pg_catalog.bool_or(p.provolatile = 'v')
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
-            WHERE n.nspname <> 'pg_catalog' GROUP BY 1, 2 HAVING pg_catalog.bool_or(p.prolang NOT IN (12, 13)) AND pg_catalog.bool_and(
+            WHERE n.nspname <> 'pg_catalog' GROUP BY 1, 2 HAVING
+            pg_catalog.bool_or(p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL) AND pg_catalog.bool_and(
             p.prokind = 'f' AND p.proconfig IS NULL AND (p.prolang IN (12, 13) OR l.lanname IN ('sql', 'plpgsql')
             AND %(t)s <> '') AND EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid
             AND e.deptype = 'e'))""" % {"t": text})
