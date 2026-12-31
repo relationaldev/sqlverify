@@ -378,6 +378,14 @@ run it against a server with `standard_conforming_strings` off.
   exit code 0 (reproduced with 0.4.1 on PostgreSQL 18). A trigger on a partition that calls such code directly is seen,
   and the routine is left out. Before a run look in `pg_cast` for casts whose source type is the row type of a partition
   and whose function is your own, and leave out the routines that write to its parent table.
+- **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
+  with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
+  own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
+  the code took values of a sequence on the source, which no rollback gives back, the report named no sequence, and the
+  run was "Clean for sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). Code there that commits
+  was stopped by the session's own setting (ORA-00034) and reported as `ERROR ON ONE SIDE`. Before a run look in
+  `ALL_MVIEW_LOGS` for the log tables and in `ALL_TRIGGERS` and `ALL_IND_EXPRESSIONS` for what is built on them, and
+  leave out the routines that write to their master tables.
 - **Added 2026-12-30: a difference that shows only in another session time zone is not found by one run.** The tool sets
   the session's time zone to UTC on both sides unless `--time-zone` names another. A view and a function with
   `(ts AT TIME ZONE 'UTC')::date` on the source and `ts::date` on the target agree there: "Clean for sign-off", exit
