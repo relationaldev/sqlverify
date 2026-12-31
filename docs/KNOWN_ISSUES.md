@@ -161,16 +161,23 @@ PostgreSQL 17.12 and 18.7; 0.4.0 misses them too). The function, view or procedu
 code that acts beyond the call:
 
 - PostgreSQL, words of SQL as names: an own function named `hash`, `list` or `range` called in `ORDER BY`; a function in
-  `JOIN ... ON f(...)` when a column named `index` stands before it in the statement.
+  `JOIN ... ON f(...)` when a column named `index` stands before it in the statement. Added 2026-12-31 (0.4.1, PostgreSQL
+  17; "Clean for sign-off", exit code 0): `SELECT INTO v f(1)` where the variable `v` is named `type`, `index` or `view`,
+  and an own function named `conflict`, `over` or `filter` (`JOIN ... ON conflict(...)`, `SELECT DISTINCT ON (id) over(id)`).
 - PostgreSQL, a function called as a field of a row (`x.f` for `f(x)`), in its rarer forms: with the schema, table and
   function in one name, behind an alias that is named like a schema, on a value that is no row (`g.f` where `g` is the
-  alias of a function such as `generate_series`), or followed by a column.
+  alias of a function such as `generate_series`), or followed by a column. Added 2026-12-31 (0.4.1, PostgreSQL 17; "Clean
+  for sign-off", exit code 0), and the first of them is no rare form: a function in a schema that is not read, called as a
+  field of a table's alias (`SELECT sum(q.f) FROM app.t q`); behind a function in `FROM` without an alias, behind
+  `FROM current_date d`, on a field of a field (`(o).i.f`), and an aggregate called as a field.
 - PostgreSQL, the end of a statement misjudged: a dollar quote whose tag holds a character beyond the first 65,536 of
   Unicode (an emoji), with an apostrophe inside; `DO '...'` behind a column or an alias named `case`, or in an SQL
   function that declares a cursor.
 - PostgreSQL, code that runs while a query is planned: an index or `CREATE STATISTICS` on an expression that calls a
   function with constants only, where a constant's type has a name of two words (`character varying`), or in `CREATE
-  STATISTICS` at all.
+  STATISTICS` at all. Added 2026-12-31 (0.4.1, PostgreSQL 17, exit code 0): also where the constant is written with
+  `COLLATE`, as an interval with its fields, by the parameter's name (`f(k => 1)`), with `VARIADIC`, `NOT` or `IS NULL`,
+  and where the call stands in the body of an SQL function that the index names.
 - PostgreSQL, with `--compare-effects`, the way from one table to the next: a rule that writes a second table, a trigger
   of a partition that writes another table, and a foreign key that refers to a partition or to a table that inherits. The
   triggers of the table reached last are not read.
