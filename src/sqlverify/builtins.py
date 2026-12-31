@@ -244,9 +244,11 @@ class Unread:
         head, *body = re.split(r"(?i)\b(?=declare\b|begin\b|compound\b)", strip_comments(text), maxsplit=1)
         if not re.search(r"(?i)\bwhen\b", head) and not _SQL_WORD.search("".join(body) or head):  # PL/SQL takes no operator
             return []
+        # one schema gives a name once to an operator, a table, a routine ..; an index or a trigger may have it as well
         return sorted({".".join(s.parts) for s in call_sites(text) if s.next == "(" and s.parts[-1] not in _SQL_OWN and not (
-            (owner, s.parts[0].upper()) in self.objects or s.parts[0].upper() in self.maintained or s.parts[0] in PURE_PACKAGES
-            or s.parts[0] in PURE_ROUTINES or s.parts[0] in EFFECT_PACKAGES or SUPPLIED_NAME.match(s.parts[0]))})
+            set(self.objects.get((owner, s.parts[0].upper()), {})) - {"INDEX", "TRIGGER", "OPERATOR"} or len(s.parts) > 1 and (
+                s.parts[0].upper() in self.maintained or s.parts[0] in PURE_PACKAGES or s.parts[0] in PURE_ROUTINES or
+                s.parts[0] in EFFECT_PACKAGES))})
 
     def _synonym(self, owner: str, name: str, shown: str, hops: int) -> str:
         to = self.synonyms.get((owner, name))
@@ -276,7 +278,7 @@ class Unread:
             for own, name in [(key[0].upper(), up[0])] + ([up[:2]] if len(up) > 1 else []) + [("PUBLIC", up[0])]:
                 types = found.get((own, name), ())
                 got += [(own, n, t, "") for n, t in sorted(types) if t != "SEQUENCE" and (own, n, t, "") not in got
-                        and (own, n) != key[:2]]
+                        and ((own, n) != key[:2] or t == "OPERATOR")]
                 if types:
                     break
         for own, name, typ, _ in got:  # grows
