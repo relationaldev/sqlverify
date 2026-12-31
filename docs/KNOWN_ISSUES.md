@@ -457,6 +457,10 @@ run it against a server with `standard_conforming_strings` off.
   server, and the run ended "Clean for sign-off", exit code 0. Look for them on both sides before a run: `SELECT
   oid::regprocedure FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND oid >= 16384`. If the list holds more
   than functions of extensions you know, leave the routines that use them out with `--exclude`.
+  The same day: the tool's own questions to the catalog can run such a function too, and then `--exclude` does not help. With a
+  `pg_catalog.quote_ident(name)` that a superuser had added, the function ran and wrote its file although no routine of the
+  application calls it, and the run ended clean, exit code 0. If the list holds a function with the name of one of
+  PostgreSQL's own and no extension you know brought it, drop it on the copy before a run.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
@@ -480,6 +484,16 @@ run it against a server with `standard_conforming_strings` off.
   in the URL (`?schema=app,public`), or look for such functions: `SELECT p.oid::regprocedure FROM pg_proc p WHERE
   p.pronamespace <> 'pg_catalog'::regnamespace AND EXISTS (SELECT 1 FROM pg_proc b WHERE b.pronamespace =
   'pg_catalog'::regnamespace AND b.proname = p.proname)`, and leave the routines that call them out.
+- **Added 2026-12-31, safety: PostgreSQL, a function called as a field is not seen when another field follows it.** PostgreSQL
+  reads `(x).f.a` as `(f(x)).a` when `f` is a function that takes the row type of `x` and returns a row. The tool takes the
+  `f` there for the name of a table or a value. With `SELECT max((q).f.a) FROM app.t q` in a routine, the routine was called,
+  the function wrote a file on the server, and the run ended "Clean for sign-off", exit code 0, also with `f` in a schema that
+  is read (reproduced with 0.4.1 on PostgreSQL 17, on databases stated to be copies). The same outcome with an own IMPLICIT
+  cast from a row type to `text`: `q.f` then calls an `f(text)` of a schema that is not read. Look for functions that take a
+  row: `SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_type t ON t.oid = p.proargtypes[0] WHERE p.pronargs = 1 AND
+  t.typtype = 'c' AND p.pronamespace <> 'pg_catalog'::regnamespace`, and for such casts: `SELECT castsource::regtype,
+  castfunc::regprocedure FROM pg_cast JOIN pg_type t ON t.oid = castsource WHERE t.typtype = 'c' AND castcontext = 'i'`.
+  Leave the routines and views that use those which do more than compute out with `--exclude`.
 - **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
   COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
   such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
