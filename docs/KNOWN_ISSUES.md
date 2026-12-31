@@ -340,6 +340,12 @@ run it against a server with `standard_conforming_strings` off.
   PostgreSQL 18; with `13:45:30.75` in a table the difference was found). From Oracle this matters where a number is
   added to a `TIMESTAMP`: the result there is a `DATE`, without the fraction. Call such functions by hand with a
   fraction on both sides.
+- **Added 2026-12-30: a sequence that stands behind the rows of its table is not told.** When rows are loaded with their
+  keys and `setval` is forgotten afterwards, the application's first `INSERT` on the target fails with a duplicate key.
+  The run is "Clean for sign-off", exit code 0, with and without `--compare-effects` (reproduced with 0.4.1 on
+  PostgreSQL 18, a `serial` and an identity column). After every data load compare, for each such column,
+  `SELECT last_value FROM` its sequence (`pg_get_serial_sequence('schema.table', 'column')` gives the name) with
+  `SELECT max(column)` of the table.
 - **Added 2026-12-30: code that only a few rows of a large table reach is often not reached, and the report does not
   say so.** A routine gets at most some dozens of calls. In the test three functions read one row of a table with 3,000
   rows, and three of these rows led to an exception handler (a text that is no number, a division by zero) or to an
