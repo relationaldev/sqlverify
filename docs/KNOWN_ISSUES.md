@@ -311,6 +311,14 @@ run it against a server with `standard_conforming_strings` off.
   for `coalesce`, `length`, `||` and comparisons of two columns, and write a row with `''` and one with both columns
   `NULL` by hand. The same holds for a statement trigger that counts or joins a column of the table: `COUNT(s)` ported as
   `count(s)`, `LISTAGG(s)` ported as `string_agg(s)`. Oracle leaves out the rows with `''`, PostgreSQL does not.
+- **Added 2026-12-31: from Oracle, with `--compare-effects`, many conditions inside a trigger are never tried, and the
+  report does not say so.** The tool makes its statements for a trigger mostly from the rows of the table and does not
+  look at which branches of the trigger they reach. In the test eleven triggers were each ported with one mistake in a
+  branch: behind `ELSIF`, in a `CASE` statement, behind `INSERTING` together with a value, behind two conditions one
+  inside the other, one value wrong in a list of 20 constants, a condition on `:OLD` being `NULL`, and `DELETE` of a row
+  with a negative number, a long text or a time of day that no row of the table had. The run ended with "Clean for
+  sign-off", exit code 0 (reproduced with 0.4.1 from Oracle to PostgreSQL). For each ported trigger write statements by
+  hand that reach every branch, on both copies, and compare the rows.
 - **Added 2026-12-30: from Oracle, `ADD_MONTHS` ported as `+ interval` can end with no difference.** The two differ only
   at the end of a month: 12 months after 28 February 2027 is 29 February 2028 in Oracle and 28 February in PostgreSQL.
   Such a date was not among the values tried for a procedure in the test: "Clean for sign-off", exit code 0, and the
