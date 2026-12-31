@@ -323,8 +323,8 @@ privileges of the account alone: a function with its owner's rights writes whate
 run a version before 0.4.2 against a server with `standard_conforming_strings` off.
 
 - **Added 2026-12-31, safety, open in 0.4.2: PostgreSQL, an operator that somebody has added to `pg_catalog` over ordinary
-  types only**, for example `pg_catalog.||` for `text` and `integer`. The run ends when a function, a cast or an operator
-  was added there that fits the types of the catalogs (`name`, `oid`); operators that take ordinary types on both sides are
+  types only**, for example `pg_catalog.||` for `text` and `integer`. The run ends when an operator was added
+  there that fits the types of the catalogs (`name`, `oid`); operators that take ordinary types on both sides are
   not looked for. The application's own texts that use one are read as calls of its function. Ten such
   operators, tried on PostgreSQL 18, did not run in the tool's own questions; that is no proof for all.
   Only a superuser can add one. This query lists every operator added to `pg_catalog` by no extension; if it lists one,
@@ -537,11 +537,11 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   `pg_catalog.quote_ident(name)` that a superuser had added, the function ran and wrote its file although no routine of the
   application calls it, and the run ended clean, exit code 0. If the list holds a function with the name of one of
   PostgreSQL's own and no extension you know brought it, drop it on the copy before a run.
-  **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, or over the types of the
-  catalogs' own columns (`name`, `oid`) one with the name of any of PostgreSQL's own functions, an operator or a
-  cast, or one named like a function of PostgreSQL's that takes every type (`count(text)`), and no extension brought
-  it, the run ends before anything is read or called, with exit code 2 and its name; the question that finds it
-  cannot run it. A function of another name added there is a reason to leave out what calls it.
+  **Repaired in 0.4.2:** where a function of such a name was added to `pg_catalog`, or a function or an aggregate
+  under any name that the tool calls itself (`count(text)`), or an operator or a cast over the types of the catalogs'
+  own columns (`name`, `oid`), and no extension brought it, the run ends before anything is read or called, with exit
+  code 2 and its name; the question that finds it cannot run it. A function of another name added there is a reason
+  to leave out what calls it.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
@@ -789,7 +789,9 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   (7) A stylesheet that stands in a table and reads a view with `document('/oradb/..')`, and the same `document` with an
   address that is put together in `EXISTSNODE`, `EXTRACT` or `EXTRACTVALUE`. (8) The same, with an address that is put
   together, in the functions that change XML: `UPDATEXML`, `DELETEXML`, `INSERTCHILDXML`, `APPENDCHILDXML` and
-  `INSERTXMLBEFORE`. (9) An address in `XMLQUERY` with a letter written as a character reference (`or&#97;db:`), also in a
+  `INSERTXMLBEFORE`, and in the third argument, the child's path, of `INSERTCHILDXMLBEFORE` and
+  `INSERTCHILDXMLAFTER`. (9) An address in `XMLQUERY` with a letter written as a character reference (`or&#97;db:`),
+  also in a
   text quoted as `q'[...]'`. Before a run search the source for these
   forms, and leave out the routines that use them.
   **Repaired in 0.4.2:** (1), (2) and (3) are looked for, and where the account cannot see them the reason names the

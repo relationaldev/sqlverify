@@ -76,9 +76,11 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
   with their triggers. `ON DELETE SET NULL` and `ON CONFLICT DO UPDATE` are followed as updates, and the operators of
   a foreign key are read.
 - What was added to `pg_catalog` after the server was made is read as code of the application. Where the tool's own
-  questions could run it, the run ends with exit code 2 and its name: a function named like one of PostgreSQL's own
-  (`lower(name)`), an operator or a cast, added over the types of the catalogs' own columns and by no extension; and any
-  function or aggregate named like one of PostgreSQL's own that takes every type (`count(text)`, `format(text, text)`).
+  questions could run it, the run ends with exit code 2 and its name: a function or an aggregate under a name that the
+  tool calls itself (`count(text)`, `lower(name)`, `hashtextextended(text, integer)`), or an operator or a cast over the
+  types of the catalogs' own columns, brought by no extension.
+- The tool makes no text of a number, a time or a row by a cast in its own statements: a cast of `bigint` to `text` that
+  somebody has added no longer runs in them.
 - `DO '...'` behind a name `case`, and in an SQL function with a cursor, is found.
 - With `standard_conforming_strings` off, a text value can no longer end a statement of the tool.
 

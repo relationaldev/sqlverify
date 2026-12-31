@@ -1601,8 +1601,8 @@ or default changes nothing. Where an object of PostgreSQL's own was changed or r
 function, a check or a default set on a type of `information_schema`, an own operator made the negator of one of
 PostgreSQL's), any query may run that code: the run ends before anything is read or called, with exit code 2 and the names. So it
 ends when a function was added to `pg_catalog` under a name that SQL calls without writing it: `btrim` for `TRIM(x)`, `timezone` for
-`AT TIME ZONE`, `like_escape` for `LIKE ... ESCAPE`. It ends too when a function named like one of PostgreSQL's own, an operator or a
-cast was added over the types of the catalogs' own columns (`name`, `oid`). A database that holds the old script of implicit casts to
+`AT TIME ZONE`, `like_escape` for `LIKE ... ESCAPE`. It ends too when a function or an aggregate was added there under a name that
+the tool calls itself (`count(text)`), or an operator or a cast over the types of the catalogs' own columns (`name`, `oid`). A database that holds the old script of implicit casts to
 text (`pg_catalog.text(integer)` ..) is left out whole; made `WITH INOUT AS IMPLICIT` on both copies, such casts run no function
 and are compared (known issues).
 

@@ -3,6 +3,7 @@ SQLVERIFY_TEST_PG=postgresql://postgres@127.0.0.1:5432/postgres with the passwor
 They create and drop a schema of their own."""
 import json
 import os
+import re
 
 import pytest
 
@@ -1038,8 +1039,10 @@ def test_a_function_that_sql_calls_without_its_name_added_to_pg_catalog_ends_the
 
 
 @pytest.mark.parametrize("made,dropped,told", [
-    ("FUNCTION pg_catalog.pg_describe_object(a int, b int, c int) RETURNS text %s", "", ""),
-    ("FUNCTION pg_catalog.lower(a int) RETURNS text %s", "", ""),
+    ("FUNCTION pg_catalog.pg_describe_object(a int, b int, c int) RETURNS text %s", "", "function pg_describe_object(integer"),
+    ("FUNCTION pg_catalog.lower(a int) RETURNS text %s", "", "function lower(integer)"),
+    ("FUNCTION pg_catalog.hashtextextended(a text, b int) RETURNS bigint %s", "", "function hashtextextended(text,integer)"),
+    ("FUNCTION pg_catalog.text(a int) RETURNS text %s", "", ""),
     ("FUNCTION public.sv_o(a oid, b int) RETURNS boolean %s", "OPERATOR pg_catalog.< (oid, int)", "operator"),
     ("FUNCTION public.sv_c(a oid) RETURNS text %s", "CAST (oid AS text)", "cast from oid to text"),
     ("FUNCTION public.sv_a(a bigint, b text) RETURNS bigint %s", "AGGREGATE pg_catalog.count(text)", "function count(text)")])
@@ -1060,6 +1063,51 @@ def test_the_question_for_what_was_added_runs_nothing_of_it(pg, other, tmp_path,
         if dropped:
             other.conn.execute("DROP " + dropped)
         other.conn.execute("DROP FUNCTION " + name)
+
+
+def test_what_a_run_sends_calls_no_function_that_is_not_on_the_list_and_runs_no_added_cast(pg, other, tmp_path, monkeypatch, caplog):
+    """Every text sent in a run with calls, effects, copied rows and a table with partitions: each function of pg_catalog in it is one
+    whose name the check at the start looks for; and casts that somebody added over ordinary types and row types (they raise) do not run."""
+    import psycopg
+
+    from sqlverify.engines.postgres import OWN_CALLS
+    kinds = ("bigint", "timestamptz", "smallint", "integer", "numeric", "real", "double precision", "date", "timestamp", "interval",
+             "integer[]", "sqlverify_t.p") + (("xid8",) if pg.major >= 13 else ())
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.p (id int PRIMARY KEY, v int) PARTITION BY RANGE (id)",
+                   "CREATE TABLE sqlverify_t.p1 PARTITION OF sqlverify_t.p FOR VALUES FROM (0) TO (100)",
+                   "INSERT INTO sqlverify_t.p SELECT i, i FROM generate_series(1, 5) i", "CREATE TABLE sqlverify_t.t (id serial PRIMARY KEY, a int)",
+                   "INSERT INTO sqlverify_t.t (a) VALUES (1), (2)", "CREATE VIEW sqlverify_t.vw AS SELECT id, a FROM sqlverify_t.t",
+                   _FN % ("wp(k int) RETURNS int", "UPDATE sqlverify_t.p SET v = 7 WHERE id = k; RETURN k;"),
+                   _FN % ("w(k int) RETURNS int", "INSERT INTO sqlverify_t.t (a) VALUES (k); RETURN k;"),
+                   _FN % ("trg() RETURNS trigger", "NEW.a := 1; RETURN NEW;"),
+                   "CREATE TRIGGER tr BEFORE UPDATE ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.trg()"]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    sent: list = []
+    for cls in (psycopg.Cursor, psycopg.ServerCursor):
+        def execute(self, query, *a, _of=cls.execute, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+            sent.append(query if isinstance(query, str) else str(query))
+            return _of(self, query, *a, **k)
+        monkeypatch.setattr(cls, "execute", execute)
+    url = URL.split("?")[0] + "?schema=sqlverify_t"
+    try:
+        del sent[:]
+        res = _cli(tmp_path, url, other.url, "--compare-effects", "--copy-rows")[1]
+        assert {"wp", "w", "vw"} <= {o["name"] for o in res["objects"]}, res["left_out"]
+        texts = list(sent)
+        for i, k in enumerate(kinds):
+            assert other.run("CREATE FUNCTION public.sv_k%d(x %s) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP'; END $$" %
+                             (i, k)).ok, k
+            assert other.run("CREATE CAST (%s AS text) WITH FUNCTION public.sv_k%d(%s)" % (k, i, k)).ok, k
+        res = _cli(tmp_path, url, other.url, "--compare-effects")[1]  # the objects are left out; the questions before that are asked
+        assert res["left_out"] and "SVTRAP" not in json.dumps(res) + caplog.text
+    finally:
+        for i, k in enumerate(kinds):
+            other.run("DROP FUNCTION IF EXISTS public.sv_k%d(%s) CASCADE" % (i, k))
+    names = {r[0] for r in pg.conn.execute("SELECT proname FROM pg_catalog.pg_proc WHERE pronamespace = 11").fetchall()}
+    called = {m.lower() for t in texts for m in re.findall(r"(?i)(?<![\w.$])(?:pg_catalog\s*\.\s*)?(\w+)\s*\(", re.sub(r"'(?:[^']|'')*'", "''", t))}
+    assert len(called & names) > 20 and called & names <= set(OWN_CALLS), (called & names) - set(OWN_CALLS)
 
 
 @pytest.mark.parametrize("path_set", [True, False])

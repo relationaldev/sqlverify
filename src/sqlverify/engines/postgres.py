@@ -121,9 +121,8 @@ _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FR
     UNION ALL SELECT '0', '0', 0, '1255', p.oid FROM pg_catalog.pg_proc p WHERE p.oid >= '{o}' AND p.pronamespace = '11' AND (p.proname IN (
         'timezone', 'btrim', 'ltrim', 'rtrim', 'like_escape', 'similar_escape', 'similar_to_escape', 'pg_collation_for', 'is_normalized',
         'overlaps', 'date_part', 'extract', 'normalize', 'position', 'substring', 'overlay', 'xmlexists', 'json_object')
-        OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc b WHERE b.oid < '{o}' AND b.proname = p.proname AND (p.proargtypes[0] IN ({t})
-            OR p.proargtypes[1] IN ({t}) OR b.proargtypes[0] IN ({a}) OR b.proargtypes[1] IN ({a}))) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '1255'
-                AND e.objid = p.oid AND e.deptype = 'e'))
+        OR p.proname IN ({f}) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '1255' AND e.objid = p.oid
+            AND e.deptype = 'e'))
     UNION ALL SELECT '0', '0', 0, '2617', o.oid FROM pg_catalog.pg_operator o WHERE o.oid >= '{o}' AND o.oprnamespace = '11' AND
         (o.oprleft IN ({t}) OR o.oprright IN ({t})) AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid = '2617'
             AND e.objid = o.oid AND e.deptype = 'e')
@@ -136,14 +135,18 @@ _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FR
     UNION ALL SELECT '1259', h.inhparent, 0, '1259', h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= '{o}' AND h.inhparent < '{o}'
     UNION ALL SELECT '1259', i.indrelid, 0, '1259', i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= '{o}'
         AND i.indrelid < '{o}' AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= '{o}')"""
-# (added to pg_catalog: the functions that SQL calls without their name, AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..; and, over
-# the types of the catalogs' own columns, what a query of the tool's may mean: a function named like one of PostgreSQL's, lower(name),
-# an operator, a cast; and any function named like one of PostgreSQL's that takes every type)
+# (added to pg_catalog: the functions that SQL calls without their name, AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..; those named
+# like one that a statement of the tool's calls; an operator or a cast over the types of the catalogs' own columns)
 # these types: "char", name, int2vector, regproc, oid, oidvector, pg_node_tree, arrays of the first ones, the other reg.. types, "any" ..
 _CATALOG_TYPES = ", ".join("'%d'" % n for n in (18, 19, 22, 24, 26, 30, 194, 1002, 1003, 1028, 2202, 2203, 2204, 2205, 2206, 2276, 2277,
                                                 2283, 4089, 4096))
-# "any", anyarray, anyelement, anynonarray, anycompatible, .. array, .. nonarray: count(relname) takes an added count(text) before these
-_ANY_TYPES = "'2276', '2277', '2283', '2776', '5077', '5078', '5079'"
+# every function that a statement of the tool's calls by name: a new one belongs here (the tests hold the list against the source
+# and against what a run sends)
+OWN_CALLS = tuple("""array_agg array_to_string bool_and bool_or concat_ws count current_database current_schemas current_setting format_type
+    hashtextextended lower max md5 min now pg_advisory_xact_lock pg_backend_pid pg_control_system pg_current_xact_id pg_current_xact_id_if_assigned
+    pg_describe_object pg_get_catalog_foreign_keys pg_get_expr pg_get_function_sqlbody pg_get_ruledef pg_get_statisticsobjdef_expressions
+    pg_get_triggerdef pg_get_viewdef pg_is_in_recovery pg_relation_is_updatable quote_ident quote_literal quote_nullable record_out
+    regexp_matches string_agg substring sum textin unnest version""".split())
 # the functions of PostgreSQL's own (14 to 18) whose body is a text; the others are 'internal', C, or hold no text
 _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog.text)",
                 "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
@@ -238,7 +241,7 @@ class PostgresEngine(Engine):
         self.conn.execute("BEGIN")
         self.conn.execute("SET TRANSACTION READ ONLY")
         try:
-            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID, t=_CATALOG_TYPES, a=_ANY_TYPES))]
+            found = [tuple(r) for r in read(_CHANGED.format(o=FIRST_OID, t=_CATALOG_TYPES, f=", ".join("'%s'" % n for n in OWN_CALLS)))]
             bodies = read("SELECT p.oid, p.proname, p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid < '%d' AND p.prosqlbody "
                           "IS NULL AND p.prolang <> '12' AND p.prolang <> '13'" % FIRST_OID) if num >= 140000 else []
             found += [(1255, o, 0, 0, 0) for o, name, src in bodies if name != "_pg_expandarray" and
@@ -550,14 +553,14 @@ class PostgresEngine(Engine):
         key = secrets.randbits(62)
         with self.conn.transaction(force_rollback=True):
             self.conn.execute("SET TRANSACTION READ ONLY")
-            self.conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(%d)" % key)
+            self.conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(bigint '%d')" % key)
             r = other.run("SELECT pg_catalog.count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
                           "WHERE d.datname = pg_catalog.current_database() AND l.locktype = 'advisory' AND l.classid::bigint = %d AND "
                           "l.objid::bigint = %d" % (key >> 32, key & 0xFFFFFFFF))
         _need(r)
         if r.rows[0][0]:
             return True
-        ask = "SELECT (SELECT system_identifier FROM pg_catalog.pg_control_system())::text, d.oid::bigint, " \
+        ask = "SELECT (SELECT system_identifier FROM pg_catalog.pg_control_system()), d.oid::bigint, " \
               "pg_catalog.pg_is_in_recovery() FROM pg_database d WHERE d.datname = pg_catalog.current_database()"
         a, b = self.run(ask), other.run(ask)
         return a.ok and b.ok and a.rows[0][:2] == b.rows[0][:2] and bool(a.rows[0][2] or b.rows[0][2])
@@ -1218,13 +1221,14 @@ class PostgresEngine(Engine):
         self.limit_in_force_s = timeout_s
         self._guard_by_xid = write
         return self.effects_txid() if not write else \
-            str(self.conn.execute("SELECT pg_catalog.pg_current_xact_id()::text").fetchone()[0])
+            str(self.conn.execute("SELECT pg_catalog.pg_current_xact_id()").fetchone()[0])
 
     def effects_txid(self) -> str | None:
         if getattr(self, "_guard_by_xid", True):
-            r = self.conn.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()::text").fetchone()
+            r = self.conn.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchone()
         else:
-            r = self.conn.execute("SELECT pg_catalog.pg_backend_pid()::text || '/' || pg_catalog.now()::text").fetchone()
+            r = self.conn.execute("SELECT pg_catalog.pg_backend_pid(), pg_catalog.now()").fetchone()
+            return "%s/%s" % tuple(r)
         return None if r is None or r[0] is None else str(r[0])
 
     def effects_exec(self, sql: str, max_rows: int | None = None) -> Result:
@@ -1255,9 +1259,9 @@ class PostgresEngine(Engine):
         sequence is not transactional: it shows every value taken, by any session, rolled back or not."""
         if not cat.schemas:
             return {}
-        r = self.run("SELECT schemaname, sequencename, last_value::text FROM pg_sequences WHERE schemaname IN %s "
+        r = self.run("SELECT schemaname, sequencename, last_value FROM pg_sequences WHERE schemaname IN %s "
                      "ORDER BY 1, 2" % self._in(cat.schemas))
-        return {"%s.%s" % (a, b): {"last_value": c} for a, b, c in r.rows} if r.ok else {}
+        return {"%s.%s" % (a, b): {"last_value": None if c is None else str(c)} for a, b, c in r.rows} if r.ok else {}
 
     def call_effects(self, fn: Function, params: list, values: list) -> tuple[str, dict]:
         """Call a routine inside the open transaction: CALL for a procedure (an OUT parameter given as a typed

@@ -126,7 +126,7 @@ class Capturer:
         """{partition: (its rows, a sum of their hashes)} of a table with partitions, inside the transaction of a run."""
         q, eq = "sqlverify_row", self.eng.op("=")
         r = self.eng.effects_exec(
-            "SELECT n.nspname, c.relname, pg_catalog.count(*), pg_catalog.sum(pg_catalog.hashtextextended((%s.*)::pg_catalog.text, 0)) FROM "
+            "SELECT n.nspname, c.relname, pg_catalog.count(*), pg_catalog.sum(pg_catalog.hashtextextended(pg_catalog.textin(pg_catalog.record_out(%s.*)), bigint '0')) FROM "
             "%s %s JOIN pg_catalog.pg_class c ON c.oid %s %s.tableoid JOIN pg_catalog.pg_namespace n ON n.oid %s c.relnamespace "
             "GROUP BY c.oid, n.nspname, c.relname" % (q, self.eng.qname(spec.schema, spec.name), q, eq, q, eq))
         return {(x[0].lower(), x[1].lower()): x[2:] for x in r.rows} if r.ok else {}

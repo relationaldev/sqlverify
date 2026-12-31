@@ -1034,6 +1034,67 @@ def test_a_function_called_as_a_field_of_an_expression_is_a_call(text: str, name
     assert bool(got) is bool(name) and name in " ".join(got), got
 
 
+def _source() -> str:
+    import pathlib
+
+    import sqlverify
+    return "\n".join(f.read_text(encoding="utf-8") for f in sorted(pathlib.Path(sqlverify.__file__).parent.rglob("*.py")))
+
+
+def _strings_of_the_source() -> list:
+    """Every literal of the package's code but the docstrings: (file, text)."""
+    import ast
+    import pathlib
+
+    import sqlverify
+    out = []
+    for f in sorted(pathlib.Path(sqlverify.__file__).parent.rglob("*.py")):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr)}
+        out += [(f.name, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+    return out
+
+
+def test_every_function_of_pg_catalog_that_the_tool_calls_is_on_the_list_of_the_check() -> None:
+    """A new query with a function that is not on the list makes this red: one added to pg_catalog under its name could run."""
+    from sqlverify.engines.postgres import OWN_CALLS
+    named = {m.lower() for _, t in _strings_of_the_source() for m in re.findall(r'(?i)pg_catalog"?\s*\.\s*"?(\w+)"?\s*\(', t)} | {
+        m.lower() for m in re.findall(r"""\.fn\(["'](\w+)["']\)""", _source())} - {"text"}  # (text: a type there, see _BY_CAST)
+    assert len(named) >= 40 and named <= set(OWN_CALLS), named - set(OWN_CALLS)
+    assert not set(OWN_CALLS) - named - {"substring"}  # and none that no query calls
+
+
+# what the tool turns into text by a cast in its own SQL, and why no cast that somebody added runs there. An ordinary value (a number, a
+# time, a row) is read as it is and made a text in Python.
+_BY_CAST = {
+    "a name: PostgreSQL has this cast itself, and a second one of the pair cannot be made": {
+        "a.attname", "c.relname", "e.enumlabel", "n.nspname", "pc.relname", "pp.nspname", "pg_catalog.unnest(pg_catalog.current_schemas(false))"},
+    "a type of the catalogs' own columns: an added cast from it ends the run (_CATALOG_TYPES)": {
+        "p.oid", "r.ev_action", "p.proargmodes", "i.inhparent::regclass", "i.inhrelid::regclass", "g.tgrelid::regclass", "w.ev_class::regclass"},
+    "a value of the application's: the query is read for hidden code before it is sent (functions.Reader.rows)": {"(%s)"},
+    "a text of PostgreSQL's own that is compared, not sent": {"$1", "$2"}}
+
+
+def test_the_tool_makes_no_text_of_an_ordinary_value_by_a_cast() -> None:
+    found = set()
+    for _, t in _strings_of_the_source():
+        for m in re.finditer(r"(?i)::\s*(?:(?:pg_catalog\.)?(?:text|varchar)\b|%s)", t):
+            head = t[:m.start()]
+            if head.endswith(")"):  # back to the parenthesis that opens it, and the name in front
+                i, deep = len(head) - 1, 0
+                while i >= 0:
+                    deep += {")": 1, "(": -1}.get(head[i], 0)
+                    if deep == 0:
+                        break
+                    i -= 1
+                found.add(re.search(r"[\w.]*$", head[:i]).group() + head[i:])
+            else:
+                found.add(re.search(r"[\w.$%]*(?:::\w+)?$", head).group())
+        assert not re.search(r"(?i)\bcast\s*\([^()]*\bas\s+(?:pg_catalog\.)?text\b", t) or "pg_" not in t, t
+    assert found <= set().union(*_BY_CAST.values()), found - set().union(*_BY_CAST.values())
+
+
 @pytest.mark.parametrize("units,runs", [
     ({"f": "set local search_path = util, app; select helper(1)"}, True),
     ({"f": "select helper(1)", "g": "select set_config('search_path', 'util', true)"}, True),
