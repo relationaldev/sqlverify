@@ -214,6 +214,7 @@ class Catalog:
     # PostgreSQL (`PostgresEngine._outside`, `pg_builtins`): the routines outside the schemas read, by name -> [(schema,
     # extension)], None when they are not known; (schema, name) of those declared to change nothing
     outside_routines: dict | None = None
+    by_case: set = field(default_factory=set)  # PostgreSQL: names of tables and views that two hold but for upper and lower case
     steady_routines: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
     hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name

@@ -748,6 +748,22 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.p VALUES (k + 100); RETURN k;"),
          _FN % ("f_key() RETURNS int", "DELETE FROM sqlverify_t.r; RETURN 1;"),
          _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.q VALUES (k + 100); RETURN k;")], {"ok"}, {"f", "f_key"}),
+    "a table and a view named like another but for capitals": (
+        ['CREATE TABLE sqlverify_t."Tt" (id int)', "CREATE TABLE sqlverify_u.tt (id int)",
+         "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_u.tt FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
+         "CREATE VIEW sqlverify_t.vv AS SELECT sqlverify_u.go() AS a", 'CREATE VIEW sqlverify_t."Vv" AS SELECT 1 AS a',
+         _FN % ("f() RETURNS int", "INSERT INTO tt VALUES (1); RETURN 1;") + " SET search_path = sqlverify_t, sqlverify_u",
+         _FN % ("g() RETURNS int", "RETURN (SELECT a FROM sqlverify_t.vv);")], set(), {"f", "g", "vv", "Vv"}),
+    "code that runs when a query is planned": (
+        ["CREATE TABLE sqlverify_t.%s (id int PRIMARY KEY, b int)" % t for t in ("d", "s", "calm")] +
+        ["CREATE FUNCTION sqlverify_t.k(character varying) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN RETURN 1; END $$",
+         "CREATE INDEX ix ON sqlverify_t.d ((sqlverify_t.k('a'::character varying) + id))",
+         "CREATE STATISTICS sqlverify_t.st ON (sqlverify_t.k('a'::character varying) + id), b FROM sqlverify_t.s",
+         "CREATE STATISTICS sqlverify_t.sc ON (abs(-1) + id), b FROM sqlverify_t.calm",
+         "CREATE OR REPLACE FUNCTION sqlverify_t.k(character varying) RETURNS int LANGUAGE plpgsql IMMUTABLE AS "
+         "$$ BEGIN PERFORM sqlverify_u.go(); RETURN 1; END $$"] +
+        [_FN % ("%s() RETURNS bigint" % f, "RETURN (SELECT count(*) FROM sqlverify_t.%s WHERE id = 1 AND b > 0);" % t)
+         for f, t in (("f", "d"), ("g", "s"), ("ok", "calm"))], {"ok"}, {"f", "g"}),
 }
 
 

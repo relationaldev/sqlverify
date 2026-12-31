@@ -305,6 +305,8 @@ class Resolver:
             hit = self.foreign.get(key)  # a bare name or schema.name (`PostgresEngine.catalog` holds both)
             if hit:
                 out.append("reads or writes the foreign table %s, which reaches another server" % hit)
+        out += ["names %s, and two tables or views differ in that name by upper and lower case only: %s" % (n, NOT_READ)
+                for n in sorted(words(text, "postgres") & self.cat.by_case)]
         seen: set = set()
         return [x for x in out if not (x in seen or seen.add(x))]
 
@@ -531,6 +533,8 @@ def _runs(cat: Any) -> tuple[dict[str, str], list[tuple[Any, str]], dict[tuple, 
         rs = reasons("view " + v)
         if rs:
             out[v] = "reads the view %s, which runs code that must not run: %s" % (v, shortened("; ".join(rs), 300))
+    for v in set(views) & cat.by_case:
+        out[v] = "reads the view %s, whose name another one has but for upper and lower case: %s" % (v, NOT_READ)
     places = []
     for n, h in hidden.items():
         # a table's default that takes a value of a sequence is ordinary: what is written is read as before
