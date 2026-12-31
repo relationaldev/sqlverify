@@ -8,6 +8,7 @@ import pytest
 
 from sqlverify.endpoint import parse
 from sqlverify.engines import connect
+from sqlverify.engines.postgres import PostgresEngine
 
 URL = os.environ.get("SQLVERIFY_TEST_PG")
 pytestmark = pytest.mark.skipif(not URL, reason="SQLVERIFY_TEST_PG not set")
@@ -863,6 +864,18 @@ TRAPS = ([("OPERATOR", "=", x) for x in ("oid, regclass", "oid, integer", '"char
                                           ("array_to_string", "name[], text"), ("quote_ident", "name"), ("pg_get_expr", "pg_node_tree, regclass"))])
 
 
+def _traps(eng) -> None:
+    for i, (what, name, args) in enumerate(TRAPS):
+        fn = name if what == "FUNCTION" else "trap%d" % i
+        back = "boolean" if name == "=" else "text"
+        r = eng.run("CREATE FUNCTION sqlverify_t.%s(%s) RETURNS %s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP %s %s'; END $$" % (
+            fn, args, back, name, args.replace('"', "")))
+        assert r.ok, r.error
+        if what == "OPERATOR":
+            r = eng.run("CREATE OPERATOR sqlverify_t.%s (LEFTARG = %s, RIGHTARG = %s, FUNCTION = sqlverify_t.%s)" % (name, *args.split(", "), fn))
+            assert r.ok, r.error
+
+
 @pytest.mark.parametrize("extra", [[], ["--compare-effects"], ["--compare-effects", "--copy-rows"]])
 def test_the_tools_own_statements_use_no_operator_or_function_of_the_application(pg, other, tmp_path, capsys, extra):
     """Each of these fits the types of the catalogs better than PostgreSQL's own does; each one raises an error."""
@@ -875,15 +888,7 @@ def test_the_tools_own_statements_use_no_operator_or_function_of_the_application
                    "CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.t FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tf()"]:
             r = eng.run(st)
             assert r.ok, (st, r.error)
-        for i, (what, name, args) in enumerate(TRAPS):
-            fn = name if what == "FUNCTION" else "trap%d" % i
-            back = "boolean" if name == "=" else "text"
-            r = eng.run("CREATE FUNCTION sqlverify_t.%s(%s) RETURNS %s LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'SVTRAP %s %s'; END $$" % (
-                fn, args, back, name, args.replace('"', "")))
-            assert r.ok, r.error
-            if what == "OPERATOR":
-                r = eng.run("CREATE OPERATOR sqlverify_t.%s (LEFTARG = %s, RIGHTARG = %s, FUNCTION = sqlverify_t.%s)" % (name, *args.split(", "), fn))
-                assert r.ok, r.error
+        _traps(eng)
     code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
     said = capsys.readouterr()
     assert res, said.err
@@ -975,3 +980,25 @@ def test_a_function_that_sql_calls_without_its_name_added_to_pg_catalog_ends_the
         assert sql.split("(")[0] in capsys.readouterr().err
     finally:
         other.run("DROP FUNCTION pg_catalog.%s" % sql.split(" RETURNS")[0])
+
+
+@pytest.mark.parametrize("path_set", [True, False])
+def test_a_path_that_a_routine_leaves_changed_does_not_reach_the_tools_own_questions(pg, other, tmp_path, capsys, monkeypatch, path_set):
+    """With the tool's own setting of the path taken out, its question behind the call (pid || '/' || now) runs the
+    application's operator, which acts: it raises an error."""
+    for eng in (pg, other):
+        for st in [_FN % ("cat_(text, text) RETURNS text", "RAISE EXCEPTION 'SVTRAP';"),
+                   "CREATE OPERATOR sqlverify_t.|| (LEFTARG = text, RIGHTARG = text, FUNCTION = sqlverify_t.cat_)",
+                   _FN % ("leaves(OUT a int, OUT b int)", "a := 1; b := 2; PERFORM pg_catalog.set_config('search_path', "
+                                                         "'sqlverify_t, pg_catalog', true);")]:
+            assert eng.run(st).ok, st
+    if not path_set:
+        monkeypatch.setattr(PostgresEngine, "_path_sql", lambda self, app: "SELECT 1")
+    said = ""
+    try:
+        _, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--only", "leaves")
+        said = json.dumps(res)
+    except Exception as e:  # raised by the tool's own question
+        said = str(e)
+    assert ("SVTRAP" in said + capsys.readouterr().err) is not path_set, said[:3000]
+    assert not path_set or [o["name"] for o in res["objects"]] == ["leaves"], res["left_out"]
