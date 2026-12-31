@@ -888,6 +888,7 @@ def test_the_tools_own_statements_use_no_operator_or_function_of_the_application
                 assert r.ok, r.error
     code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *extra)
     said = capsys.readouterr()
+    assert res, said.err
     names = {o["name"] for o in res["objects"]}
     assert code == 0 and {"v", "f"} <= names and ({"w", "t:insert"} <= names) is bool(extra), (names, res["left_out"])
     own = json.dumps([res["rows"], [x for x in res["left_out"]], res.get("notes")]) + said.err
