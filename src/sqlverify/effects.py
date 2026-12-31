@@ -310,6 +310,11 @@ class Reacher:
                         nature[k].add(col)
                 elif what == "view":
                     trig = [x for x in self.triggers.get(k, []) if x.timing == "INSTEAD OF"]
+                    v, over = k, set()  # a default or a rule of the view, and of each one under it
+                    while self.eng.engine == "postgres" and v and v not in over:
+                        over.add(v)
+                        forbidden += ["%s (%s)" % (x, label) for x in self.resolver.on_write(v)]
+                        v = (getattr(self.cat, "updatable_views", None) or {}).get(v)
                     # an event that the trigger does not fire on: the server writes the table under the view
                     evs = {ev for n, ev in writes.written_events(t, self.eng.engine) if self.resolve(n, own_schema)[1] == k}
                     if trig and (evs or {"INSERT", "UPDATE", "DELETE"}) - {ev for x in trig for ev in _events(x)}:

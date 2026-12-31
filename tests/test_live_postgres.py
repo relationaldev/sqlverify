@@ -949,3 +949,29 @@ def test_own_substring_and_an_operator_that_reads_a_type_are_followed(pg, other,
     code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
     names = {o["name"] for o in res["objects"]}
     assert "over_lay" in names and not names & {"f1", "f2", "act", "substring"}, names
+
+
+def test_a_default_of_a_view_is_followed_when_a_routine_writes_through_it(pg, other, tmp_path):
+    for eng in (pg, other):
+        for st in ["CREATE TABLE sqlverify_t.t (id serial, b text)", _FN % ("act() RETURNS int", "COPY (SELECT 1) TO '/dev/null'; RETURN 1;"),
+                   "CREATE VIEW sqlverify_t.v AS SELECT * FROM sqlverify_t.t", "CREATE VIEW sqlverify_t.over_ AS SELECT * FROM sqlverify_t.v",
+                   "CREATE VIEW sqlverify_t.plain AS SELECT * FROM sqlverify_t.t",
+                   "ALTER VIEW sqlverify_t.v ALTER COLUMN id SET DEFAULT sqlverify_t.act()"] + [
+                       _FN % ("w_%s() RETURNS int" % v, "INSERT INTO sqlverify_t.%s (b) VALUES ('q'); RETURN 1;" % v)
+                       for v in ("v", "over_", "plain")]:
+            r = eng.run(st)
+            assert r.ok, (st, r.error)
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert {"w_plain", "v", "over_"} <= names and not names & {"w_v", "w_over_"}, names
+
+
+@pytest.mark.parametrize("sql", ["btrim(point) RETURNS text", "timezone(text, point) RETURNS int"])
+def test_a_function_that_sql_calls_without_its_name_added_to_pg_catalog_ends_the_run(pg, other, tmp_path, capsys, sql):
+    """TRIM(x), x AT TIME ZONE 'UTC' .. call the function of pg_catalog that fits, also one that somebody added."""
+    assert other.run("CREATE FUNCTION pg_catalog.%s LANGUAGE sql AS 'SELECT NULL::%s'" % (sql, sql.split()[-1])).ok
+    try:
+        assert _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url)[0] == 2
+        assert sql.split("(")[0] in capsys.readouterr().err
+    finally:
+        other.run("DROP FUNCTION pg_catalog.%s" % sql.split(" RETURNS")[0])

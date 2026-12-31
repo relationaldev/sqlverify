@@ -116,6 +116,9 @@ _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FR
         AND k.conrelid > 0 AND k.contype IN ('c', 'x')
     UNION ALL SELECT 1247, y.oid, 0, 0, 0 FROM pg_catalog.pg_type y WHERE y.oid < {o} AND (y.typdefault IS NOT NULL OR
         y.typdefaultbin IS NOT NULL) AND (y.typname <> 'time_stamp' OR y.typdefault IS NULL OR y.typdefault <> 'CURRENT_TIMESTAMP(2)')
+    UNION ALL SELECT 0, 0, 0, 1255, p.oid FROM pg_catalog.pg_proc p WHERE p.oid >= {o} AND p.pronamespace = 11 AND p.proname IN (
+        'timezone', 'btrim', 'ltrim', 'rtrim', 'like_escape', 'similar_escape', 'similar_to_escape', 'pg_collation_for', 'is_normalized',
+        'overlaps', 'date_part', 'extract', 'normalize', 'position', 'substring', 'overlay', 'xmlexists', 'json_object')
     UNION ALL SELECT 0, 0, 0, 2620, t.oid FROM pg_catalog.pg_trigger t WHERE t.oid >= {o} AND t.tgrelid < {o}
     UNION ALL SELECT 0, 0, 0, 2604, a.oid FROM pg_catalog.pg_attrdef a WHERE a.oid >= {o} AND a.adrelid < {o}
     UNION ALL SELECT 0, 0, 0, 3256, p.oid FROM pg_catalog.pg_policy p WHERE p.oid >= {o} AND p.polrelid < {o}
@@ -123,6 +126,7 @@ _CHANGED = """SELECT d.classid, d.objid, d.objsubid, d.refclassid, d.refobjid FR
     UNION ALL SELECT 1259, h.inhparent, 0, 1259, h.inhrelid FROM pg_catalog.pg_inherits h WHERE h.inhrelid >= {o} AND h.inhparent < {o}
     UNION ALL SELECT 1259, i.indrelid, 0, 1259, i.indexrelid FROM pg_catalog.pg_index i WHERE i.indexrelid >= {o}
         AND i.indrelid < {o} AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL OR i.indclass[0] >= {o})"""
+# (the functions added to pg_catalog are those that SQL calls without their name: AT TIME ZONE, TRIM, LIKE .. ESCAPE, IS NORMALIZED ..)
 # the functions of PostgreSQL's own (14 to 18) whose body is a text; the others are 'internal', C, or hold no text
 _TEXT_BODIES = {"quote_literal": "select pg_catalog.quote_literal($1::pg_catalog.text)",
                 "quote_nullable": "select pg_catalog.quote_nullable($1::pg_catalog.text)",
