@@ -729,6 +729,25 @@ UNSEEN = {  # what it is -> (its objects, what must be called, what must not)
          "CREATE RULE r AS ON UPDATE TO sqlverify_t.calm DO INSTEAD NOTHING",
          _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.t VALUES (k + 100); RETURN k;"),
          _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.calm VALUES (k + 100); RETURN k;")], {"ok"}, {"f"}),
+    "the table that a partition's trigger writes, and a foreign key to a partition": (
+        ["CREATE TABLE sqlverify_t.%s (id int)" % t for t in ("calm", "log")] +
+        ["CREATE TRIGGER tr BEFORE INSERT ON sqlverify_t.log FOR EACH ROW EXECUTE FUNCTION sqlverify_u.tg()",
+         "CREATE FUNCTION sqlverify_t.tw() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN EXECUTE_ END $$".replace(
+             "EXECUTE_", "INSERT INTO sqlverify_t.log VALUES (NEW.id); RETURN NEW;"),
+         "CREATE FUNCTION sqlverify_t.tc() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO sqlverify_t.calm VALUES "
+         "(NEW.id); RETURN NEW; END $$",
+         "CREATE FUNCTION sqlverify_t.td() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM sqlverify_u.go(); RETURN OLD; END $$"] +
+        [st % {"t": t} for t in ("p", "q", "r") for st in (
+            "CREATE TABLE sqlverify_t.%(t)s (id int PRIMARY KEY) PARTITION BY RANGE (id)",
+            "CREATE TABLE sqlverify_t.%(t)s1 PARTITION OF sqlverify_t.%(t)s FOR VALUES FROM (0) TO (100000)",
+            "INSERT INTO sqlverify_t.%(t)s VALUES (1)")] +
+        ["CREATE TRIGGER tr AFTER INSERT ON sqlverify_t.p1 FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tw()",
+         "CREATE TRIGGER tr AFTER INSERT ON sqlverify_t.q1 FOR EACH ROW EXECUTE FUNCTION sqlverify_t.tc()",
+         "CREATE TABLE sqlverify_t.child (id int REFERENCES sqlverify_t.r1 ON DELETE CASCADE)", "INSERT INTO sqlverify_t.child VALUES (1)",
+         "CREATE TRIGGER tr BEFORE DELETE ON sqlverify_t.child FOR EACH ROW EXECUTE FUNCTION sqlverify_t.td()",
+         _FN % ("f(k int) RETURNS int", "INSERT INTO sqlverify_t.p VALUES (k + 100); RETURN k;"),
+         _FN % ("f_key() RETURNS int", "DELETE FROM sqlverify_t.r; RETURN 1;"),
+         _FN % ("ok(k int) RETURNS int", "INSERT INTO sqlverify_t.q VALUES (k + 100); RETURN k;")], {"ok"}, {"f", "f_key"}),
 }
 
 

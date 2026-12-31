@@ -714,6 +714,7 @@ class PostgresEngine(Engine):
                 JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace pn ON pn.oid = p.relnamespace
                 WHERE c.relkind IN ('r', 'p', 'f')"""):
             up.setdefault((a.lower(), b.lower()), set()).add((c.lower(), d.lower()))
+        cat.above = {k: _above(k, up) - {k} for k in up}
         self._reached_by_type(of_type, rows)
         for h, _ in of_type:  # a write to the parent writes the partition's row, whose type its trigger may turn into another
             h.names |= {t for key in up if key[1] in h.names for _, t in _above(key, up)}
@@ -999,9 +1000,13 @@ class PostgresEngine(Engine):
             for (sch, tab, _), cols in uk.items():
                 cat.facts.setdefault((sch, tab), TableFacts()).unique_keys.append(cols)
         rules = {"a": "NO ACTION", "r": "RESTRICT", "c": "CASCADE", "n": "SET NULL", "d": "SET DEFAULT"}
-        r = self.run("""SELECT n.nspname, c.relname, pn.nspname, pc.relname, k.confdeltype, k.confupdtype
+        # with the tables above the one referred to: a write to the parent changes the rows of a partition or a child
+        r = self.run("""WITH RECURSIVE up AS (SELECT k.confrelid AS held, k.confrelid AS above FROM pg_constraint k WHERE
+            k.contype = 'f' UNION SELECT up.held, i.inhparent FROM up JOIN pg_inherits i ON i.inhrelid = up.above)
+            SELECT DISTINCT n.nspname, c.relname, pn.nspname, pc.relname, k.confdeltype, k.confupdtype
             FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-            JOIN pg_class pc ON pc.oid = k.confrelid JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+            JOIN up ON up.held = k.confrelid
+            JOIN pg_class pc ON pc.oid = up.above JOIN pg_namespace pn ON pn.oid = pc.relnamespace
             WHERE k.contype = 'f' AND (n.nspname IN %s OR pn.nspname IN %s)""" % (sin, sin))
         _need(r)
         for sch, tab, psch, ptab, dl, up in r.rows:

@@ -174,6 +174,12 @@ class Reacher:
         for t in cat.triggers:
             if t.enabled:
                 self.triggers[t.table].append(t)
+        # PostgreSQL: the triggers of a table's partitions and of those that inherit from it, which a write to it fires too
+        self.below: dict[tuple, list] = collections.defaultdict(list)
+        for key, above in cat.above.items():
+            for k in above:
+                self.below[k] += [t for t in self.triggers.get(key, []) if t.timing != "INSTEAD OF" and not (
+                    t.parent and t.name in {x.name for x in self.triggers.get(k, [])})]
 
     def texts(self, own: str, start: tuple | None = None, name: str = "", schema: str = "") -> list[tuple[str, str]]:
         """Own text, then (for a package routine) the package texts it reaches, then every unit called, to any
@@ -347,8 +353,8 @@ class Reacher:
                         texts.append((lab, expression))
                         texts[:] = self._closure(texts)
                 fired = fires[k] if (fires is not None and own_text and k in fires) else self.triggers.get(k, [])
-                for x in fired if first else []:
-                    lab = "trigger %s.%s on %s" % (x.schema, x.name, "%s.%s" % k)
+                for x in [*fired, *self.below.get(k, [])] if first else []:
+                    lab = "trigger %s.%s on %s" % (x.schema, x.name, "%s.%s" % x.table)
                     if lab not in done_trig:
                         done_trig.add(lab)
                         texts.append((lab, x.text))
@@ -445,8 +451,8 @@ class Reacher:
                 order.append(k)
             fired = fires[k] if own_text and k in fires else \
                 [x for x in self.triggers.get(k, []) if ev in _events(x)]
-            for x in fired:
-                lab = "trigger %s.%s on %s.%s" % (x.schema, x.name, k[0], k[1])
+            for x in [*fired, *(x for x in self.below.get(k, []) if ev in _events(x))]:
+                lab = "trigger %s.%s on %s.%s" % (x.schema, x.name, *x.table)
                 if lab not in done:
                     done.add(lab)
                     texts.append((lab, x.text))

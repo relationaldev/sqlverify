@@ -217,6 +217,7 @@ class Catalog:
     steady_routines: set = field(default_factory=set)
     foreign_tables: dict = field(default_factory=dict)
     hidden: list = field(default_factory=list)  # PostgreSQL: [Hidden], what runs code without a call by its name
+    above: dict = field(default_factory=dict)  # PostgreSQL: a partition or a table that inherits -> the tables above it
     runs_when_read: Any = None  # what runs code that must not run: views and `hidden` places, once found
     whole: Any = None  # the catalog this one is a part of (the target's schemas without those named after packages)
     # phase 3 (read by `Engine.effects_catalog`, only when routines are compared by their effects)
