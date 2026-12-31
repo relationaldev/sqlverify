@@ -451,6 +451,16 @@ run it against a server with `standard_conforming_strings` off.
   reported as `DIFFERENT EFFECTS` (both reproduced with 0.4.1 from Oracle to PostgreSQL). `WRITE`, `APPEND`, `COPY`,
   `ERASE`, `TRIM`, `CONVERTTOCLOB` and `CONVERTTOBLOB` change a LOB in the same way; they were not tried. Search the
   source for `DBMS_LOB.` and compare the tables of these routines by hand.
+- **Added 2026-12-31, safety: Oracle, three more places where a trigger on a table of the server's own, or of another
+  edition, is not read.** With `--compare-effects` the tool called a routine that writes the table below; the trigger's
+  code ran, what it did outside the transaction stayed (in the test, messages in a pipe), and the run was "Clean for
+  sign-off", exit code 0 (each reproduced with 0.4.1 from Oracle to PostgreSQL). (1) The table has an IVF vector index
+  that belongs to another schema, and a trigger there hangs on the index's own table `VECTOR$..`. (2) The table has a
+  crossedition trigger that was created in a child edition: it also fires for a session in the parent edition, whose
+  views do not list it. (3) `DBMS_GOLDENGATE_ADM.ADD_AUTO_CDR` made a table `DT$_..` beside the table, and a trigger
+  hangs on that. Before a run look for them with an account that may read the `DBA_` views: `SELECT owner,
+  trigger_name, table_owner, table_name FROM DBA_TRIGGERS_AE WHERE crossedition <> 'NO' OR table_name LIKE 'VECTOR$%' OR
+  table_name LIKE 'DT$%'`, and leave out the routines that write to their tables.
 - **Added 2026-12-31, safety: Oracle, what hangs on a materialized view log runs without being read.** An `INSERT` into a table
   with a materialized view log makes the server write the log as well. If the log carries a trigger, or an index on an
   own function, that code runs too, and the tool does not look there. With `--compare-effects` it called such a routine:
