@@ -893,3 +893,40 @@ def test_the_tools_own_statements_use_no_operator_or_function_of_the_application
     assert code == 0 and {"v", "f"} <= names and ({"w", "t:insert"} <= names) is bool(extra), (names, res["left_out"])
     own = json.dumps([res["rows"], [x for x in res["left_out"]], res.get("notes")]) + said.err
     assert "SVTRAP" not in own, own
+
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pg_ordinary.json"), encoding="utf-8") as _f:
+    ORDINARY = json.load(_f)
+
+
+@pytest.mark.parametrize("world", ORDINARY, ids=[w["name"] for w in ORDINARY])
+def test_an_ordinary_database_is_compared_as_before(pg, tmp_path, world):
+    """Routines, triggers and views that act nowhere: with names of functions, columns and built-ins in common, own operators,
+    casts, paths and partitions. Each one named is called, both sides are the same, and the run is clean."""
+    from live_names import pg_database
+    names = [pg_database("sqlverify_ord_" + x) for x in "st"]
+    base = URL.split("?")[0].rsplit("/", 1)[0] + "/"
+    engs = []
+    try:
+        for n in names:
+            pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % n)
+            assert pg.run("CREATE DATABASE %s" % n).ok
+            engs.append(connect(parse(base + n, "SQLVERIFY_TEST_PG_PASSWORD")))
+            for st in ["CREATE SCHEMA app", "CREATE SCHEMA act", "CREATE SEQUENCE act.s", "CREATE FUNCTION act.go(tag text) RETURNS int LANGUAGE "
+                       "sql AS $$ SELECT nextval('act.s')::int $$"] + world["ddl"]:
+                r = engs[-1].run(st)
+                if not r.ok and "extension" in r.error:
+                    pytest.skip(r.error)
+                assert r.ok, (st, r.error)
+        code, res = _cli(tmp_path, base + names[0] + "?schema=app", base + names[1] + "?schema=app", *world["options"])
+        moved = [e.run("SELECT is_called FROM act.s").rows for e in engs]
+    finally:
+        for e in engs:
+            e.close()
+        for n in names:
+            pg.run("DROP DATABASE IF EXISTS %s WITH (FORCE)" % n)
+    left = {x["name"]: x["reason"] for x in res["left_out"]}
+    called = {o["name"] for o in res["objects"]}
+    assert set(world["called"]) <= called, {n: left.get(n) for n in set(world["called"]) - called}
+    assert code == 0 and res["signoff"]["clean"], res["signoff"]["why_not_clean"]
+    assert moved == [[[False]], [[False]]]
