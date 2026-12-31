@@ -976,6 +976,12 @@ class PostgresEngine(Engine):
         belongs to an extension is compiled or is not read, but for the function of a trigger."""
         with self.application_path():
             cat.session_path = [n.lower() for n, in rows("SELECT pg_catalog.unnest(pg_catalog.current_schemas(false))::text")]
+        if rows("""SELECT 1 FROM (SELECT ev_action FROM pg_rewrite WHERE oid::int8 >= %d UNION ALL SELECT ev_qual FROM pg_rewrite
+                UNION ALL SELECT adbin FROM pg_attrdef UNION ALL SELECT conbin FROM pg_constraint UNION ALL SELECT polqual FROM pg_policy
+                UNION ALL SELECT polwithcheck FROM pg_policy UNION ALL SELECT tgqual FROM pg_trigger UNION ALL SELECT typdefaultbin
+                FROM pg_type UNION ALL SELECT proargdefaults FROM pg_proc%s) r(ev_action) WHERE r.ev_action::text ~ ':funcid 2078 ' LIMIT 1""" % (
+                    FIRST_OID, "" if 0 < self.major < 14 else " UNION ALL SELECT prosqlbody FROM pg_proc")):
+            return None  # set_config (its number in every version) outside the text of a routine: any path
         out = {"pg_catalog", "public", *cat.session_path, *(s.lower() for s in [*cat.schemas, *cat.role_schemas])}
         for conf, src in rows("""SELECT p.proconfig, p.prosrc FROM pg_proc p WHERE p.oid::int8 >= %d AND p.prolang NOT IN (12, 13)
                 AND (p.proconfig IS NOT NULL OR p.prosrc ~* 'search_path|schema|reset|discard') AND (p.prorettype =

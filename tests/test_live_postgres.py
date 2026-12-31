@@ -1259,3 +1259,30 @@ def test_the_default_of_a_parameter_of_an_extensions_function_is_read(pg, other,
     code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, *["--compare-effects"][:effects])
     names = {o["name"] for o in res["objects"]}
     assert {"ok_text", "ok_compiled", "ok_call"} <= names and not names & {"f_text", "f_compiled", "f_chain", "f_volatile", "act"}, (names, res["left_out"])
+
+
+@pytest.mark.parametrize("acts", [True, False])
+@pytest.mark.parametrize("way", ["routine", "view", "default", "check"])
+def test_a_path_that_is_set_before_leads_to_the_code_of_an_extension(pg, other, tmp_path, way, acts):
+    """The application has h(int), an extension h(text) and an operator in a schema that only a path set elsewhere names."""
+    if not pg.run("SELECT 1 FROM pg_available_extensions WHERE name = 'tablefunc'").rows:
+        pytest.skip("the server has no tablefunc")
+    sets, body = "set_config('search_path', 'sqlverify_t, sqlverify_u', true)", "PERFORM sqlverify_t.act(); RETURN 1;" if acts else "RETURN 1;"
+    before = {"routine": [_FN % ("p() RETURNS void", "SET LOCAL search_path = sqlverify_t, sqlverify_u;")],
+              "view": ["CREATE VIEW sqlverify_t.v AS SELECT %s AS s" % sets],
+              "default": [_FN % ("p(s text DEFAULT %s) RETURNS void" % sets, "NULL;")],
+              "check": ["CREATE TABLE sqlverify_t.w (id int PRIMARY KEY, CHECK (%s IS NOT NULL))" % sets]}[way]
+    first = {"view": "PERFORM s FROM sqlverify_t.v; ", "check": "INSERT INTO sqlverify_t.w VALUES (k + 100); "}.get(way, "PERFORM sqlverify_t.p(); ")
+    _made_on((pg, other), "DROP SCHEMA IF EXISTS sqlverify_u CASCADE", "CREATE SCHEMA sqlverify_u", "CREATE EXTENSION tablefunc SCHEMA sqlverify_u",
+             _FN % ("act() RETURNS int", _ACT), _FN % ("h(k int) RETURNS int", "RETURN k;"),
+             "CREATE FUNCTION sqlverify_u.h(text) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % body,
+             "CREATE FUNCTION sqlverify_u.plus(text, int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN %s END $$" % body,
+             "CREATE OPERATOR sqlverify_u.+ (LEFTARG = text, RIGHTARG = int, FUNCTION = sqlverify_u.plus)",
+             "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.h(text)", "ALTER EXTENSION tablefunc ADD FUNCTION sqlverify_u.plus(text, int)",
+             "ALTER EXTENSION tablefunc ADD OPERATOR sqlverify_u.+ (text, int)", *before,
+             _FN % ("g_h() RETURNS int", "RETURN h('a'::text);"), _FN % ("g_o() RETURNS int", "RETURN 'a'::text + 1;"),
+             _FN % ("f_h(k int) RETURNS int", first + "RETURN sqlverify_t.g_h();"), _FN % ("f_o(k int) RETURNS int", first + "RETURN sqlverify_t.g_o();"),
+             _FN % ("ok(k int) RETURNS int", "RETURN k * 2;"))
+    code, res = _cli(tmp_path, URL.split("?")[0] + "?schema=sqlverify_t", other.url, "--compare-effects")
+    names = {o["name"] for o in res["objects"]}
+    assert "ok" in names and names & {"f_h", "f_o"} == (set() if acts else {"f_h", "f_o"}), (names, res["left_out"])

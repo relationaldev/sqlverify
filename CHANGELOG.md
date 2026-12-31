@@ -38,7 +38,8 @@ A run takes longer. A large PostgreSQL application (943 functions, triggers and 
 - `IMMUTABLE` and `STABLE` are taken from an extension only for its compiled code. A function that was added to an
   extension, or put in place of one of its own, is judged by its text, as every function of an extension that is written in
   SQL or PL/pgSQL; the default of a parameter belongs to that text, also for a compiled function. The same holds for an
-  operator of an extension where a `search_path` can lead to it or the text names its schema.
+  operator of an extension where a `search_path` can lead to it or the text names its schema. A path counts wherever it is
+  set: in another routine, a view, a rule, a default, a check, a policy or the condition of a trigger.
 - A function of the application whose number an object of an extension has too, which can happen after `pg_upgrade`, is
   read and compared. It was neither, and what calls it ran.
 - The question that picks values for the arguments of a call no longer runs a `concat_ws` of the application's own.

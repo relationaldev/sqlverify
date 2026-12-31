@@ -295,7 +295,17 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   CURRENT` stores) when a schema is named like the user; `SET LOCAL SCHEMA 'x'` and a `set_config` whose first argument is
   put together (`'search' || '_path'`); a schema `"APP"` beside `app`, also where the name is written with its schema. The
   function called, or the table written with its triggers, is the other one, and it was not read.
-  **Repaired in 0.4.2:** a routine whose path the tool cannot follow, or that uses such a name, is left out.
+  Two more ways to the same (reproduced in the same way): a routine calls a helper that sets the path with `SET LOCAL
+  search_path`, and then one that calls `h('a'::text)` without a schema, where the application has `h(int)` and an extension
+  has `h(text)` in a schema of the new path; or the path is set by `set_config` inside a view that the routine reads first.
+  The extension's function ran, though it does more than compute. Before a run look for `set_config` in the texts of your
+  views and in the defaults of columns and parameters (`pg_get_viewdef`, `pg_get_expr`), and leave out the routines that
+  use them.
+  **Repaired in 0.4.2:** a routine whose path the tool cannot follow, or that uses such a name, is left out; a
+  function or an operator of an extension is taken for one that may be reached as soon as anything in the database
+  sets a path to it, or sets one outside the text of a routine. **Open in 0.4.2:** the same two ways to a function in
+  a schema of your own that the URL does not name, when it has the name of a function that is read or of one of
+  PostgreSQL's. Name that schema in the URL too.
 - PostgreSQL, with `--compare-effects`, what a function in a hidden place writes (added 2026-12-31; reproduced with 0.4.1 on
   PostgreSQL 17, exit code 0): a rule, a `CHECK`, the `WHEN` of a trigger or a column's `DEFAULT` calls a function of the
   application that writes a second table; the triggers of that table run without having been read. The same holds

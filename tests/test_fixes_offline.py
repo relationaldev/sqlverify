@@ -1953,3 +1953,29 @@ def test_the_default_of_a_parameter_of_an_extensions_function_is_a_part_of_its_t
         cat = _tcat({"f": "select sinh(p)", "g": "begin perform util.log_it(1); return 1; end"}, sinh=[("pg_catalog", ""), ("ex", "x" + WRITTEN)])
         cat.path_schemas, cat.extension_code = {"app", "ex"}, {("ex", "sinh"): "BEGIN RETURN 1; END \n;\n SELECT " + default}
         assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [called, called], default
+
+
+@pytest.mark.parametrize("path, code, called", [({"app"}, "SELECT util.log_it($1)", True), ({"app", "ow"}, "SELECT util.log_it($1)", False),
+                                               (None, "SELECT util.log_it($1)", False), (None, "SELECT upper($1)", True)])
+def test_an_overload_that_an_extension_has_of_an_own_function_counts_on_the_path_that_a_caller_sets(path, code, called) -> None:
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    cat = _tcat({"h": "select 1", "f": "select h('a')"}, h=[("ow", "x" + WRITTEN)])
+    cat.path_schemas, cat.extension_code = path, {("ow", "h"): code}
+    assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [called, called]
+
+
+@pytest.mark.parametrize("major, body", [(13, False), (14, True), (18, True)])
+def test_a_path_that_something_other_than_a_routine_sets_may_lead_anywhere(monkeypatch, major, body) -> None:
+    """set_config in a view, a rule, a default, a check, a policy, the WHEN of a trigger or a body without a text."""
+    from contextlib import nullcontext
+    from sqlverify.engines.postgres import PostgresEngine
+    eng = PostgresEngine.__new__(PostgresEngine)
+    eng.major = major
+    monkeypatch.setattr(eng, "application_path", nullcontext)
+    for found in ([], [[1]]):
+        said: list = []
+        got = eng._paths_set(Catalog(schemas=["app"]), lambda q: said.append(q) or (found if ":funcid 2078 " in q else []))
+        assert got == (None if found else {"pg_catalog", "public", "app"})
+        assert ("prosqlbody" in said[1]) is body and all(x in said[1] for x in (
+            "ev_action", "ev_qual", "adbin", "conbin", "polqual", "polwithcheck", "tgqual", "typdefaultbin", "proargdefaults"))

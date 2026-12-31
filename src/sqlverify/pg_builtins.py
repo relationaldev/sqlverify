@@ -377,8 +377,9 @@ class Resolver:
                 return self._outside(name, hits)
             return self._unplaced(qual, name, c, m)
         if not qual and name in self.app:
+            beside = self._beside(name)  # by a path that a routine which calls this one has set
             first = [x for x in self.outside.get(name, [])
-                     if (x[0] in self.path or x[0] in self.read and x[1].endswith(WRITTEN)) and not (
+                     if (x[0] in self.path or x[1].endswith(WRITTEN) and (x[0] in self.read or x in beside)) and not (
                          x[0] == "pg_catalog" and (name in PURE_NAMES or self._harmless(name)))]
             return self._outside(name, first) if first else ""
         own = self._beside(name)
