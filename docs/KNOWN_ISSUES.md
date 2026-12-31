@@ -461,6 +461,11 @@ run it against a server with `standard_conforming_strings` off.
   `pg_catalog.quote_ident(name)` that a superuser had added, the function ran and wrote its file although no routine of the
   application calls it, and the run ended clean, exit code 0. If the list holds a function with the name of one of
   PostgreSQL's own and no extension you know brought it, drop it on the copy before a run.
+  A cast that somebody has added between two of the server's own types does the same: with a `CREATE CAST (bigint AS text)`
+  that calls a function of somebody's own, the tool's first questions ran that function. That run compared nothing and ended with
+  exit code 2, but the function had run and written its file. List them with `SELECT castsource::regtype,
+  casttarget::regtype, castfunc::regprocedure FROM pg_cast WHERE oid >= 16384 AND castfunc <> 0`, and drop those you do not
+  know on the copy, or make them again `WITH INOUT`.
 - **Added 2026-12-31, safety: PostgreSQL, `crosstab` of the extension `tablefunc` is not seen when it is reached without its
   name before a parenthesis.** `crosstab(text)` runs the query it is handed. Called as `crosstab('SELECT ...')` the routine is
   left out; written as `('SELECT ...'::text).crosstab`, `(s.x).crosstab`, or through an operator of your own made with
