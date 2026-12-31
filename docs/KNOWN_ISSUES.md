@@ -308,8 +308,8 @@ code that acts beyond the call. What is not marked as repaired is open in 0.4.2:
   **Repaired in 0.4.2:** a routine whose path the tool cannot follow, or that uses such a name, is left out; a
   function or an operator of an extension is taken for one that may be reached as soon as anything in the database
   sets a path to it, or sets one outside the text of a routine. **Open in 0.4.2:** a function of your own in a schema
-  that the URL does not name, when only a view, a default or another place outside the text of a routine sets the
-  path to it.
+  that the URL does not name, when only something outside the text of a routine sets the path to it: reproduced with
+  a view and with a default; a check, a policy, a rule or a trigger's condition may do the same.
 - PostgreSQL, with `--compare-effects`, what a function in a hidden place writes (added 2026-12-31; reproduced with 0.4.1 on
   PostgreSQL 17, exit code 0): a rule, a `CHECK`, the `WHEN` of a trigger or a column's `DEFAULT` calls a function of the
   application that writes a second table; the triggers of that table run without having been read. The same holds
