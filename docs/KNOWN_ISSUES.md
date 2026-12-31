@@ -456,6 +456,15 @@ run it against a server with `standard_conforming_strings` off.
   on the server. The run ended with `CANNOT TELL` and exit code 2, not as clean (reproduced with 0.4.1 on PostgreSQL 17).
   Before a run search the texts of your routines and views for `.crosstab`, look in `pg_operator` for operators whose
   `oprcode` is `crosstab`, and leave the routines that use them out.
+- **Added 2026-12-31, safety: PostgreSQL, a function that belongs to an extension is trusted when it is declared `IMMUTABLE`
+  or `STABLE`, also when somebody has rewritten or added it.** After `CREATE OR REPLACE FUNCTION` over a function of an
+  extension it still belongs to the extension, whatever its new text does. The same trust reaches a function of your own made
+  part of one with `ALTER EXTENSION ... ADD FUNCTION`, when a cast calls it. In both cases a routine that uses it was called,
+  the function wrote a file on the server, and the run ended "Clean for sign-off", exit code 0 (reproduced with 0.4.1 on
+  PostgreSQL 17; the same functions outside an extension are seen). Before a run look at the functions of extensions that are
+  written in a language you can read: `SELECT p.oid::regprocedure, l.lanname FROM pg_proc p JOIN pg_language l ON l.oid =
+  p.prolang JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e' WHERE l.lanname NOT
+  IN ('c', 'internal')`, and leave the routines that use those which do more than compute out with `--exclude`.
 - **Added 2026-12-31, safety: PostgreSQL, a default that a view gives its column is not followed.** After `ALTER VIEW v ALTER
   COLUMN id SET DEFAULT f()` an `INSERT` into the view that names no `id` calls `f`. With `--compare-effects` a routine with
   such an `INSERT` was called on both copies, `f` wrote a file on the server, and the run ended "Clean for sign-off", exit
