@@ -1692,3 +1692,16 @@ def test_a_table_filled_and_the_columns_of_on_conflict_are_no_calls() -> None:
                         ('insert into "customer" (a) select app.customer(2)', ["customer"]), ("insert into x (conflict(1))", ["conflict"]),
                         ("select 1 from t join u on conflict(a, b) where x", ["conflict"]), ("merge into customer (3)", ["customer"])):
         assert [n for n, _, _ in named_calls(text, lambda n: n in ("conflict", "customer"), lambda n, row: True)] == calls, text
+
+@pytest.mark.parametrize("text,told", [
+    ("PERFORM set_config('extra_float_digits', '-15', true)", True), ("SET LOCAL extra_float_digits = -15", True),
+    ("SET EXTRA_FLOAT_DIGITS TO 0", True), ("PERFORM set_config(k, '-15', true)", True), ("PERFORM set_config('extra_' || k, '1', true)", True),
+    ("PERFORM pg_catalog.\"set_config\"(setting_name => 'a.b', new_value => '1', is_local => true)", True),
+    ("PERFORM set_config('app.who', '1', true)", False), ("PERFORM set_config('app.who'::text, k, true)", False), ("NULL", False)])
+def test_a_text_that_may_change_how_numbers_are_printed_is_left_out(text: str, told: bool) -> None:
+    fn = Function("app", "f", [], "integer", "BEGIN %s; RETURN 1; END" % text, "plpgsql", True, False, "", "function")
+    fn.config = ["extra_float_digits=0"]  # in the header it ends with the call
+    cat = Catalog(schemas=["app"])
+    cat.functions = [fn]
+    for target in (False, True):
+        assert ("extra_float_digits" in " ".join(pg_builtins.unit_reasons(cat, target=target)["f"])) is told

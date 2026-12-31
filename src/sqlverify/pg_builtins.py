@@ -222,6 +222,8 @@ _RUNS_TEXT = frozenset("query_to_xml query_to_xmlschema query_to_xml_and_xmlsche
 # random values given by PostgreSQL's own extensions: volatile, and they change nothing (name: its extension)
 _RANDOM = {"uuid_generate_v1": "uuid-ossp", "uuid_generate_v4": "uuid-ossp", "gen_salt": "pgcrypto",
            "gen_random_bytes": "pgcrypto", "normal_rand": "tablefunc"}
+# a setting that prints numbers shorter for the tool too, or set_config with a name that is not one plain text
+_DIGITS = re.compile(r"""(?i)extra_float_digits|(?<![\w$])set_config"?\s*\((?!\s*'[^'\\]*'\s*(?:::\s*(?:pg_catalog\s*\.\s*)?text\s*)?,)""")
 _SYMBOLS = re.compile(r"[-+*/<>=~!@#%^&|`?]+")
 _LEAD = re.compile(r"^(?:(?:begin|then|else|loop|declare|do|<<\s*\w+\s*>>)\s+)+")
 _SESSION_SET = re.compile(r"^(?:set\s+(?!local\b|transaction\b|constraints\b)(?:session\s+)?[a-z_\"]|"
@@ -278,6 +280,8 @@ class Resolver:
         # that of one that calls it), and by any schema where a text sets the path itself
         self.path = [x for x in path or self._paths() if x not in self.read and x != "pg_catalog"] + ["pg_catalog"]
         out: list[str] = []
+        if _DIGITS.search(strip_comments(text, "postgres")):
+            out.append("may set extra_float_digits, under which a number is printed with fewer digits and a difference is not seen")
         if _NOTIFY.search(c) and not self.target:
             out.append(STATEMENT_REASONS["notify"])
         if re.search(COPY, c) and not self.target:  # on a target `sources.OUTSIDE` says it
