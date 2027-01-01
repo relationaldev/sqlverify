@@ -147,6 +147,7 @@ class FakeSource:
     def __init__(self, rows: list, others: dict, maxes: dict):
         self.rows, self.others, self.maxes = rows, others, maxes
         self.ora = OracleEngine.__new__(OracleEngine)
+        self.op, self.fn, self.read = self.ora.op, self.ora.fn, lambda sql: self.run(sql)
 
     def quote(self, n: str) -> str:
         return self.ora.quote(n)
@@ -235,11 +236,12 @@ def test_update_statements_over_several_rows_and_a_key_shifted_by_one() -> None:
     m, k = by["m1"], by["k1"]
     assert m.kind == triggers.SEVERAL_ROWS and k.kind == triggers.KEY_SHIFT
     assert m.source_sql == 'UPDATE "APP"."ACC" SET "BAL" = 9 WHERE ("ID" = 1) OR ("ID" = 2) OR ("ID" = 3)'
-    assert m.target_sql.startswith('UPDATE "app"."acc" SET "bal" = CAST(\'9\' AS numeric) WHERE ("id" = ')
+    assert m.target_sql.startswith('UPDATE "app"."acc" SET "bal" = CAST(\'9\' AS numeric) WHERE ("id" OPERATOR(pg_catalog.=) ')
     assert m.label == "UPDATE: bal set to 9 in the 3 sampled rows at once"
     assert k.source_sql == 'UPDATE "APP"."ACC" SET "ID" = "ID" + 1 WHERE "ID" IN (1, 2)'
-    assert k.target_sql == 'UPDATE "app"."acc" SET "id" = "id" + 1 WHERE "id" IN (CAST(\'1\' AS numeric), ' \
-                           'CAST(\'2\' AS numeric))'
+    eq = "OPERATOR(pg_catalog.=)"  # no operator of the application's own is taken in a statement of the tool
+    assert k.target_sql == 'UPDATE "app"."acc" SET "id" = "id" OPERATOR(pg_catalog.+) 1 WHERE ("id" %s CAST(\'1\' AS numeric) ' \
+                           'OR "id" %s CAST(\'2\' AS numeric))' % (eq, eq)
     assert k.label == "UPDATE: id + 1 over the two rows 1 and 2 (key id)"
     assert any('WHERE EXISTS (SELECT 1 FROM "APP"."ACC" b WHERE b."ID" = a."ID" + 1)' in q for q in src.seen)
     # within the limits, in turns over the kinds of statement
@@ -381,6 +383,23 @@ def test_the_verdicts_of_a_table_and_an_event() -> None:
     triggers._verdict(rec, calls, 0.0, None)
     assert rec["verdict"] == "DIFFERENT EFFECTS" and "1 of 3 statements differ" in rec["reason"]
     assert rec["fingerprint"]["items"] == 1
+
+
+def test_a_table_on_which_every_statement_failed_on_both_sides_is_not_in_agreement() -> None:
+    def rec(*errors: tuple) -> dict:
+        r: dict = {"kind": "trigger", "name": "t:insert", "by_nature": {"columns": []}}
+        triggers._verdict(r, [{"tid": "a%d" % i, "values_from": "insert", "values": ["x"], "outcome": "same" if not a else "error_both",
+                               "source": {"error": a}, "target": {"error": b}} for i, (a, b) in enumerate(errors)], 0.0, None)
+        return r
+    long, check = ("ORA-12899: too long", "StringDataRightTruncation: too long"), ("ORA-02290: check", "CheckViolation: check")
+    got = rec(long, check, long)
+    assert got["verdict"] == "CANNOT TELL" and got["reason"] == (
+        "every statement failed on both sides; the commonest error on the source (2 of 3 statements): ORA-12899: too long; the "
+        "commonest error on the target (2 of 3 statements): StringDataRightTruncation: too long; what stands behind the refusal was "
+        "never run"), got
+    assert rec(long, ("", ""))["verdict_text"] == "NO DIFFERENCE IN 2 STATEMENTS"
+    raised = rec(long, ("ORA-20001: ORA-20001: closed ORA-06512: at", "RaiseException: closed CONTEXT: x"))
+    assert raised["verdict"] == "CANNOT TELL" and raised["every_statement_failed"] == 2  # a RAISE of the trigger's own is a refusal too
 
 
 def test_a_trigger_on_one_side_only_is_a_difference_of_its_own_kind() -> None:
@@ -669,3 +688,24 @@ def test_oracle_inquiry_directives_are_no_dollar_quotes_and_postgresql_ones_stil
     # PostgreSQL: a dollar-quoted literal is emptied, a routine's body read as code, as the last round made it
     pg = "BEGIN v := $q$it's$q$; DELETE FROM app.log WHERE msg = $$commit$$; END"
     assert direct_reasons(pg, "postgres") == ["DELETE"] and "'s" not in clean(pg, "postgres")
+
+
+@pytest.mark.parametrize("parents,verdict,same,alike,told", [
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 3, True, True),
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", -3, True, False),  # none of the three changed a row of p0 on both sides
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 3, False, False),  # failed with another error on one side
+    ((("app", "p"), ("app", "p")), "NO DIFFERENCE IN n STATEMENTS", 0, True, False),
+    ((("app", "p"), ("app", "p")), "DIFFERENT EFFECTS", 3, True, False), ((("app", "p"), ()), "NO DIFFERENCE IN n STATEMENTS", 3, True, False)])
+def test_a_partition_whose_triggers_its_table_compares_is_told_there(parents: tuple, verdict: str, same: int, alike: bool,
+                                                                       told: bool) -> None:
+    def trig(table: str, parent: tuple = ()) -> Trigger:
+        return Trigger("app", "tr", ("app", table), "AFTER", "INSERT", "ROW", parent=parent)
+    top = triggers.Entry("p:insert", "p", "INSERT", ("app", "p"), ("app", "p"), [trig("p")], [trig("p")])
+    part = triggers.Entry("p0:insert", "p0", "INSERT", ("app", "p0"), ("app", "p0"), [trig("p0", parents[0])], [trig("p0", parents[1])])
+    objects = [{"name": "p:insert", "verdict": verdict, "outcomes": {"same": abs(same), "error_both": 1}, "reason": "x",
+                "_partitions": [({("app", "p1")}, {("app", "p1")}), ({("app", "p0")}, {("app", "p0")} if same > 0 else set())] if same else []},
+               {"name": "p0:insert", "verdict": "CANNOT TELL", "outcomes": {"error_both": 4}, "reason": "y", "every_statement_failed": 4,
+                "failed_alike": alike}]
+    triggers.told_by_parents(objects, [top, part])
+    assert "_partitions" not in objects[0]
+    assert ("every_statement_failed" not in objects[1]) is told and (objects[0].get("same_on_partitions") == ["p0:insert"]) is told

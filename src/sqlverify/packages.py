@@ -148,6 +148,11 @@ class Reach:
         for k in models:
             self.by_name[k[1]].append(k)
         self.pkg_names = set(self.by_name)
+        self.seen = None if scat.unread is None else {(o.lower(), n.lower()) for o, n in scat.unread.objects}
+        refs = scat.unread.refs if scat.unread is not None else {}
+        self.used = {(r[0].lower(), r[1].lower()) for rows in refs.values() for r in rows}  # also what the account cannot see
+        self.listed = {(o.lower(), n.lower(), t) for o, n, t in refs}  # the units of which the catalog says what they use
+        self.at: tuple = ()  # the node that `edges` reads
         self.units = {n: t for n, t in scat.units.items() if n not in self.pkg_names}
         # code outside the application: Oracle-supplied packages, other schemas, synonyms, database links
         self.outside: Resolver = resolver_for(scat, other_schemas, views=views)
@@ -226,12 +231,14 @@ class Reach:
         if node in self.cache:
             return self.cache[node]
         cur = node[1] if node[0] in ("own", "r", "init") else None
+        self.at = node
         out: list = []
         if cur is not None and node[0] != "init":
             out.append(("init", cur))
         sites = call_sites(self.node_text(node))
         found = [x.parts for x in sites]
         done = set()
+        out += [x for x in [self.outside.lob(self.node_text(node))] if x]
         for site in sites:
             key = (site.parts, site.next if len(site.parts) == 1 else "", site.link)
             if key in done:
@@ -296,7 +303,9 @@ class Reach:
             if a in self.read:
                 if (a, b) in self.models:
                     return self._pkg_call((a, b), parts[2:])
-                return [("unit", b)] if b in self.units else []
+                if b in self.scat.synonyms and b not in self.units:
+                    return self._synonym(b, Site(parts[1:], site.next))
+                return [("unit", b)] if b in self.units else self._no_unit(a, b, len(parts) == 2 and site.next != "(")
             key = self.package(a, cur)
             if key is not None:
                 return self._pkg_call(key, parts[1:])
@@ -306,18 +315,32 @@ class Reach:
                 return self._synonym(a, site)
             if self.units.get(a, "").lstrip()[:4].upper() == "TYPE":  # a static method of an object type: ty.g()
                 return [("unit", a)]
+        if a in self.outside.sup.public and self.outside.sup.public[a][0].lower() in self.read:
+            return self._synonym(a, site)  # a public synonym of the application's own code
         why = self.outside.outside(site)
         return [why] if why else []
 
+    def _no_unit(self, a: str, b: str, column: bool = False) -> list:
+        """A name of a schema read that is no unit: nothing for an object that holds no code or whose reason is said
+        elsewhere (`Resolver.outside`), else that it is not seen. column: it may be the column of a table, an alias or a
+        record named like the schema; it is, where the catalog lists what the unit uses and no such object."""
+        if column and (a, b) not in self.used and self.at[0] in ("own", "r", "init"):
+            keys = [(*k, "VIEW") for k in self.scat.views if k[1] == self.at[2]] if self.at[1] is None else [
+                (*self.at[1], t) for t in ("PACKAGE", "PACKAGE BODY") if t == "PACKAGE" or self.models[self.at[1]].pkg.body]
+            if keys and self.listed.issuperset(keys):
+                return []
+        return [] if self.seen is None or (a, b) in self.seen else [
+            "names %s.%s, which this account cannot see: what it does is unknown" % (a.upper(), b.upper())]
+
     def _synonym(self, a: str, site: Site) -> list:
-        town, tname = self.scat.synonyms[a][:2]
+        town, tname = (self.scat.synonyms.get(a) or self.outside.sup.public[a])[:2]
         tk = (town.lower(), tname.lower())
         if tk in self.models:
             return self._pkg_call(tk, site.parts[1:])
         if tk[0] in self.read and tk[1] in self.units:
             return [("unit", tk[1])]
         if tk[0] in self.read:
-            return []  # a table or view of a schema read
+            return self._no_unit(*tk)
         why = self.outside.outside(site)
         return [why] if why else []
 
@@ -392,10 +415,6 @@ class Reach:
         return named, setv
 
 
-# what a query that reads a view does all the same: a plain INSERT in a function called by a query is refused by Oracle
-_IN_A_QUERY = re.compile(r"autonomous|a sequence|dynamic SQL|unknown|outside the call|over a database link")
-
-
 def views_that_run(scat: Catalog) -> dict[str, str]:
     """The views of an Oracle source, and the tables whose columns run code (lower-case name, and the synonyms that
     lead to them), whose reading runs code that must not run, with the reason: a routine they call, read routine by
@@ -419,9 +438,8 @@ def views_that_run(scat: Catalog) -> dict[str, str]:
         for n, t in sorted(texts.items()):
             order, extra = reach.reach(("own", None, n, t))
             rs = direct_reasons(t, "oracle") + extra + reach.outside.unnamed(n, t, ("VIEW",))
-            rs = [x for x in rs if _IN_A_QUERY.search(x)]
             for node in order[1:]:
-                own = sorted({x for x in reach.fact(node)[0] if _IN_A_QUERY.search(x)})
+                own = sorted(set(reach.fact(node)[0]))
                 rs += ["calls %s (%s)" % (reach.label(node), shortened("; ".join(own), 200))] if own else []
             if rs:
                 found[n] = "reads the %s %s, which runs code that must not run: %s" % (

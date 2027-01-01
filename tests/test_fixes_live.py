@@ -364,6 +364,86 @@ def test_a_table_with_an_index_on_a_function_that_writes_is_not_written(hidden: 
     assert _oracle(["SELECT who FROM hc_l"]) == [[]]
 
 
+def test_code_on_a_view_log_and_a_package_named_like_one_of_oracles_do_not_run(hidden: str, tmp_path: os.PathLike) -> None:
+    """0.4.2: hc_f writes a table whose materialized view log has a trigger that takes a value of a sequence; hc_g a table
+    whose log has none; DBMS_TRANSACTION, DBMS_LOB and DBMS_SESSION of the application write a row that stays."""
+    from sqlverify.engines import connect
+    own = {"dbms_session": "PROCEDURE reset_package", "dbms_transaction": "FUNCTION local_transaction_id(c BOOLEAN DEFAULT FALSE) "
+           "RETURN VARCHAR2", "dbms_lob": "PROCEDURE createtemporary(r IN OUT NOCOPY CLOB, c BOOLEAN)"}
+    drop = ["TABLE hc_m PURGE", "TABLE hc_n PURGE", "FUNCTION hc_f", "FUNCTION hc_g", "SEQUENCE hc_q"] + ["PACKAGE " + n for n in own]
+    make = ["CREATE TABLE hc_%s (id NUMBER(9) PRIMARY KEY)" % t for t in "mn"] + ["CREATE SEQUENCE hc_q NOCACHE"] + [
+        "CREATE MATERIALIZED VIEW LOG ON hc_%s" % t for t in "mn"] + [
+        "CREATE TRIGGER hc_lt AFTER INSERT ON mlog$_hc_m DECLARE n NUMBER; BEGIN n := hc_q.NEXTVAL; END;"] + [
+        "CREATE FUNCTION hc_%s(p NUMBER) RETURN NUMBER IS BEGIN INSERT INTO hc_%s VALUES (77); RETURN 1; END;" % x for x in (("f", "m"), ("g", "n"))]
+    for n, head in own.items():
+        make += ["CREATE PACKAGE %s IS %s; END;" % (n, head), "CREATE PACKAGE BODY %s IS %s IS BEGIN hc_log('own package'); %sEND; END;" % (
+            n, head, "RETURN 'x'; " if "RETURN" in head else "")]
+    eng = connect(parse(hidden, "SQLVERIFY_TEST_PG_PASSWORD"))
+    for f, t in ("fm", "gn"):
+        for st in ("CREATE TABLE app.hc_%s (id numeric(9) PRIMARY KEY)" % t, "CREATE FUNCTION app.hc_%s(p numeric) RETURNS numeric "
+                   "LANGUAGE plpgsql AS 'BEGIN INSERT INTO app.hc_%s VALUES (77); RETURN 1; END'" % (f, t)):
+            r = eng.run(st)
+            assert r.ok, r.error
+    eng.close()
+    try:
+        _oracle(make)
+        objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "d"), "--compare-effects")
+        assert _oracle(["SELECT last_number FROM user_sequences WHERE sequence_name = 'HC_Q'", "SELECT who FROM hc_l"]) == [[(1,)], []]
+        assert "hc_g" in objs and "hc_f" not in objs and "MLOG$_HC_M" in left["hc_f"], (objs, left)
+    finally:
+        for x in drop:
+            _oracle(["DROP " + x])
+
+
+LOB_WRITES = {  # each writes into the LOB of the row 1 of hc_lb: by a lock and a writer of Oracle's own, a helper of its own, a JSON type
+    "hc_l1": "c CLOB; BEGIN SELECT t INTO c FROM hc_lb WHERE id = 1 FOR UPDATE; DBMS_LOB.WRITEAPPEND(c, 1, 'y'); RETURN 1; END;",
+    "hc_l2": "c CLOB; BEGIN UPDATE hc_lb SET n = 2 WHERE id = 1; SELECT t INTO c FROM hc_lb WHERE id = 1; hc_put(c); RETURN 1; END;",
+    "hc_l3": "c CLOB; j JSON_OBJECT_T := JSON_OBJECT_T('{\"a\":1}'); BEGIN UPDATE hc_lb SET n = 2 WHERE id = 1 RETURNING t INTO c; j.to_clob(c); RETURN 1; "
+             "END;"}
+LOB_READS = {  # none does: a copy built and stored, a text read and its row changed
+    "hc_l4": "c CLOB; n NUMBER; BEGIN SELECT DBMS_LOB.GETLENGTH(t) INTO n FROM hc_lb WHERE id = 1; UPDATE hc_lb SET n = n + 1 WHERE id = 1; "
+             "RETURN 1; END;",
+    "hc_l5": "c CLOB; BEGIN DBMS_LOB.CREATETEMPORARY(c, TRUE); FOR i IN 1 .. 3 LOOP c := c || i; END LOOP; INSERT INTO hc_lb VALUES (9, 0, c); "
+             "RETURN 1; END;"}
+
+
+def test_a_routine_that_writes_into_a_tables_lob_is_left_out_and_one_that_reads_it_is_not(hidden: str, tmp_path: os.PathLike) -> None:
+    from sqlverify.engines import connect
+    look = "SELECT DBMS_LOB.SUBSTR(t, 100) FROM hc_lb WHERE id = 1"
+    make = ["CREATE TABLE hc_lb (id NUMBER(9) PRIMARY KEY, n NUMBER(9), t CLOB)", "INSERT INTO hc_lb VALUES (1, 1, 'x')", "COMMIT",
+            "CREATE PROCEDURE hc_put(p IN OUT NOCOPY CLOB) IS BEGIN DBMS_LOB.WRITEAPPEND(p, 1, 'z'); END;"] + [
+        "CREATE FUNCTION %s RETURN NUMBER IS %s" % f for f in (*LOB_WRITES.items(), *LOB_READS.items())]
+    eng = connect(parse(hidden, "SQLVERIFY_TEST_PG_PASSWORD"))
+    for st in ["CREATE TABLE app.hc_lb (id numeric(9) PRIMARY KEY, n numeric(9), t text)", "INSERT INTO app.hc_lb VALUES (1, 1, 'x')"] + [
+            "CREATE FUNCTION app.%s() RETURNS numeric LANGUAGE plpgsql AS 'BEGIN %s RETURN 1; END'" % f for f in [(n, "") for n in LOB_WRITES] + [
+                ("hc_l4", "UPDATE app.hc_lb SET n = n + 1 WHERE id = 1;"), ("hc_l5", "INSERT INTO app.hc_lb VALUES (9, 0, ''123'');")]]:
+        r = eng.run(st)
+        assert r.ok, r.error
+    eng.close()
+    try:
+        _oracle(make)
+        for f in LOB_WRITES:  # by hand each one changes the LOB
+            assert _oracle([look, "DECLARE n NUMBER; BEGIN n := %s; END;" % f, look, "ROLLBACK"])[1] != [("x",)], f
+        objs, left = _hc_run("owner", hidden, os.path.join(str(tmp_path), "l"), "--compare-effects")
+        assert set(LOB_READS) <= objs and not set(LOB_WRITES) & objs, left
+        assert all("LOB" in left[f] for f in LOB_WRITES), left
+    finally:
+        for x in ["TABLE hc_lb PURGE", "PROCEDURE hc_put"] + ["FUNCTION " + f for f in (*LOB_WRITES, *LOB_READS)]:
+            _oracle(["DROP " + x])
+
+
+def test_the_servers_own_routines_that_may_write_into_a_lob_are_the_ones_known(estate: str) -> None:
+    """What ALL_ARGUMENTS shows of this server: a LOB that goes in as OUT or IN OUT."""
+    from sqlverify.engines import connect
+    eng = connect(parse(ORA, "SQLVERIFY_TEST_ORA_PASSWORD"))
+    try:
+        got = eng.catalog([parse(ORA, "NONE").user.upper()]).supplied
+    finally:
+        eng.close()
+    assert {"append", "close", "converttoblob", "converttoclob", "copy", "erase", "open", "trim", "write", "writeappend"} <= got.lob_out, got.lob_out
+    assert not {"getlength", "substr", "instr", "compare"} & got.lob_out and "dbms_lob" not in got.lob_unseen
+
+
 # ---------------------------------------------------------------- before both sides are stated to be copies
 
 def _asked_on_the_target(target: str) -> tuple:

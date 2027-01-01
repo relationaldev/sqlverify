@@ -18,7 +18,8 @@ named and compared by name, an enum by its labels too; a name qualified with pg_
 and a window function are listed; functions that change data are compared by their effects and what they return.
 Schema upg_ro: without the door nothing that may write is called on either side, and every statement of the tool on
 both sides runs in a transaction declared READ ONLY and rolled back, read from both servers' logs (log_statement =
-'all' for that run; the servers must be started with logging_collector = on, else that test is skipped). Schemas
+'all' for that run, set with ALTER SYSTEM; the servers must be started with logging_collector = on, and
+SQLVERIFY_TEST_PG_SERVERS_ARE_MINE=yes must say that nobody else uses them, else that test is skipped). Schemas
 upg_r3 and upg_r3b (last fix round, one run over both): routines named like statement words are not called by those
 words, two schemas' routines of one name stay apart, a quote inside a dollar-quoted string hides nothing, a trigger
 function no trigger uses, the reason that governs a void routine, VARIADIC, a partitioned table's rows counted once,
@@ -177,11 +178,10 @@ def test_an_upgrade_run_without_the_door(servers: tuple[str, str], tmp_path: os.
     assert left["f_unlisted"].startswith("not called on a PostgreSQL source (default deny)")
     assert left["v_next"].startswith("not read on a PostgreSQL source (default deny)")
     assert left["t_audit"].startswith("a trigger function")
-    for name, what in (("f_through_view", "cannot execute INSERT in a read-only transaction"),
-                       ("f_lock_row", "cannot execute SELECT FOR UPDATE in a read-only transaction")):
-        assert left[name].startswith("writes data: the source refused a write in the call's read-only "
-                                     "transaction"), left[name]
-        assert what in left[name]
+    assert left["f_lock_row"].startswith("writes data: the source refused a write in the call's read-only transaction"), left["f_lock_row"]
+    assert "cannot execute SELECT FOR UPDATE in a read-only transaction" in left["f_lock_row"]
+    # a view that calls a function which writes: seen in the text, so the function that reads it is not called
+    assert "reads the view v_bumped, which runs code that must not run: calls f_bump: writes data" in left["f_through_view"], left["f_through_view"]
     assert not [o for o in res["objects"] if o["name"] in DENIED or o["name"] in ("f_through_view", "f_lock_row")]
     # without the door every procedure and every table's triggers are listed, by the names a door run gives them
     for name in ("p_add_order", "p_remove_parent", "p_commits"):
@@ -409,7 +409,7 @@ def test_the_fix_round_with_the_door(servers: tuple[str, str], tmp_path: os.Path
         assert _causes(res, "f_free") == ["pg18-restrict-violation-sqlstate"]
 
 
-def test_the_reads_at_connecting_on_the_source_are_read_only(servers: tuple[str, str],
+def test_the_reads_at_connecting_are_read_only_on_both_sides(servers: tuple[str, str],
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlverify.engines.postgres import PostgresEngine
     src, _ = servers
@@ -429,10 +429,11 @@ def test_the_reads_at_connecting_on_the_source_are_read_only(servers: tuple[str,
         assert eng.major >= 10 and eng.session.get("session_time_zone")
     finally:
         eng.close()
+    asked = list(wrapped)
     wrapped.clear()
-    eng = connect(parse(src, "SQLVERIFY_TEST_PG_OLD_PASSWORD"))  # a target (or another engine's run): as before
+    eng = connect(parse(src, "SQLVERIFY_TEST_PG_OLD_PASSWORD"))  # a target, or another engine's run
     eng.close()
-    assert wrapped == []
+    assert wrapped == asked
 
 
 def test_the_statement_timeout_reaches_a_postgresql_target(servers: tuple[str, str]) -> None:
@@ -582,6 +583,9 @@ def _ro_state(url: str, env: str) -> dict:
         eng.close()
 
 
+OWN_SERVERS = "SQLVERIFY_TEST_PG_SERVERS_ARE_MINE"
+
+
 class _StatementLog:
     """log_statement = 'all' on one server for the length of a run (ALTER SYSTEM and a reload; reset after), then the
     statements the server logged meanwhile, by server process, the test's own sessions left out. The server must
@@ -594,6 +598,9 @@ class _StatementLog:
         return connect(parse(self.url, self.env))
 
     def start(self) -> None:
+        if os.environ.get(OWN_SERVERS) != "yes":  # before the first statement: ALTER SYSTEM is for everybody on the server
+            pytest.skip("changes the server's settings (ALTER SYSTEM): set %s=yes when both servers are your own, used by "
+                        "nobody else" % OWN_SERVERS)
         eng = self._eng()
         try:
             if not eng.run("SELECT pg_current_logfile()").rows[0][0]:

@@ -69,6 +69,7 @@ def _left(scat: Catalog, target: Function | None = None, other: set = frozenset(
     ("RETURN SYS.DBMS_XMLSTORE.insertXML(1, 'x');", "", ["SYS.DBMS_XMLSTORE.INSERTXML"]),
     ("DBMS_LOB.WRITEAPPEND(c, 1, 'x'); RETURN 1;", "c CLOB;", ["DBMS_LOB.WRITEAPPEND"]),
     ("DBMS_SCHEDULER.RUN_JOB('J'); RETURN 1;", "", ["changes data: source: calls DBMS_SCHEDULER"]),
+    ("RETURN TO_NUMBER(EXTRACTVALUE(x, 'document(\"OraDB:/APP/V\")/ROWSET'));", "x XMLTYPE;", ["holds an address (oradb)"]),
     ("RETURN remote_f@far_link(p_n);", "", ["REMOTE_F@FAR_LINK over a database link"]),
     ("SELECT COUNT(*) INTO v FROM items@far_link; RETURN v;", "v NUMBER;", ["ITEMS@FAR_LINK"]),
 ])
@@ -504,6 +505,18 @@ def test_a_package_of_oracle_that_the_account_may_not_execute_is_still_a_package
     assert any("DBMS_ALERT, an Oracle package whose calls act outside" in r for r in _reasons_of(cat, "g"))
 
 
+@pytest.mark.parametrize("seen, left", [(None, True), (1, True), (0, False)])
+def test_a_function_that_sql_calls_without_a_noted_dependency_is_asked_for_by_its_name(seen: int | None, left: bool) -> None:
+    """ORA_IS_COLUMN_AUTHORIZED(c) in a query runs the application's function of that name, and ALL_DEPENDENCIES says nothing."""
+    eng = object.__new__(OracleEngine)
+    eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
+        error="ORA-00942" if seen is None else None, rows=[[seen]]) if "sys.dba_objects" in sql else Result(rows=[])
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS v NUMBER; BEGIN SELECT ora_is_column_authorized(c) INTO v FROM t; RETURN v; END;",
+                      "g": "FUNCTION g RETURN NUMBER IS v NUMBER; BEGIN SELECT UPPER(c) INTO v FROM t; RETURN v; END;"})
+    eng._outside(cat, "('APP')")
+    assert any("ORA_IS_COLUMN_AUTHORIZED" in r for r in _reasons_of(cat, "f")) is left and _reasons_of(cat, "g") == []
+
+
 def test_a_view_that_runs_what_must_not_run_is_not_read_nor_the_function_that_reads_it() -> None:
     w = "FUNCTION w(p NUMBER) RETURN NUMBER IS PRAGMA AUTONOMOUS_TRANSACTION; BEGIN INSERT INTO l VALUES (p); COMMIT; END;"
     texts = {"W": w, "F": "FUNCTION f RETURN NUMBER IS BEGIN SELECT MAX(a) INTO x FROM v_on; RETURN x; END;",
@@ -628,6 +641,8 @@ def test_a_sequence_the_text_does_not_show_and_an_oracle_type_off_the_list() -> 
         got = _reasons_of(cat, "f")
         assert any(want in r for r in got) if want else got == [], (call, got)
     cat.unread.refs[("APP", "F", "FUNCTION")] = [("SYS", "XMLTYPE", "TYPE", ""), ("SYS", "ODCINUMBERLIST", "TYPE", "")]
+    assert "SYS.ODCINUMBERLIST" in " ".join(_reasons_of(cat, "f"))  # a type that the catalog does not show is not known
+    cat.unread.methods[("SYS", "ODCINUMBERLIST")] = 0
     assert _reasons_of(cat, "f") == []
 
 
@@ -866,6 +881,35 @@ def test_a_do_block_that_is_read_and_does_nothing_changes_nothing(text: str) -> 
     assert sources.direct_reasons(text, "postgres") == []
 
 
+@pytest.mark.parametrize("call", ["treat('r'::text as wipe)", "TREAT ( p AS wipe )", "treat(/**/p as app.wipe)", "treat(p\nas wipe)"])
+def test_treat_calls_the_function_of_the_name_it_gives(call: str) -> None:
+    from sqlverify import pg_builtins, writes
+    cat = _tcat({"f": "begin perform %s; return 1; end" % call, "k": "select f()", "g": "begin perform app.treat_all(1); return 1; end",
+                 "h": "select treat, 'treat(1 as x)' from app.t", "treat_all": "select 1"})
+    got = functions.closure(cat, "postgres", pg_builtins.unit_reasons(cat, target=True))
+    assert "holds TREAT" in got["f"][0] and "holds TREAT" in got["k"][0] and not got["g"] and not got["h"], got
+    assert any("holds TREAT" in x for x in writes.forbidden(cat.units["f"], "postgres"))
+    assert not [x for x in sources.direct_reasons("select treat(o as app.t2) from app.t", "oracle") if "TREAT" in x]
+
+
+@pytest.mark.parametrize("config,body,read,told", [
+    (['search_path="APP", public'], "", ["app"], True), (["search_path=app, public"], "", ["app"], False),
+    (['search_path="$user", public'], "", ["app"], False), (['search_path=App'], "", ["app"], False),
+    (['search_path="a,b"'], "", ["app"], True), (["search_path=app"], "", ["app", "APP"], True),
+    (['search_path="Sales"'], "", ["Sales"], False), (["search_path=Sales"], "", ["Sales"], True), (['work_mem="APP"'], "", ["app"], False),
+    ([], "set local search_path = 'APP', public; select 1", ["app"], True),
+    ([], "set local search_path to app, public; select 'APP'", ["app"], False),
+    ([], "set local search_path to APP, public; select 1", ["app"], False),
+    ([], "perform set_config('search_path', '\"APP\", public', true);", ["app"], True),
+    ([], "perform set_config('search_path', 'app, public', true);", ["app"], False),
+    ([], "select 1 -- the search_path 'APP'\n", ["app"], False)])
+def test_a_search_path_with_a_schema_of_other_letters_is_not_taken_for_the_one_read(config: list, body: str, read: list,
+                                                                                    told: bool) -> None:
+    fn = Function("app", "f", [], "int", body, "plpgsql", config=config)
+    assert sources.path_by_case(fn, read) is told
+    assert ("search_path" in sources.not_read_unit(fn, read)) is told
+
+
 def test_a_view_or_a_place_without_a_text_is_not_taken_for_harmless() -> None:
     from sqlverify import pg_builtins
     cat = _with_hidden({"f": "select 1 from v", "g": "select 1 from util.w"}, ("the view util.w", "", {"names": {"util.w"}, "view": ("util", "w")}),
@@ -956,6 +1000,9 @@ def test_a_view_of_a_schema_not_read_is_reached_by_its_full_name_or_by_the_searc
     cat = _with_hidden({**units, "sets": "set local search_path = util"}, place)
     got = pg_builtins.unit_reasons(cat, target=True)
     assert [n for n in units if got[n]] == ["f", "g", "h", "k"], got
+    own = ("the view pg_catalog.v", "select util.log_it(1);", {"names": {"pg_catalog.v"}, "view": ("pg_catalog", "v")})
+    got = pg_builtins.unit_reasons(_with_hidden({"f": "select x from v", "g": "select x from w"}, own), target=True)
+    assert got["f"] and not got["g"], got  # added to pg_catalog, which is on every path
 
 
 def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs() -> None:
@@ -975,23 +1022,77 @@ def test_a_table_is_judged_by_what_its_writing_runs_and_by_what_its_reading_runs
     assert pg_builtins.table_runs(cat, ("app", "t")) == "" and "util.log_it" in pg_builtins.table_runs(cat, ("app", "r"))
 
 
-@pytest.mark.parametrize("text,constant", [
-    ("(util.f(1) > 0)", True), ("(util.f('x'::character varying(10)) AND a > 0)", True), ("(util.f() = 1)", True),
-    ("util.f(ARRAY[1, 2])", True), ("(util.f(a) > 0)", False), ("util.f((a)::text, 1)", False), ("(a > 0)", False),
-    ("util.f(upper('x'::text))", True), ("util.f(\"A b\", 'x')", False), ("(now() > d)", True)])
-def test_a_call_of_constants_in_an_index_or_a_check_runs_when_the_table_is_read(text: str, constant: bool) -> None:
-    from sqlverify.engines.postgres import _constant_call
-    assert _constant_call(text) is constant
-
-
 @pytest.mark.parametrize("text,name", [
     ("select (1).w1", "w1"), ("select ($1) . \"w1\"", "w1"), ("select $1.w1", "w1"), ("select (array[1])[1].w1", "w1"),
-    ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", "")])
+    ("select (1).loud", "loud"), ("select ('a').upper", ""), ("select (r).total from app.t r", ""), ("select t.w1 from app.t", ""),
+    ("select (r).w1.a from app.t r", "w1"), ("select ((r).w1).a from app.t r", "w1"), ("select w1.a from app.t w1", ""),
+    ("select app.w1.a from app.w1", ""), ("select (r).w1 .. 3", "w1")])
 def test_a_function_called_as_a_field_of_an_expression_is_a_call(text: str, name: str) -> None:
     from sqlverify import pg_builtins
     cat = _tcat({"w1": "select util.log_it('x')", "f": text})
     got = functions.closure(cat, "postgres", pg_builtins.unit_reasons(cat, target=True))["f"]
     assert bool(got) is bool(name) and name in " ".join(got), got
+
+
+def _source() -> str:
+    import pathlib
+
+    import sqlverify
+    return "\n".join(f.read_text(encoding="utf-8") for f in sorted(pathlib.Path(sqlverify.__file__).parent.rglob("*.py")))
+
+
+def _strings_of_the_source() -> list:
+    """Every literal of the package's code but the docstrings: (file, text)."""
+    import ast
+    import pathlib
+
+    import sqlverify
+    out = []
+    for f in sorted(pathlib.Path(sqlverify.__file__).parent.rglob("*.py")):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr)}
+        out += [(f.name, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+    return out
+
+
+def test_every_function_of_pg_catalog_that_the_tool_calls_is_on_the_list_of_the_check() -> None:
+    """A new query with a function that is not on the list makes this red: one added to pg_catalog under its name could run."""
+    from sqlverify.engines.postgres import OWN_CALLS
+    named = {m.lower() for _, t in _strings_of_the_source() for m in re.findall(r'(?i)pg_catalog"?\s*\.\s*"?(\w+)"?\s*\(', t)} | {
+        m.lower() for m in re.findall(r"""\.fn\(["'](\w+)["']\)""", _source())} - {"text"}  # (text: a type there, see _BY_CAST)
+    assert len(named) >= 40 and named <= set(OWN_CALLS), named - set(OWN_CALLS)
+    assert not set(OWN_CALLS) - named - {"substring"}  # and none that no query calls
+
+
+# what the tool turns into text by a cast in its own SQL, and why no cast that somebody added runs there. An ordinary value (a number, a
+# time, a row) is read as it is and made a text in Python.
+_BY_CAST = {
+    "a name: PostgreSQL has this cast itself, and a second one of the pair cannot be made": {
+        "a.attname", "c.relname", "e.enumlabel", "n.nspname", "pc.relname", "pp.nspname", "pg_catalog.unnest(pg_catalog.current_schemas(false))"},
+    "a type of the catalogs' own columns: an added cast from it ends the run (_CATALOG_TYPES)": {
+        "p.oid", "r.ev_action", "p.proargmodes", "i.inhparent::regclass", "i.inhrelid::regclass", "g.tgrelid::regclass", "w.ev_class::regclass"},
+    "a value of the application's: the query is read for hidden code before it is sent (functions.Reader.rows)": {"(%s)"},
+    "a text of PostgreSQL's own that is compared, not sent": {"$1", "$2"}}
+
+
+def test_the_tool_makes_no_text_of_an_ordinary_value_by_a_cast() -> None:
+    found = set()
+    for _, t in _strings_of_the_source():
+        for m in re.finditer(r"(?i)::\s*(?:(?:pg_catalog\.)?(?:text|varchar)\b|%s)", t):
+            head = t[:m.start()]
+            if head.endswith(")"):  # back to the parenthesis that opens it, and the name in front
+                i, deep = len(head) - 1, 0
+                while i >= 0:
+                    deep += {")": 1, "(": -1}.get(head[i], 0)
+                    if deep == 0:
+                        break
+                    i -= 1
+                found.add(re.search(r"[\w.]*$", head[:i]).group() + head[i:])
+            else:
+                found.add(re.search(r"[\w.$%]*(?:::\w+)?$", head).group())
+        assert not re.search(r"(?i)\bcast\s*\([^()]*\bas\s+(?:pg_catalog\.)?text\b", t) or "pg_" not in t, t
+    assert found <= set().union(*_BY_CAST.values()), found - set().union(*_BY_CAST.values())
 
 
 @pytest.mark.parametrize("units,runs", [
@@ -1007,11 +1108,19 @@ def test_a_search_path_set_in_a_text_may_lead_a_name_to_a_schema_not_read(units:
 def test_a_routine_that_runs_a_statement_given_to_it_as_text_is_not_called_on_a_target() -> None:
     from sqlverify import pg_builtins
     names = ["query_to_xml", "table_to_xml", "pg_input_is_valid", "ts_stat", "crosstab"]
-    cat = _tcat({"u_" + n: "select %s('x', 'y')" % n for n in names}, **{n: [("pg_catalog", "")] for n in names})
+    cat = _tcat({**{"u_" + n: "select %s('x', 'y')" % n for n in names}, "u_dot": "select ('x'::text).crosstab"}, **{n: [("pg_catalog", "")] for n in names})
     cat.steady_routines |= {("pg_catalog", n) for n in names}  # PostgreSQL declares them STABLE
     got = pg_builtins.unit_reasons(cat, target=True)
     assert all(any("that a text given to it names" in x for x in got["u_" + n])
-               for n in names), got
+               for n in names) and any("crosstab" in x for x in got["u_dot"]), got
+
+
+@pytest.mark.parametrize("where, left", [([("public", "")], True), ([("public", "citext" + sources.WRITTEN)], True),
+                                         ([("public", "citext")], False), ([], False)])
+def test_an_overload_that_no_one_read_beside_a_built_in_is_also_seen_behind_a_dot(where: list, left: bool) -> None:
+    cat = _tcat({"named": "select upper(t) from t", "dotted": "select (t).upper from t"}, upper=[("pg_catalog", ""), *where])
+    got = pg_builtins.unit_reasons(cat)
+    assert bool(got["named"]) is left and bool(got["dotted"]) is left, got
 
 
 # ---------------------------------------------------------------- the gate: both sides stated to be copies, or catalogs only
@@ -1247,6 +1356,35 @@ def test_a_write_whose_table_is_found_says_nothing_more(engine: str, statement: 
 
 
 @pytest.mark.parametrize("engine", ["oracle", "postgres"])
+@pytest.mark.parametrize("statement,events,told", [
+    ("update v set a = 1;", "INSERT", True), ("delete from v;", "INSERT OR UPDATE", True), ("update v set a = 1;", "UPDATE", False),
+    ("insert into v values (1);", "INSERT", False), ("insert into v values (1); update v set a = 1;", "INSERT", True)])
+def test_a_view_written_by_an_event_its_trigger_does_not_fire_on_leaves_the_routine_out(engine: str, statement: str, events: str,
+                                                                                       told: bool) -> None:
+    text = ("TRIGGER g INSTEAD OF %s ON v FOR EACH ROW BEGIN NULL; END;" if engine == "oracle" else "begin /* %s */ return new; end")
+    cat = _with_table(engine, ("v", "INSTEAD OF", text % events), units={}, views=("v",))
+    cat.triggers[-1].events = events
+    body = "PROCEDURE p IS BEGIN %s END;" if engine == "oracle" else "begin %s end"
+    got = _reacher(cat, engine).read(body % statement, "app")["unknown"]
+    assert any("by an event on which its INSTEAD OF trigger does not fire" in x for x in got) is told, got
+
+
+@pytest.mark.parametrize("config,body,told", [
+    (["search_path=oth, app"], "update t set a = 1;", True), (["search_path=app, oth"], "update t set a = 1;", False),
+    (["search_path=oth"], "update app.t set a = 1;", False), (["search_path=oth, app"], "update u set a = 1;", False),
+    (["search_path=oth, app"], "perform g();", True), ([], "set local search_path = oth; update t set a = 1;", True),
+    ([], "update t set a = 1;", False)])
+def test_a_write_that_a_search_path_may_lead_elsewhere_leaves_the_routine_out(config: list, body: str, told: bool) -> None:
+    from sqlverify.engines.base import Table
+    cat = _tcat({"f": "begin %s end" % body, "g": "begin update t set a = 1; end"})
+    cat.tables = {("app", "t"): Table("app", "t"), ("app", "u"): Table("app", "u")}
+    cat.same_names = {"t": {"app", "oth"}}  # type: ignore[attr-defined]
+    next(f for f in cat.functions if f.name == "f").config = config
+    got = _reacher(cat, "postgres").read(cat.units["f"], "app", name="f")["unknown"]
+    assert any("a search_path may lead to a table of that name" in x for x in got) is told, got
+
+
+@pytest.mark.parametrize("engine", ["oracle", "postgres"])
 def test_what_the_trigger_of_a_view_calls_is_read(engine: str) -> None:
     logs = COMMITS % "log_it" if engine == "oracle" else "begin perform dblink_exec('x', 'y'); end"
     text = "TRIGGER g INSTEAD OF UPDATE ON v FOR EACH ROW BEGIN log_it('x'); END;" if engine == "oracle" else \
@@ -1336,7 +1474,7 @@ def test_a_name_behind_its_schema_is_no_word_of_the_grammar() -> None:
                  **{"n_" + w: "begin return %s(a from b); end" % w for w in words[:9]}})
     got = sources.closure(cat, "postgres")
     assert [w for w in words if not got["f_" + w] or not got["o_" + w]] == []
-    assert [w for w in words[:9] if got["n_" + w]] == []
+    assert [w for w in words[:9] if not got["n_" + w]] == []  # nor without it, where a function has that name
 
 
 @pytest.mark.parametrize("name,ext", [("uuid_generate_v4", "uuid-ossp"), ("uuid_generate_v1", "uuid-ossp"),
@@ -1350,3 +1488,494 @@ def test_random_values_of_an_extension_change_nothing_on_the_target(name: str, e
         assert got == {"f": [], "g": []}, got
         cat = _tcat({"f": "begin return %s(8)::text; end" % name}, **{name: [("public", "")]})
         assert pg_builtins.unit_reasons(cat, target=True)["f"]  # a function of that name that is no extension's
+
+
+# ---------------------------------------------------------------- 0.4.2, Oracle: an operator in a trigger, a log of a view
+
+@pytest.mark.parametrize("sql,known,told", [
+    ("SELECT is_json(1) INTO v FROM dual;", None, "uses IS_JSON"), ("INSERT INTO log (x) VALUES (app.op_x(1));", None, "APP.OP_X"),
+    ("INSERT INTO log (x) VALUES (NVL(TO_CHAR(:new.a), 'x')); dbms_output.put_line('x');", None, ""),
+    ("SELECT helper(1) INTO v FROM dual; IF v > 0 THEN raise_application_error(-20001, 'no'); END IF;", None, ""),
+    ("v := is_json(1);", None, ""), ("SELECT is_json(1) INTO v FROM dual;", [], ""),
+    ("SELECT is_json(1) INTO v FROM dual;", [("APP", "IS_JSON", "OPERATOR", "")], "uses APP.IS_JSON (operator)")])
+def test_an_operator_that_a_trigger_may_use_is_told(sql: str, known: list | None, told: str) -> None:
+    """DEBUG ANY PROCEDURE shows a trigger's text, but not what it uses, nor an operator; DBA_OBJECTS does (known)."""
+    cat = _seen({}, {}, {"LOG": ["TABLE"], "HELPER": ["FUNCTION"]}, own=True)
+    text = "TRIGGER tg BEFORE INSERT ON t FOR EACH ROW DECLARE v NUMBER; BEGIN %s END;" % sql
+    cat.unread.texts[("APP", "TG", "TRIGGER")] = text
+    if known is not None:
+        cat.unread.refs[("APP", "TG", "TRIGGER")] = known
+    got = cat.unread.of_unit("tg", ("TRIGGER",), text) + [w for n, w in cat.unread.names().items() if n in text]
+    assert (told in " ".join(got)) if told else not got, got
+
+
+def _served(rows: dict, user: str = "APP", dba: bool = False) -> dict:
+    """What `_server_writes` says of the tables T, P and Q; rows: a word of the query -> what it returns."""
+    from sqlverify.engines.base import Table
+    from sqlverify.engines.oracle import OracleEngine
+    eng = OracleEngine.__new__(OracleEngine)
+
+    def run(sql: str, *a: Any, **k: Any) -> Result:
+        if "sys.dba_" in sql and not dba:
+            return Result(error="ORA-00942")
+        if "SELECT USER" in sql:
+            return Result(rows=[(user,)])
+        return Result(rows=next((v for w, v in rows.items() if w in sql), []))
+    eng.run = run  # type: ignore[method-assign]
+    cat = Catalog(schemas=["APP"])
+    cat.tables = {("app", n.lower()): Table("APP", n) for n in "TPQ"}
+    eng._server_writes(cat, "('APP')")
+    return {k[1]: f.server_writes for k, f in cat.facts.items() if f.server_writes}
+
+
+LOG_OF_T = {"_mview_logs": [("APP", "T", "MLOG$_T")]}
+
+
+@pytest.mark.parametrize("rows,user,dba,told", [
+    (LOG_OF_T, "APP", False, {}), ({**LOG_OF_T, "_triggers WHERE": [("APP", "MLOG$_T")]}, "APP", False, {"t": "has a trigger"}),
+    ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", '"APP"."ACT"("ID")')]}, "APP", False, {"t": "has an index on a function"}),
+    ({**LOG_OF_T, "_ind_exp": [("APP", "MLOG$_T", 'UPPER("ID")')]}, "APP", False, {}),
+    (LOG_OF_T, "READER", False, {"t": "cannot see what hangs on it"}), (LOG_OF_T, "READER", True, {}),
+    ({"internal": [("T", "MVIEW LOG")]}, "READER", False, {"t": "a table that this account cannot see (mview log)"}),
+    ({"nested =": [], "_all_tables": [("APP", "LOG$T")], "_triggers WHERE": [("APP", "LOG$T")]}, "APP", False, {}),
+    ({"_triggers WHERE": [("APP", "MLOG$_X")]}, "APP", False, {n: "does not say with which table" for n in "tpq"}),
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_ind_exp": [("APP", "Q", '"APP"."ACT"("ID")')]}, "APP", False, {"p": "APP.Q"}),
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_triggers WHERE": [("APP", "Q")]}, "APP", False, {}),
+    ({"REFERENCE": [("APP", "P", "APP", "Q")], "_mview_logs": [("APP", "Q", "MLOG$_Q")], "_triggers WHERE": [("APP", "MLOG$_Q")]},
+     "APP", False, {"p": "MLOG$_Q", "q": "MLOG$_Q"}),
+    ({"'STATEMENT'": [("APP", "T", "APP", "MS")], "_triggers WHERE": [("APP", "MS")]}, "APP", False, {"t": "refreshed on statement"}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")]}, "APP", False, {"t": "cannot see what hangs on it"}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")]}, "APP", True, {}),
+    ({"'VECTOR'": [("APP", "T", "OTHER", "VECTOR$I$%")], "_triggers WHERE": [("OTHER", "VECTOR$I$7_8")]}, "APP", True, {"t": "a trigger"}),
+    ({"RESERV": [("APP", "T", "SYS_RESERVJRNL_7")], "_mview_logs": [("APP", "SYS_RESERVJRNL_7", "MLOG$_J")],
+      "_triggers WHERE": [("APP", "MLOG$_J")]}, "APP", False, {"t": "MLOG$_J", "sys_reservjrnl_7": "MLOG$_J"}),
+    ({"RESERV": [("APP", "T", "SYS_RESERVJRNL_7")]}, "APP", False, {}),
+    ({"CDRTS$": [("APP", "T", "DT$_T")], "_triggers WHERE": [("APP", "DT$_T")]}, "APP", False, {"t": "of deleted rows"}),
+    ({"_source_ae": [("APP", "X", "TRIGGER x BEFORE INSERT ON T FORWARD "), ("APP", "X", "CROSSEDITION BEGIN NULL; END;")]}, "APP", False,
+     {"t": "the crossedition trigger APP.X"}),
+    ({"_source_ae": [("APP", "X", "TRIGGER x BEFORE INSERT ON t BEGIN NULL; END;")], "all_editions": [("A",), ("B",)]}, "APP", False, {}),
+    ({"all_editions": [("A",), ("B",)]}, "READER", False, {n: "GRANT READ ON SYS.DBA_SOURCE_AE" for n in "tpq"}),
+    ({"all_editions": [("A",), ("B",)]}, "READER", True, {}), ({"all_editions": [("A",)]}, "READER", False, {}),
+    ({"'VECTOR'": [("APP", "T", "APP", "VECTOR$I$1")], "_triggers WHERE": [("APP", "VECTOR$I$1")]}, "APP", False, {"t": "vector index"})])
+def test_what_hangs_on_a_table_that_the_server_writes_is_told(rows: dict, user: str, dba: bool, told: dict) -> None:
+    got = _served(rows, user, dba)
+    assert set(got) == set(told) and all(w in got[k] for k, w in told.items()), got
+
+
+def test_what_writes_such_a_table_is_left_out() -> None:
+    from sqlverify.engines.base import TableFacts
+    cat = _with_table("oracle")
+    key = next(iter(cat.tables))
+    text = "PROCEDURE p IS BEGIN INSERT INTO %s VALUES (1); END;" % key[1]
+    assert not _reacher(cat, "oracle").read(text, "app")["forbidden"]
+    cat.facts.setdefault(key, TableFacts()).server_writes = "writes X, and with it"
+    assert "writes X" in _reacher(cat, "oracle").read(text, "app")["forbidden"][0]
+
+
+@pytest.mark.parametrize("text,own,told", [
+    ("x := UPDATEXML(x, '/a[document(\"/ora' || 'db/A/V\")]', 'q');", (), True), ("x := UPDATEXML(x, '/a/b', p_v);", (), False),
+    ("x := UPDATEXML(x, '/a', 'q', '/b' || p, 'r');", (), True), ("x := APPENDCHILDXML(x, p_path, y);", (), True),
+    ("x := INSERTCHILDXMLBEFORE(x, p_path, 'c', y);", (), True),
+    ("x := INSERTCHILDXMLAFTER(x, '/a', 'c[' || p || ']', y);", (), True), ("x := INSERTCHILDXML(x, '/a', '@c', p_v);", (), False),
+    ("x := UPDATEXML(x, '/a/b', p_v, '/a/c', p_w, 'xmlns=\"u\"');", (), False), ("x := DELETEXML(x, '/a/b');", (), False),
+    ("SELECT XMLQUERY(q'[(\"'\", fn:collection(\"or&#97;db:/A/V\"))]' RETURNING CONTENT) INTO x FROM dual;", (), True),
+    ("SELECT XMLQUERY(q'[(\"'\", /a/b)]' PASSING y RETURNING CONTENT) INTO x FROM dual;", (), False),
+    ("x := etl.transform(1);", ("etl",), False), ("x := app.transform(1);", ("transform",), False),
+    ("x := app.etl.transform(1);", ("etl",), False), ("x := app.transform(1);", (), True), ("x := t.etl.transform(1);", ("etl",), True),
+    ("TYPE BODY tb IS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END; END;", ("x",), True),  # x: perhaps inherited
+    ("-- a word\nCREATE OR REPLACE /* b */ TYPE BODY \"tb\" AS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END; END;", ("x",), True),
+    ("CREATE OR REPLACE NONEDITIONABLE TYPE tb FORCE UNDER ta (g NUMBER); v := x.EXTRACT(p);", ("x",), True),
+    ("TYPE BODY tb IS MEMBER FUNCTION g RETURN NUMBER IS BEGIN v := x.EXTRACT('/a/b'); END; END;", ("x",), False),
+    ("FUNCTION f RETURN NUMBER IS BEGIN v := x.EXTRACT(p); END;", ("x",), False),
+    ("etl XMLTYPE; x := etl.transform(y);", ("etl",), True), ("app XMLTYPE; x := app.transform(y);", ("transform",), True),
+    ("PACKAGE BODY app.etl IS FUNCTION g RETURN NUMBER IS BEGIN RETURN etl.transform(1); END; END etl;", ("etl",), False)])
+def test_what_reads_by_an_address_in_a_text_of_oracle(text: str, own: tuple, told: bool) -> None:
+    assert bool(builtins._by_address(text, set(own), {"app"})) == told
+
+
+@pytest.mark.parametrize("sql,refs,told", [
+    ("SELECT app.a FROM app", {("W", "VIEW"): [("APP", "TABLE")]}, False),
+    ("SELECT app.a FROM app", {("W", "VIEW"): [("A", "FUNCTION")]}, True),  # an object that the account does not see
+    ("SELECT app.a FROM app", {}, True), ("SELECT app.a(1) FROM app", {("W", "VIEW"): [("APP", "TABLE")]}, True)])
+def test_a_column_of_what_is_named_like_the_schema_is_no_object(sql: str, refs: dict, told: bool) -> None:
+    cat = _seen({}, refs, {"APP": ["TABLE"]}, {"W": sql}, own=True)
+    assert ("names APP.A" in packages.views_that_run(cat).get("w", "")) == told
+
+
+@pytest.mark.parametrize("ref,why", [
+    (("SYS", "SYS_IXMLAGG", "FUNCTION"), ""), (("SYS", "SYS_NT_COLLECT_IMP", "TYPE"), ""), (("SYS", "XQSEQUENCEFROMXMLTYPE", "FUNCTION"), ""),
+    (("APP", "EMAIL", "DOMAIN"), ""), (("SYS", "OTHER_F", "FUNCTION"), "not on the list"), (("SYS", "OTHER_T", "TYPE"), "not on the list"),
+    (("APP", "SYS_IXMLAGG", "FUNCTION"), "whose text this account cannot see"), (("OTH", "SYS_NT_COLLECT", "FUNCTION"), "not read"),
+    (("APP", "AGGXMLIMP", "TYPE"), "cannot see")])
+def test_what_oracle_notes_for_xmlagg_collect_and_xmltable_is_harmless_only_as_its_own(ref: tuple, why: str) -> None:
+    got = builtins.Unread(read={"APP"}, maintained={"SYS"}).why(*ref)
+    assert why in got if why else not got, got
+
+
+def test_a_public_synonym_named_like_the_schema_hides_it() -> None:
+    cat = _cat(units={"f": "FUNCTION f RETURN NUMBER IS BEGIN RETURN app.g; END;", "g": "FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;"})
+    assert not builtins.unit_reasons(cat)["f"]
+    cat.supplied = builtins.Supplied(over={"app"})
+    assert "which Oracle takes first" in builtins.unit_reasons(cat)["f"][0]
+
+
+def test_the_tools_own_statements_name_oracles_packages_with_their_owner() -> None:
+    text = open(__import__("inspect").getsourcefile(OracleEngine), encoding="utf-8").read()
+    assert not re.findall(r"(?:BEGIN|:=|THEN|ELSE|LOOP|\")\s*(?:DBMS|UTL)_\w+\.", text)
+
+
+def test_an_operator_is_asked_for_in_every_trigger_without_an_entry() -> None:
+    from sqlverify.engines.oracle import OracleEngine
+    eng = OracleEngine.__new__(OracleEngine)
+    eng.run = lambda sql, *a, **k: Result(  # type: ignore[method-assign]
+        rows=[("APP", "OP_X", "OPERATOR")] if "DISTINCT" in sql else [(1,)])
+    un = builtins.Unread(read={"APP"}, whole={"APP"})
+    un.texts = {("APP", "TG", "TRIGGER"): "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT op_x(1) INTO v FROM dual; END;"}
+    eng._bodies(un)
+    assert un.refs[("APP", "TG", "TRIGGER")] == [("APP", "OP_X", "OPERATOR", "")]
+
+
+@pytest.mark.parametrize("setting,text,literal", [
+    ("off", "\\'; x", "E'\\\\''; x'"), ("on", "\\'; x", "'\\''; x'"), ("off", "it's", "'it''s'")])
+def test_a_backslash_ends_no_literal_where_the_strings_do_not_conform(setting: str, text: str, literal: str) -> None:
+    eng = PostgresEngine(None)
+    eng.conn = type("C", (), {"info": type("I", (), {"parameter_status": staticmethod(lambda k: setting)})})()
+    assert eng.string_literal(text) == literal
+
+
+@pytest.mark.parametrize("text,calls", [
+    ("select id from t order by hash(id)", ["hash"]), ("select sum(a) over (partition by list(b)) from t", ["list"]),
+    ("create table x (a int) partition by hash (a)", ["hash"]), ("select max(index) from t join u on ring(u.id)", ["ring"]),
+    ("create unique index i on ring (a)", ["ring"]), ("select app.t.pay from app.t", ["pay"]), ("select app.pay from app.t app", ["pay"]),
+    ("select g.ring from generate_series(1, 2) g", ["ring"]), ("select g.ring from t g", []), ("select t.pay, t.ring from t", ["pay"]),
+    ("select into type ring(1)", ["ring"]), ("select 1 from t a join t b on ring(a.id)", ["ring"]), ("select d.ring from current_date d", ["ring"]),
+    ("select sum(generate_series.ring) from generate_series(1, 2)", ["ring"]), ("select (o).i.pay from q", ["pay"]),
+    ("select o.i.pay from q o", ["pay"]), ("select x.ring from (select 1 as ring) x", []),
+    ("select x.ring from (values (1, 2)) as x(id, ring)", []), ("select x.ring from rows from (g(1)) x", ["ring"]),
+    ("select x.ring from (t a join u b on true) x, lateral g(1) y", []), ("select y.ring from t x, lateral g(1) as y", ["ring"]),
+    ("select x.pay from (select 1 as pay) x", ["pay"]), ("select ring, t.ring from t", []), ("select ring.id from t ring", []),
+    ("declare x text := $\U0001F600$it's$\U0001F600$; begin perform ring(1); x := 'a'; end", ["ring"])])
+def test_a_function_is_seen_where_a_word_of_the_grammar_or_a_column_may_stand(text: str, calls: list) -> None:
+    cat = Catalog(schemas=["app"])
+    cat.functions = [Function("app", n, [Param("p", t, "IN", t.replace("integer", "pg_catalog.int4"))], "integer", "x") for n, t in (
+        ("hash", "integer"), ("list", "integer"), ("ring", "integer"), ("pay", "app.t"))]
+    assert sources.Units(cat, "postgres").calls(text) == calls
+
+
+def test_truncate_without_a_blank_is_ddl() -> None:
+    from sqlverify import writes
+    said = [bool(writes.forbidden("begin %s; end" % t, "postgres")) for t in (
+        'truncate"app"."t"cascade', "truncate table t", 'truncate table"t"', "truncate t", "truncated := 1", "x := truncate(1)")]
+    assert said == [True] * 4 + [False] * 2
+
+
+# ---------------------------------------------------------------- 0.4.2, Oracle: a table's LOB, names with a dollar
+
+_TEMP = "dbms_lob.createtemporary(c, TRUE); dbms_lob.writeappend(c, 1, 'x'); "
+_GET = "SELECT body INTO c FROM docs WHERE id = 1 FOR UPDATE; "
+
+
+def _lob_cat(**more: object) -> Catalog:
+    from sqlverify.engines.base import Column, Table, View
+    cat = Catalog(schemas=["app"])
+    for n, cols in (("docs", (("id", "NUMBER(9)"), ("status", "VARCHAR2(9)"), ("body", "CLOB"))), ("logs", (("n", "NUMBER"),)),
+                    ("lists", (("id", "NUMBER"), ("items", "APP.NUMS"))), ("refs", (("id", "NUMBER"), ("r", "REF APP.DOC_T")))):
+        cat.tables[("app", n)] = Table("app", n, [Column(*c) for c in cols])
+    cat.views = {("app", n): View("app", n, t) for n, t in (("v_all", "SELECT * FROM docs"), ("v_plain", "SELECT id, status FROM docs"),
+                                                          ("v_far", "SELECT x.id FROM v_all x"))}
+    cat.synonyms = {"d2": ("app", "DOCS")}
+    cat.unread = builtins.Unread(read={"APP"}, maintained={"SYS"}, refs={("APP", "F", "FUNCTION"): [
+        ("APP", "DOC_OBJ", "TABLE", ""), ("OTHER", "FAR_DOCS", "TABLE", ""), ("SYS", "DUAL", "TABLE", ""), ("APP", "LOGS", "TABLE", "")]})
+    for k, v in more.items():
+        setattr(cat, k, v)
+    return cat
+
+
+@pytest.mark.parametrize("decl,stmt,told", [
+    ("c CLOB;", _GET + "dbms_lob.writeappend(c, 1, 'x');", True), ("c CLOB;", _GET + "j.to_clob(c);", True),
+    ("c CLOB;", _GET + "j.get_clob('a', c);", True), ("c CLOB;", _GET + 'lb."APPEND"(c, p);', True), ("c CLOB;", _GET + "dbms_lob.close(c);", True),
+    ("c CLOB;", "SELECT body INTO c FROM docs; DELETE FROM logs; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "UPDATE docs SET status = 'x' WHERE id = 1 RETURNING body INTO c; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "UPDATE docs SET status = f(1, body) WHERE id = 1; dbms_lob.trim(c, 0);", True),
+    ("r docs%ROWTYPE;", "SELECT * INTO r FROM docs FOR UPDATE; dbms_lob.trim(r.body, 0);", True),
+    ("r docs%ROWTYPE;", "SELECT d.* INTO r FROM d2 d FOR UPDATE; dbms_lob.trim(r.body, 0);", True),
+    ("c CLOB;", "SELECT body INTO c FROM v_far FOR UPDATE; dbms_lob.trim(c, 0);", True),  # it names one that holds a LOB
+    ("c CLOB;", "SELECT z INTO c FROM v_all FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "SELECT z INTO c FROM doc_obj FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("c CLOB;", "SELECT z INTO c FROM far_docs FOR UPDATE; dbms_lob.trim(c, 0);", True),
+    ("m doc_t;", "SELECT deref(r) INTO m FROM refs FOR UPDATE; dbms_lob.trim(m.body, 0);", True),
+    ("m nums;", "SELECT items INTO m FROM lists FOR UPDATE; m.extend;", True),
+    ("c CLOB;", _TEMP + "INSERT INTO docs (id, body) VALUES (1, c);", False), ("c CLOB;", _TEMP + "UPDATE docs SET status = 'x', body = c;", False),
+    ("c CLOB;", _TEMP + "MERGE INTO docs d USING dual ON (d.id = 1) WHEN MATCHED THEN UPDATE SET d.body = c;", False),
+    ("c CLOB;", _TEMP + "UPDATE docs SET (status, body) = (SELECT 'a', c FROM dual) WHERE id = 1;", False),
+    ("c CLOB;", _TEMP + "SELECT COUNT(*) INTO n FROM docs; INSERT INTO logs VALUES (n);", False),
+    ("c CLOB;", _TEMP + "SELECT id INTO n FROM v_plain; INSERT INTO logs VALUES (n); SELECT 1 INTO n FROM dual;", False),
+    ("c CLOB;", _GET + "INSERT INTO logs VALUES (dbms_lob.getlength(c)); c := j.to_clob(); c := j.get_clob('a');", False),
+    ("c CLOB;", "SELECT body INTO c FROM docs; dbms_lob.trim(c, 0);", False), ("c CLOB; body CLOB;", _TEMP + "fill(body); DELETE FROM logs;", False)])
+def test_a_routine_that_may_write_into_a_tables_lob_is_left_out(decl: str, stmt: str, told: bool) -> None:
+    from sqlverify.lobs import Lobs
+    text = "FUNCTION g(p CLOB) RETURN NUMBER IS %s BEGIN %s RETURN 1; END;" % (decl, stmt)
+    assert bool(Lobs(_lob_cat()).told([("its own text", text)])) is told
+    a, b = stmt[:stmt.index(";") + 1], stmt[stmt.index(";") + 1:]  # the same in two routines
+    assert bool(Lobs(_lob_cat()).told([("its own text", "BEGIN %s h; END;" % a), ("unit H", "PROCEDURE h IS BEGIN %s END;" % b)])) is told
+
+
+def test_a_lob_in_a_trigger_in_a_package_variable_and_through_a_virtual_column() -> None:
+    from types import SimpleNamespace
+    from sqlverify.engines.base import Package
+    from sqlverify.lobs import Lobs
+    lobs = Lobs(_lob_cat())
+    trig = "TRIGGER t BEFORE UPDATE ON docs FOR EACH ROW BEGIN %s END;"
+    assert lobs.told([("trigger APP.T on app.docs", trig % "dbms_lob.trim(:NEW.body, 0);")])
+    assert not lobs.told([("trigger APP.T on app.docs", trig % "dbms_lob.trim(c, 0); :NEW.status := 'x';")])
+    for typ, told in (("CLOB", True), ("docs.body%TYPE", True), ("docs%ROWTYPE", True), ("t_list", True), ("VARCHAR2(9)", False), ("docs.id%TYPE", False)):
+        pkg = Package("APP", "K", "PACKAGE k IS v %s; END;" % typ, "PACKAGE BODY k IS END;")
+        with_k = Lobs(_lob_cat(), {("app", "k"): SimpleNamespace(pkg=pkg, variables={"v"})})
+        assert bool(with_k.told([("its own text", "BEGIN DELETE FROM logs; dbms_lob.trim(k.v, 0); END;")])) is told, typ
+    cat = _lob_cat()
+    cat.unread.refs[("APP", "DOCS", "TABLE")] = [("APP", "PU", "FUNCTION", "")]
+    text = "BEGIN INSERT INTO logs SELECT %s FROM docs; END;"
+    assert Lobs(cat).told([("its own text", text % "body")]) and not Lobs(cat).told([("its own text", text % "id")])
+
+
+def test_the_writers_of_a_lob_are_those_the_catalog_names_and_those_known_by_name() -> None:
+    from sqlverify.lobs import Lobs
+    text = "BEGIN " + _GET + "dbms_new.fill(c); END;"
+    assert not Lobs(_lob_cat()).told([("its own text", text)])
+    for sup in (builtins.Supplied(lob_out={"fill"}), builtins.Supplied(lob_unseen={"dbms_new"})):
+        assert Lobs(_lob_cat(supplied=sup)).told([("its own text", text)])
+    calm = _GET + "dbms_lob.createtemporary(c, TRUE); dbms_lob.freetemporary(c);"
+    assert not Lobs(_lob_cat(supplied=builtins.Supplied(lob_out={"createtemporary"}))).told([("its own text", calm)])
+
+
+def test_a_json_text_put_into_a_tables_lob_is_a_change() -> None:
+    stmt = "SELECT x INTO c FROM t WHERE id = 1 FOR UPDATE; j.%s; RETURN 1;"
+    decl = "c CLOB; j json_object_t := json_object_t('{}');"
+    for call, told in (("to_clob(c)", True), ("get_clob('a', c)", True), ("put('a', 1)", False)):
+        assert ("can be a table's" in _left(_cat(_solo(stmt % call, decl)))["solo.g"]) is told, call
+
+
+def test_a_name_with_a_dollar_that_begins_like_a_word_is_a_name() -> None:
+    from sqlverify import writes
+    many = "INSERT ALL INTO a (x$select) VALUES (1) INTO b (y) VALUES (2) SELECT 1 FROM dual;"
+    assert writes.written(many, "oracle") == ["a", "b"] and writes.written_events(many, "oracle") == [("a", "INSERT"), ("b", "INSERT")]
+    assert writes.written("INSERT ALL INTO a VALUES (1) SELECT x FROM c; INSERT INTO d SELECT 1 FROM e;", "oracle") == ["d", "a"]
+    assert writes.unplaced_writes("UPDATE or$t PARTITION (p) SET a = 1;", "oracle")
+    for text, told in (("select$x", True), ("with$x", True), ("SELECT 1 FROM dual", False), ("(WITH q AS (SELECT 1 FROM dual) SELECT 1 FROM q)", False)):
+        assert ("dynamic SQL" in sources.direct_reasons("BEGIN OPEN c FOR %s; END;" % text, "oracle")) is told, text
+
+
+@pytest.mark.parametrize("text,config,told", [
+    ("select 1", ['search_path="$user", app'], "$user"), ("set local search_path = \"$user\"; select 1", [], "$user"),
+    ("select 1", ["search_path=app"], ""), ("select '$user'", [], "")])
+def test_the_user_in_a_search_path_is_not_followed_where_a_schema_has_a_roles_name(text: str, config: list, told: str) -> None:
+    fn = Function("app", "f", [], "integer", text, config=config)
+    assert told in sources.path_unknown(fn, ["app"], {"postgres"}) and bool(sources.path_unknown(fn, ["app"], {"postgres"})) is bool(told)
+    assert sources.path_unknown(fn, ["app"]) == ""  # no such schema: the server passes the name over
+
+
+def test_set_schema_sets_the_path_and_a_setting_must_be_one_plain_text() -> None:
+    assert all(sources.sets_path(t) for t in ("set local schema 'act'", "SET SCHEMA 'x'", "set session schema 'x'", "set search_path = x"))
+    assert not any(sources.sets_path(t) for t in ("update t set schema_name = 1", "alter table t rename to s", "set local work_mem = 1"))
+    cat = Catalog(schemas=["app"])
+    cat.outside_routines, cat.steady_routines = {"set_config": [("pg_catalog", "")]}, set()
+    res = pg_builtins.Resolver(cat, target=True)
+    for arg in ("'search' || '_path'", "x", "e'search\\x5fpath'", "setting_name => 'x'"):
+        assert "one plain text" in " ".join(res.reasons("select set_config(%s, 'act', true)" % arg)), arg
+    for arg in ("'work_mem'", "'work_mem'::text"):
+        assert "one plain text" not in " ".join(res.reasons("select set_config(%s, '4MB', true)" % arg)), arg
+
+
+def test_a_schema_is_named_by_its_exact_letters_where_two_differ_by_case_only() -> None:
+    cat = Catalog(schemas=["app"])
+    cat.outside_routines, cat.schemas_by_case = {}, {"app"}
+    res = pg_builtins.Resolver(cat, target=True)
+    assert "the schema APP" in " ".join(res.reasons('select a from "APP".t'))
+    assert res.reasons('select a from app.t, APP.u, "app".v') == []
+    cat.schemas = ["app", "APP"]
+    assert "the schema app" in " ".join(pg_builtins.Resolver(cat, target=True).reasons("select a from app.t"))
+
+
+@pytest.mark.parametrize("body,when,told", [("insert into app.log values (1)", "write", True), ("return 1", "write", False),
+                                            ("delete from app.log", "read", True), ("return 1", "read", False)])
+def test_a_place_that_writes_leaves_out_what_reaches_it(body: str, when: str, told: bool) -> None:
+    from sqlverify.engines.base import Hidden
+    cat = Catalog(schemas=["app"])
+    cat.functions, cat.outside_routines = [Function("app", "put", [], "integer", "begin %s; end" % body, language="plpgsql")], {}
+    cat.hidden = [Hidden("the default of", "select (app.put()); ", tables={("app", "t")}, names={"t"} if when == "read" else set(), when=when)]
+    res = pg_builtins.Resolver(cat, target=True)
+    assert bool(res.on_write(("app", "t"))) is told and bool(res.reasons("select 1 from app.t")) is (told and when == "read")
+
+
+@pytest.mark.parametrize("name,types,told", [
+    ("ORD_TOTAL", {}, True), ("UTL_RAW", {}, True), ("XDB", {}, True), ("OPX", {"INDEX": "VALID"}, True), ("OPX", {"FUNCTION": "VALID"}, False)])
+def test_an_operator_is_not_known_by_its_name(name: str, types: dict, told: bool) -> None:
+    un = builtins.Unread(read={"APP"}, maintained={"SYS", "XDB"}, whole={"APP"})
+    un.texts = {("APP", "TG", "TRIGGER"): "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT %s(1) INTO v FROM dual; END;" % name}
+    un.objects = {("APP", name): types} if types else {}
+    assert bool(un._may_be_operators("APP", "TG")) is told
+    un.texts[("APP", "TG", "TRIGGER")] = "TRIGGER tg BEFORE INSERT ON t BEGIN SELECT utl_raw.length(x) INTO v FROM dual; END;"
+    assert un._may_be_operators("APP", "TG") == []
+
+
+def test_a_table_filled_and_the_columns_of_on_conflict_are_no_calls() -> None:
+    from sqlverify.sources import named_calls
+    for text, calls in (("insert into app.customer(id, a) values (k) on conflict (id) do update set a = 1", []),
+                        ('insert into "customer" (a) select app.customer(2)', ["customer"]), ("insert into x (conflict(1))", ["conflict"]),
+                        ("select 1 from t join u on conflict(a, b) where x", ["conflict"]), ("merge into customer (3)", ["customer"])):
+        assert [n for n, _, _ in named_calls(text, lambda n: n in ("conflict", "customer"), lambda n, row: True)] == calls, text
+
+@pytest.mark.parametrize("text,told", [
+    ("PERFORM set_config('extra_float_digits', '-15', true)", True), ("SET LOCAL extra_float_digits = -15", True),
+    ("SET EXTRA_FLOAT_DIGITS TO 0", True), ("PERFORM set_config(k, '-15', true)", True), ("PERFORM set_config('extra_' || k, '1', true)", True),
+    ("PERFORM pg_catalog.\"set_config\"(setting_name => 'a.b', new_value => '1', is_local => true)", True),
+    ("PERFORM set_config('app.who', '1', true)", False), ("PERFORM set_config('app.who'::text, k, true)", False), ("NULL", False)])
+def test_a_text_that_may_change_how_numbers_are_printed_is_left_out(text: str, told: bool) -> None:
+    fn = Function("app", "f", [], "integer", "BEGIN %s; RETURN 1; END" % text, "plpgsql", True, False, "", "function")
+    fn.config = ["extra_float_digits=0"]  # in the header it ends with the call
+    cat = Catalog(schemas=["app"])
+    cat.functions = [fn]
+    for target in (False, True):
+        assert ("extra_float_digits" in " ".join(pg_builtins.unit_reasons(cat, target=target)["f"])) is told
+
+
+# ---------------------------------------------------------------- 0.4.2: what a search_path can lead to, and the code of an extension
+
+@pytest.mark.parametrize("text,said", [
+    ("SET LOCAL search_path = app, \"Ox\"; x", {"app", "ox"}), ("set/**/search_path/* */to ox;", {"ox"}),
+    ("PERFORM set_config('search_path', 'a, ox', true)", {"a", "ox"}), ("SELECT set_config ( 'SEARCH_PATH' , 'ox', false)", {"ox"}),
+    ("UPDATE t SET schema = 1; x := 'please reset it'", set()), ("SELECT 1", set()),
+    ("SET search_path TO DEFAULT", None), ("RESET search_path", None), ("RESET ALL", None), ("DISCARD ALL", None),
+    ("SET search_path = 'ox'", None), ("SET SCHEMA 'ox'", None), ("SET SCHEMA $$ox$$", None), ('SET "search_path" = ox', None),
+    ("PERFORM set_config('search_path', p, true)", None), ("PERFORM set_config('search_path', NULL, true)", None),
+    ("EXECUTE 'SET search_path = ' || p || ';'", None), ("EXECUTE concat('set search_path = ', p, ';')", None),
+    ("EXECUTE concat($a$ set_config('search_path','$a$, p, $b$', true)$b$)", None),
+    ("UPDATE pg_settings SET setting = 'ox' WHERE name = 'search_path'", None)])
+def test_the_schemas_of_a_path_that_a_text_sets(text, said) -> None:
+    from sqlverify.sources import paths_set
+    assert paths_set(text) == said
+
+
+def _xcat(texts: dict, path: set | None, code: dict, **places: str) -> Catalog:
+    """An operator + of an extension in the schema ox, whose function is ox.plus."""
+    from sqlverify.engines.base import Hidden
+    from sqlverify.sources import WRITTEN
+    cat = _tcat(texts, plus=[("ox", "orafce" + WRITTEN)], other=[("ox", "orafce" + WRITTEN)])
+    cat.path_schemas, cat.extension_code = path, {("ox", n): t for n, t in code.items()}
+    cat.hidden = [Hidden("the operator ox.+", "select ox.plus();", symbol="+", schema="" if path is None or "ox" in path else "ox")]
+    return cat
+
+
+ACTS, ADDS = "SELECT $1 || util.log_it($1)", "SELECT $1 + interval '1 day' * $2"
+
+
+@pytest.mark.parametrize("path,code,text,called", [
+    ({"app", "public"}, ACTS, "select p + 1", True), ({"app", "ox"}, ACTS, "select p + 1", False), (None, ACTS, "select p + 1", False),
+    ({"app"}, ACTS, "select p operator(ox.+) 1", False), ({"app"}, ACTS, "select p OPERATOR ( \"ox\" /* c */ . + ) 1", False),
+    ({"app"}, ACTS, "select p operator(OX.+) 1", False), ({"app"}, ACTS, "select p - 1", True),
+    ({"app", "ox"}, ADDS, "select p + 1", True), (None, ADDS, "select p + 1", True), ({"app"}, ADDS, "select ox.plus(p, 1)", True),
+    ({"app"}, ACTS, "select ox.plus(p, 1)", False), ({"app", "ox"}, "SELECT ox.other($1)", "select p + 1", False),
+    ({"app", "ox"}, "SELECT app.moves($1)", "select p + 1", False), ({"app", "ox"}, "SELECT nextval('app.s')", "select p + 1", False),
+    ({"app", "ox"}, "BEGIN EXECUTE $1; END", "select p + 1", False), ({"app", "ox"}, "DELETE FROM app.t", "select p + 1", False)])
+def test_an_operator_of_an_extension_counts_where_a_path_leads_to_it_and_its_code_acts(path, code, text, called) -> None:
+    from sqlverify.pg_builtins import unit_reasons
+    cat = _xcat({"f": text, "moves": "select nextval('app.s')"}, path, {"plus": code})
+    got = unit_reasons(cat, target=True)["f"]
+    assert (got == []) is called, got
+    if "ox.plus(" in text:  # a source is asked for more: there the code of an extension is not taken from its text
+        assert unit_reasons(cat)["f"]
+
+
+def test_the_code_of_an_extension_that_calls_other_code_of_it_is_followed() -> None:
+    from sqlverify.pg_builtins import harmless_code, unit_reasons
+    for deep, good in ((ADDS, {("ox", "plus"), ("ox", "other")}), (ACTS, set())):
+        cat = _xcat({"f": "select 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)", "other": deep})
+        assert harmless_code(cat) == good
+    cat = _xcat({"f": "select 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)"})  # other: of another language
+    assert harmless_code(cat) == set()
+    cat = _xcat({"f": "select ox.other(1)", "g": "select p + 1"}, {"app", "ox"}, {"plus": "SELECT ox.other($1, $2)", "other": ADDS})
+    cat.extension_volatile = {("ox", "other")}  # VOLATILE: only other code of the extension may call it
+    got = unit_reasons(cat, target=True)
+    assert harmless_code(cat) == {("ox", "plus")} and got["f"] and not got["g"], got
+
+
+def test_no_question_compares_a_number_of_an_object_without_its_catalog() -> None:
+    """The number of an object is unique in its own catalog only: after pg_upgrade a type can have that of a function."""
+    seen = 0
+    for name, t in _strings_of_the_source():
+        for m in re.finditer(r"(?<![\w.])(\w+|\{0\})\.(objid|refobjid|objoid)(?!\w)", t):
+            i, deep = m.start(), 0  # back to the parenthesis that holds the SELECT, and on to its end
+            while i > 0:
+                i -= 1
+                deep += t[i] == ")"
+                if t[i] == "(":
+                    if not deep and re.match(r"\(\s*SELECT\b", t[i:]):
+                        break
+                    deep = max(deep - 1, 0)
+            j, deep = i + (t[i] == "("), 1
+            while j < len(t) and deep:
+                deep += {"(": 1, ")": -1}.get(t[j], 0)
+                j += 1
+            col = {"objid": "classid", "refobjid": "refclassid", "objoid": "classoid"}[m.group(2)]
+            assert re.search(r"(?<![\w.])%s\.%s(?!\w)" % (re.escape(m.group(1)), col), t[i:j]), (name, t[i:j])
+            seen += 1
+    assert seen > 30
+
+
+@pytest.mark.parametrize("path", [None, {"app", "public"}])
+def test_an_overload_that_citext_brings_is_taken_from_its_text_on_either_side(path) -> None:
+    """citext brings nine functions in SQL with the names of PostgreSQL's: one that somebody has rewritten is not trusted."""
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    for text, good in (("SELECT pg_catalog.regexp_replace($1::pg_catalog.text, $2, $3, 'gi')", True), ("SELECT util.log_it($1)", False)):
+        cat = _tcat({"f": "select replace(p, 'a', 'b')"}, replace=[("pg_catalog", ""), ("public", "citext" + WRITTEN)])
+        cat.path_schemas, cat.extension_code = path, {("public", "replace"): text}
+        cat.outside_routines["regexp_replace"] = [("pg_catalog", "")]
+        assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [good, good]
+
+
+def test_the_default_of_a_parameter_of_an_extensions_function_is_a_part_of_its_text(monkeypatch) -> None:
+    """A default runs with the call that leaves the argument out, that of a compiled function too: a function that has one is
+    judged by its text, to which the default belongs."""
+    from sqlverify.engines.base import Result
+    from sqlverify.engines.postgres import PostgresEngine
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    said: list = []
+    eng = PostgresEngine.__new__(PostgresEngine)
+    eng.major, eng._strings = 17, "on"
+    monkeypatch.setattr(eng, "run", lambda q, *a, **k: said.append(q) or Result(), raising=False)
+    monkeypatch.setattr(eng, "_set_path", lambda app: None)
+    eng._outside(_tcat({"f": "select 1"}), "('app')")
+    assert "p.prolang NOT IN (12, 13) OR p.proargdefaults IS NOT NULL" in said[0]
+    assert "'SELECT ' || pg_catalog.pg_get_expr(p.proargdefaults, 0)" in said[1] and said[1].count("p.proargdefaults IS NOT NULL") == 1
+    for default, called in (("5", True), ("1, lower('A')", True), ("app.g(1)", False), ("1, util.log_it(1)", False)):
+        cat = _tcat({"f": "select sinh(p)", "g": "begin perform util.log_it(1); return 1; end"}, sinh=[("pg_catalog", ""), ("ex", "x" + WRITTEN)])
+        cat.path_schemas, cat.extension_code = {"app", "ex"}, {("ex", "sinh"): "BEGIN RETURN 1; END \n;\n SELECT " + default}
+        assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [called, called], default
+
+
+@pytest.mark.parametrize("path, code, called", [({"app"}, "SELECT util.log_it($1)", True), ({"app", "ow"}, "SELECT util.log_it($1)", False),
+                                               (None, "SELECT util.log_it($1)", False), (None, "SELECT upper($1)", True)])
+def test_an_overload_that_an_extension_has_of_an_own_function_counts_on_the_path_that_a_caller_sets(path, code, called) -> None:
+    from sqlverify.pg_builtins import unit_reasons
+    from sqlverify.sources import WRITTEN
+    cat = _tcat({"h": "select 1", "f": "select h('a')"}, h=[("ow", "x" + WRITTEN)])
+    cat.path_schemas, cat.extension_code = path, {("ow", "h"): code}
+    assert [unit_reasons(cat, target=t)["f"] == [] for t in (True, False)] == [called, called]
+
+
+@pytest.mark.parametrize("major, body", [(13, False), (14, True), (18, True)])
+def test_a_path_that_something_other_than_a_routine_sets_may_lead_anywhere(monkeypatch, major, body) -> None:
+    """set_config in a view, a rule, a default, a check, a policy, the WHEN of a trigger or a body without a text."""
+    from contextlib import nullcontext
+    from sqlverify.engines.postgres import PostgresEngine
+    eng = PostgresEngine.__new__(PostgresEngine)
+    eng.major = major
+    monkeypatch.setattr(eng, "application_path", nullcontext)
+    for found in ([], [[1]]):
+        said: list = []
+        got = eng._paths_set(Catalog(schemas=["app"]), lambda q: said.append(q) or (found if ":funcid 2078 " in q else []))
+        assert got == (None if found else {"pg_catalog", "public", "app"})
+        assert ("prosqlbody" in said[1]) is body and all(x in said[1] for x in (
+            "ev_action", "ev_qual", "adbin", "conbin", "polqual", "polwithcheck", "tgqual", "typdefaultbin", "proargdefaults"))

@@ -1,0 +1,53 @@
+# Acceptance file written by sqlverify 0.4.2 (--write-acceptance) from the run started 2026-12-31 15:57:49 UTC.
+# One [[accept]] table per object that differs and is not accepted, and per table and event of which every statement was
+# refused on both sides (cannot_tell). It cannot be used as it is: every entry needs
+# a reason and who accepted it (by); an entry left with an empty reason stops the run (exit code 2). Delete the
+# entries you do not accept: their objects keep counting. until = YYYY-MM-DD makes an entry lapse after that day.
+
+[rules]
+# every rule is off unless set here; see the README, Tolerance rules
+# significant_digits = 15
+# trailing_blanks = true
+# empty_string_as_null = true
+# timestamps_to_the_second = true
+# number_edges_set_aside = true
+
+# DIFFERENT: 60 of 62 calls differ (0 with arguments from the data, 2 built around a literal of the function's text, 38 with fixed values of the tool)
+# calls that found the difference, by where their arguments come from: a fixed value of the tool 38, a number inside a compared range, at a declared scale or with long decimals 2, a number at the edges of the engines' number types 18, built around a literal of the functi
+[[accept]]
+object = "net"
+kind = "function"
+fingerprint = "999a7064191ca74e"  # the code that is accepted, on both sides
+reason = "known and wanted"
+by = "the application owner"
+# until = 2027-12-31
+
+# CANNOT TELL: every statement failed on both sides: no call passed the routine's own validation (every error, on both sides, was raised by its code: RAISE EXCEPTION); the commonest error on the source (4 of 4 state
+[[accept]]
+object = "orders:insert"
+kind = "trigger"
+cannot_tell = "every statement failed on both sides"
+fingerprint = "5195b035460c7e74"  # the code that is accepted, on both sides
+reason = "known and wanted"
+by = "the application owner"
+# until = 2027-12-31
+
+# CANNOT TELL: every statement failed on both sides: no call passed the routine's own validation (every error, on both sides, was raised by its code: RAISE EXCEPTION); the commonest error on the source (8 of 8 state
+[[accept]]
+object = "orders:update"
+kind = "trigger"
+cannot_tell = "every statement failed on both sides"
+fingerprint = "5195b035460c7e74"  # the code that is accepted, on both sides
+reason = "known and wanted"
+by = "the application owner"
+# until = 2027-12-31
+
+# DIFFERENT: 2 rows differ (2 on the source only, 2 on the target only)
+[[accept]]
+object = "order_net"
+kind = "view"
+columns = ["net"]
+fingerprint = "28e80d19a2d161b6"  # the code that is accepted, on both sides
+reason = "known and wanted"
+by = "the application owner"
+# until = 2027-12-31

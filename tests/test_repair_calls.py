@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import json
+import time
 from typing import Any, Callable
 
 from sqlverify.engines.base import Catalog, Function, Param, Result
@@ -146,6 +147,8 @@ class DateStub(Stub):
     """Reads of the earliest and latest value of date columns return a date of year 1 (the data of the estate in
     which a calendar difference showed)."""
 
+    op = fn = staticmethod(lambda name: name)
+
     def run_rolled_back(self, sql: str, timeout_s: int) -> Result:
         if sql.startswith("SELECT MIN("):
             return Result([("a", "date"), ("b", "date")], [["TS:0001-03-02 00:00:00", "TS:2022-01-25 00:00:00"]])
@@ -251,3 +254,61 @@ def test_calls_are_listed_whatever_the_verdict() -> None:
     rec = check_function(Stub("oracle", lambda a: next(tick)), Stub("postgres", lambda a: 1), fp, _tuples(fp), 5)
     assert rec["verdict"] == UNDEFINED
     assert len(rec["calls"]) == len(_tuples(fp)["tuples"])
+
+
+# ---------------------------------------------------------------- 0.4.2: more constants than MAX_CONSTANTS
+
+def _arms(n: int, bad: int | None = None, slow: float = 0.0) -> Callable[..., Any]:
+    def impl(p: Any) -> Any:
+        time.sleep(slow)
+        return "WRONG" if p == "S%d" % (bad if bad is not None else -1) else p if p and p[1:].isdigit() and int(p[1:]) < n else "?"
+    return impl
+
+
+def _case(n: int) -> str:
+    return "RETURN CASE p " + " ".join("WHEN 'S%d' THEN 'S%d'" % (i, i) for i in range(n)) + " ELSE '?' END;"
+
+
+def _checked(n: int, bad: int | None = None, slow: float = 0.0) -> dict:
+    fp = _pair("price", [Param("P", "VARCHAR2")], [Param("p", "text")], _case(n), _case(n), ("VARCHAR2", "text"))
+    src, tgt = Stub("oracle", _arms(n), "text"), Stub("postgres", _arms(n, bad, slow), "text")
+    return check_function(src, tgt, fp, build_tuples(src, Catalog(schemas=["APP"]), set(), fp, {}), 5)
+
+
+def test_every_constant_of_a_long_case_is_tried() -> None:
+    for n, bad in ((15, 13), (40, 38), (200, 199)):
+        rec = _checked(n, bad)
+        assert rec["verdict"] == DIFFERENT and "S%d" % bad in str(rec["evidence"]), rec["reason"]
+        right = _checked(n)
+        assert right["verdict"] == NO_DIFFERENCE and "constants_not_tried" not in right
+        assert "constants read from the two sources: %d" % n in right["notes"]
+    few = [t for t in _tuples(_pair("price", [Param("P", "VARCHAR2")], [Param("p", "text")], _case(12)))["tuples"]
+           if t.get("source") == "constant"]
+    assert [t["values"] for t in few] == [["?"]]  # the text's other literal is offered too, whatever the text does with it
+
+
+def test_the_constants_left_are_named(monkeypatch: Any) -> None:
+    from sqlverify import functions
+    rec = _checked(300)
+    assert rec["constants_not_tried"] == [{"parameter": "P", "tried": 12 + functions.MAX_CONSTANT_CALLS, "of": 301, "not_tried":
+                                           rec["constants_not_tried"][0]["not_tried"]}] and "of the 301 constants" in rec["reason"]
+    monkeypatch.setattr(functions, "CONSTANT_SECONDS", 0.05)
+    rec = _checked(100, slow=0.01)
+    left = rec["constants_not_tried"][0]
+    assert 12 < left["tried"] < 40 and left["of"] == 101 and not [c for c in rec["calls"] if "source" not in c], left
+
+
+def test_numbers_beside_a_constant_beyond_the_first_ones_are_tried() -> None:
+    text = "RETURN CASE " + " ".join("WHEN p < %d THEN %d" % (i * 100, i) for i in range(1, 31)) + " END;"
+    vals = [t["values"][0] for t in _tuples(_pair("band", [Param("P", "NUMBER")], [Param("p", "numeric")], text, text))["tuples"]]
+    assert all({"dec": str(x)} in vals for x in (3000, 2999, 3001, 2900, 2901)), vals
+
+
+def test_a_routine_compared_by_its_effects_calls_each_constant_at_least_once() -> None:
+    from sqlverify import effects
+    text = "UPDATE t SET a = 1 WHERE p = 'S0' OR q IN (%s);" % ", ".join("'Q%d'" % i for i in range(40))
+    tup = _tuples(_pair("p_x", [Param("P", "VARCHAR2"), Param("Q", "VARCHAR2")], [Param("p", "text"), Param("q", "text")], text, text))
+    plain = effects.choose_tuples(tup["tuples"], effects.EFFECTS)
+    chosen = effects.choose_tuples(tup["tuples"], effects.EFFECTS, tup["constants"])
+    assert [t["tid"] for t in plain if t["tid"] not in {c["tid"] for c in chosen}] == []
+    assert {"Q%d" % i for i in range(40)} | {"S0"} <= {v for t in chosen for v in t["values"] if v}

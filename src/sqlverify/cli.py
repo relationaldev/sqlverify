@@ -384,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
         print(summary_line(res, a.out))
         return int(res["exit_code"])
     print(summary_line(res, a.out))
+    if signoff.no_code(res):
+        print("sqlverify: %s" % signoff.no_code(res))
     if a.write_acceptance:
         try:
             with open(a.write_acceptance, "x", encoding="utf-8") as f:

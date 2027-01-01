@@ -11,11 +11,13 @@ Exit code (the last step of a run that could be made):
 Without --accept and --exit-on-new this is the exit code of 0.1.0: 1 when an object differs.
 
 The run is clean for sign-off when something was compared, no object differs that is not accepted, every object paired
-on both sides was run (no --recheck, --only, --exclude, and both views and functions), and no table changed during the
-function calls.
+on both sides was run (no --recheck, --only, --exclude, and both views and functions), no table changed during the
+function calls, no table with triggers was one on which every statement failed on both sides, and every constant that a
+routine compares a parameter with was tried.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import datetime as dt
 from typing import Any
@@ -24,6 +26,7 @@ from . import acceptance, functions, history, timeouts
 from .verdicts import CANNOT, DIFFERS, UNDEFINED
 
 
+REFUSED = "every statement failed on both sides"  # the start of the reason (`functions.both_failed_text`)
 ROWS_NOT_READ = "not read"  # rows.mode of a run that read the catalogs only
 
 
@@ -50,7 +53,7 @@ def finish(res: dict, s: Any) -> None:
     res["exit_code"] = 1 if counted else 2 if nothing_compared(res) else 0
     res["exit_code_meaning"] = exit_meaning(res, s, [o for o in differ if not o.get("accepted")], counted)
     if s.acceptance is not None:
-        res["summary"]["accepted"] = sum(bool(o.get("accepted")) for o in objs)
+        res["summary"]["accepted"] = sum(bool(o.get("accepted")) for o in differ)
         res["summary"]["differ_not_accepted"] = len(differ) - res["summary"]["accepted"]
     res["signoff"] = summary(res, s, differ, counted)
 
@@ -157,6 +160,20 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     why += partial
     if res.get("tables_after_calls", {}).get("changed"):
         why.append("tables changed during the function calls")
+    if res.get("row_policies"):
+        why.append("the source has a row policy or the handler of an audit policy on: %s; that code runs when the rows are read or written, and "
+                   "this version does not read what it does" % ", ".join(res["row_policies"]))
+    failed = [o for o in _refused(objs) if not o.get("accepted")]
+    if failed:
+        most, n = collections.Counter(o.get("refused_with") or "no message" for o in failed).most_common(1)[0]
+        why.append("%d table%s and event%s: every statement was refused on both sides, so what the triggers do was not compared; most "
+                   "often: %s (%d) (where the application's own check refuses it: give the account that the tool logs in with its row "
+                   "in the application's own user table on both copies, or make a row that the check lets through; or accept each, "
+                   "with --write-acceptance)" % (len(failed), *("" if len(failed) == 1 else "s",) * 2, most.strip(" ."), n))
+    left = ["%s (%s)" % (o["name"], ", ".join("%s: %d of %d" % (x["parameter"], x["tried"], x["of"]) for x in
+                                              o["constants_not_tried"])) for o in objs if o.get("constants_not_tried")]
+    if left:
+        why.append("not every constant of the texts was tried as the value of a parameter: " + ", ".join(sorted(left)))
     per: dict[str, int] = {}
     for o in objs:
         for r, n in (o.get("agree_only_under") or {}).items():
@@ -237,6 +254,18 @@ def summary(res: dict, s: Any, differ: list, counted: list) -> dict:
     return out
 
 
+def no_code(res: dict) -> str:
+    """The line on the entries applied that hold no fingerprint ('' without one)."""
+    n, lost = ((res.get("acceptance") or {}).get(k) or none for k, none in (("hold_no_code", 0), ("code_not_found", [])))
+    return "%d entr%s of the acceptance file hold%s no fingerprint of the code accepted, and would go on accepting the object after its " \
+        "code has changed; --write-acceptance writes a file that holds them%s" % (n, *(("y", "s") if n == 1 else ("ies", "")), (
+            ", but not for %s, whose code was not found in the catalogs" % ", ".join(lost)) if lost else "") if n else ""
+
+
+def _refused(objs: list) -> list:
+    return sorted((o for o in objs if o.get("every_statement_failed") and o["verdict"] == CANNOT), key=lambda o: o["name"])
+
+
 def _not_accepted(o: dict) -> dict:
     d: dict[str, Any] = {"kind": o["kind"], "name": o["name"], "verdict": o["verdict_text"]}
     if o.get("differs_only_at_number_edges"):
@@ -262,7 +291,8 @@ def _by_origin(objs: Any) -> dict[str, int]:
 
 HEADER = """\
 # Acceptance file written by sqlverify %(version)s (--write-acceptance) from the run started %(started)s.
-# One [[accept]] table per object that differs and is not accepted. It cannot be used as it is: every entry needs
+# One [[accept]] table per object that differs and is not accepted, and per table and event of which every statement was
+# refused on both sides (cannot_tell). It cannot be used as it is: every entry needs
 # a reason and who accepted it (by); an entry left with an empty reason stops the run (exit code 2). Delete the
 # entries you do not accept: their objects keep counting. until = YYYY-MM-DD makes an entry lapse after that day.
 """
@@ -307,10 +337,13 @@ def template(res: dict, s: Any) -> str:
             L.append("# entry %d of %s: %s%s" % (e.index, s.acceptance.describe()["file"],
                                                  st.get("status", "?"),
                                                  (": " + _comment(st["detail"])) if st.get("detail") else ""))
-            L += _entry_lines(e.object, e.kind, e.columns, e.reason, e.by, e.until.isoformat() if e.until else None)
+            mark = e.fingerprint or next((o["signed"] for o in res["objects"] if o.get("signed") and (o.get("accepted") or {}).get(
+                "entry") == e.index), "")
+            L += _entry_lines(e.object, e.kind, e.columns, e.reason, e.by, e.until.isoformat() if e.until else None, mark, e.cannot_tell)
     named = {(e.kind, acceptance.norm_name(e.object)) for e in (s.acceptance.entries if s.acceptance else [])}
     for o in sorted(res["objects"], key=lambda o: (o["kind"], o["name"])):
-        if o["verdict"] not in DIFFERS or o.get("accepted"):
+        refused = o in _refused([o])
+        if o["verdict"] not in DIFFERS and not refused or o.get("accepted"):
             continue
         n = acceptance.norm_name(o["name"])
         if (o["kind"], n) in named or ("", n) in named:
@@ -320,7 +353,7 @@ def template(res: dict, s: Any) -> str:
             cols = list((o.get("evidence") or {}).get("differing_columns") or [])
         L.append("# %s: %s" % (o["verdict_text"], _comment(o.get("reason", ""))))
         L += _function_notes(o)
-        L += _entry_lines(o["name"], o["kind"], cols, "", "", None)
+        L += _entry_lines(o["name"], o["kind"], cols, "", "", None, o.get("signed", ""), REFUSED if refused else None)
     undecided = [o for o in sorted(res["objects"], key=lambda o: (o["kind"], o["name"]))
                  if functions.cannot_tell_too_long(o)]
     if undecided:  # not differences: nothing to accept, listed so that a reader does not take them for agreements
@@ -355,12 +388,17 @@ def _function_notes(o: dict) -> list[str]:
     return L
 
 
-def _entry_lines(obj: str, kind: str, cols: list, reason: str, by: str, until: str | None) -> list[str]:
+def _entry_lines(obj: str, kind: str, cols: list, reason: str, by: str, until: str | None, mark: str = "",
+                 untold: str | None = None) -> list[str]:
     L = ["[[accept]]", "object = %s" % _toml_str(obj)]
     if kind:
         L.append("kind = %s" % _toml_str(kind))
     if cols:
         L.append("columns = [%s]" % ", ".join(_toml_str(c) for c in cols))
+    if untold is not None:
+        L.append("cannot_tell = %s" % _toml_str(untold))
+    if mark:
+        L.append("fingerprint = %s  # the code that is accepted, on both sides" % _toml_str(mark))
     L.append("reason = %s" % _toml_str(reason))
     L.append("by = %s" % _toml_str(by))
     L.append(("until = %s" % until) if until else "# until = 2027-12-31")

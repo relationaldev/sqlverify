@@ -4,11 +4,13 @@ summary (8), repeatability (9) and nothing else changing without the new options
 live engines is in tests/test_signoff_live.py."""
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import itertools
 import json
 import os
+import re
 import tomllib
 from typing import Any, Callable
 
@@ -701,3 +703,127 @@ def test_a_recheck_with_nothing_left_is_no_failure_and_not_clean() -> None:
     res = _res([])  # the same without --recheck: nothing was compared
     res["not_selected"] = [{"kind": "view", "name": "v", "why": "--only or --exclude"}]
     _nothing(res, "0 objects were left out and 1 were not run")
+
+
+# ---------------------------------------------------------------- 0.4.2: tables whose every statement was refused; the code accepted
+
+def _refused(name: str, signed: str, message: str = "ORA-20001: no such user") -> dict:
+    return dict(_obj(name, CANNOT, "trigger"), every_statement_failed=3, refused_with=message, signed=signed,
+                reason="every statement failed on both sides; the commonest error on the source (3 of 3 statements): " + message)
+
+
+def test_tables_whose_every_statement_was_refused_are_one_line_and_each_can_be_accepted(tmp_path: Any) -> None:
+    objs = [_obj("v", NO_DIFFERENCE)] + [_refused("t%d:insert" % i, "%016x" % i, *(["other"] if i == 2 else [])) for i in range(3)]
+    res, s = _res(copy.deepcopy(objs)), runner.Settings()
+    signoff.finish(res, s)
+    assert res["exit_code"] == 0 and not res["signoff"]["clean"]
+    assert len(res["signoff"]["why_not_clean"]) == 1 and res["signoff"]["why_not_clean"][0].startswith("3 tables and events: every ")
+    assert "most often: ORA-20001: no such user (2)" in res["signoff"]["why_not_clean"][0]
+    text_ = signoff.template(res, s)
+    assert text_.count('cannot_tell = "every statement failed on both sides"') == 3 and 'fingerprint = "0000000000000002"' in text_
+    signed = text_.replace('reason = ""', 'reason = "checked by hand"').replace('by = ""', 'by = "me"')
+    s = runner.Settings(acceptance=acceptance.load(_write(tmp_path, signed)))
+    res = _res(copy.deepcopy(objs))
+    signoff.finish(res, s)
+    assert res["signoff"]["clean"] and res["no_longer_fit"] == [] and res["signoff"]["accepted"] == 3
+    assert res["summary"]["differ_not_accepted"] == 0 and "cannot_tell" in signoff.template(res, s)
+    changed = copy.deepcopy(objs)
+    changed[1]["signed"] = "f" * 16  # a trigger of the table is another now
+    changed[2].update(verdict=NO_DIFFERENCE, verdict_text="NO DIFFERENCE", reason="")
+    del changed[2]["every_statement_failed"]
+    changed[3]["reason"] = "every read was cut"
+    res = _res(changed)
+    signoff.finish(res, s)
+    assert [x["kind"] for x in res["no_longer_fit"]] == [acceptance.OTHER_TEXTS, acceptance.NOW_DECIDED, acceptance.OTHER_CANNOT]
+    assert 'write fingerprint = "ffffffffffffffff" into the entry' in res["no_longer_fit"][0]["detail"] and not res["signoff"]["clean"]
+
+
+def test_an_entry_with_a_fingerprint_is_for_that_code_and_one_without_goes_on_and_is_named(tmp_path: Any) -> None:
+    entry = '[[accept]]\nobject = "f"\nkind = "function"\n%sreason = "r"\nby = "b"\n'
+    for mark, now, fits, told in (("", "a" * 16, True, True), ("a" * 16, "a" * 16, True, False), ("b" * 16, "a" * 16, False, False)):
+        s = runner.Settings(acceptance=acceptance.load(_write(tmp_path, entry % ('fingerprint = "%s"\n' % mark if mark else ""))))
+        res = _res([dict(_obj("f", DIFFERENT, "function"), signed=now)])
+        signoff.finish(res, s)
+        assert (res["exit_code"] == 0) is fits and bool(signoff.no_code(res)) is told, mark
+        assert ("1 entry of the acceptance file holds no fingerprint" in "\n".join(report._signoff(res))) is told
+        assert 'fingerprint = "%s"' % (mark or now) in signoff.template(res, s)
+
+
+@pytest.mark.parametrize("more", ['fingerprint = "xyz"\n', 'fingerprint = 7\n', 'cannot_tell = "every"\nkind = "function"\n', 'cannot_tell = ""\nkind = "trigger"\n'])
+def test_a_fingerprint_or_cannot_tell_that_cannot_be_used_stops_the_run(tmp_path: Any, more: str) -> None:
+    with pytest.raises(acceptance.AcceptanceError, match="fingerprint is|cannot_tell is"):
+        _acc(tmp_path, '[[accept]]\nobject = "f"\nreason = "r"\nby = "b"\n' + more)
+
+
+def test_the_mark_of_an_objects_code_follows_every_part_of_it() -> None:
+    from sqlverify import fingerprint
+    from sqlverify.engines.base import Catalog, Function, Package, Trigger, View
+
+    def cat(**to: Any) -> Catalog:
+        c = Catalog(schemas=["app"])
+        c.functions = [Function("app", "f", [], "int", "SELECT helper(1)", header=to.get("header", "s f")), Function("app", "helper", [], "int", to.get(
+            "helper", "1")), Function("app", "tf", [], "trigger", to.get("tf", "x")), Function("app", "other", [], "int", to.get("other", "1"))]
+        c.views = {("app", "v"): View("app", "v", to.get("view", "SELECT 1"))}
+        c.packages = {("app", "p"): Package("app", "p", "SPEC", to.get("body", "BODY"))}
+        c.triggers = [Trigger("app", "tr", ("app", "t"), "BEFORE", "INSERT", "ROW", to.get("on", True), "x", "tf", when=to.get("when", ""))]
+        return c
+
+    def marks(**to: Any) -> dict:
+        objs = [dict(_obj(n, DIFFERENT, k), source=s, target=s) for n, k, s in (
+            ("f", "function", "app.f"), ("v", "view", "app.v"), ("p.g", "function", "app.p.g"), ("t:insert", "trigger", "app.t"))]
+        fingerprint.sign(objs, (cat(),), (cat(**to),))
+        return {o["name"]: o["signed"] for o in objs}
+    base = marks()
+    assert all(re.fullmatch("[0-9a-f]{16}", x) for x in base.values()) and base == marks()
+    for to, which in ((dict(header="v f"), ["f"]), (dict(helper="2"), ["f"]), (dict(view="SELECT 2"), ["v"]), (dict(body="B2"), ["p.g"]),
+                      (dict(tf="y"), ["t:insert"]), (dict(on=False), ["t:insert"]), (dict(when="new.a > 1"), ["t:insert"]), (dict(other="2"), [])):
+        now = marks(**to)
+        assert [n for n in base if base[n] != now[n]] == which, to
+    same = [_obj("f", NO_DIFFERENCE, "function")]
+    fingerprint.sign(same, (cat(),), (cat(),))
+    assert "signed" not in same[0]
+
+
+def test_a_row_policy_on_the_source_is_said_and_the_run_is_not_clean() -> None:
+    res = _res([_obj("v", NO_DIFFERENCE)], row_policies=["APP.T (APP.PF)"])
+    signoff.finish(res, runner.Settings())
+    assert res["exit_code"] == 0 and not res["signoff"]["clean"] and "row policy" in res["signoff"]["why_not_clean"][0]
+    assert "APP.T (APP.PF)" in "\n".join(report._signoff(res))
+
+
+def test_an_acceptance_file_written_by_this_version_is_read_again() -> None:
+    a = acceptance.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "acceptance_0_4_2.toml"))
+    assert [(e.object, e.kind) for e in a.entries] == [("net", "function"), ("orders:insert", "trigger"), ("orders:update", "trigger"), ("order_net", "view")]
+
+
+@pytest.mark.parametrize("name", ["plain_v", "my view", "open-orders", "Mixed", "straße", "a.b", 'say "x"', "f(x)", "a:b"])
+def test_the_mark_of_a_view_is_found_whatever_its_name_and_follows_its_options(name: str) -> None:
+    from sqlverify import fingerprint
+
+    def cat(text: str = "SELECT 1", options: str = "", helper: str = "SELECT 2") -> Catalog:
+        c = Catalog(schemas=["app"])
+        c.views = {("app", n.lower()): View("app", n, t, options=o) for n, t, o in (
+            (name, text, options), ("over", 'SELECT * FROM app."%s"' % name.replace('"', '""'), ""), ("the other", helper, ""))}
+        return c
+    for shown in (name, "app." + name, 'app."%s"' % name):
+        for obj in (shown, "app.over"):  # and a view that reads it
+            seen = []
+            for c in (cat(), cat(), cat(helper="SELECT 3"), cat("SELECT 4"), cat(options="security_invoker=true")):
+                o = dict(_obj("x", DIFFERENT), source=obj, target=obj)
+                fingerprint.sign([o], (cat(),), (c,))
+                seen.append(o["signed"])
+            assert seen[0] == seen[1] == seen[2] and len(set(seen)) == 3, (shown, obj, seen)
+
+
+def test_an_entry_whose_code_was_not_found_is_counted_and_named(tmp_path: Any) -> None:
+    s = runner.Settings(acceptance=_acc(tmp_path, '[[accept]]\nobject = "f"\nkind = "function"\nreason = "r"\nby = "b"\n'))
+    res = _res([_obj("f", DIFFERENT, "function")])
+    signoff.finish(res, s)
+    assert res["exit_code"] == 0 and "but not for f, whose code was not found" in signoff.no_code(res) and "1 entry" in signoff.no_code(res)
+
+
+def test_policies_that_the_account_cannot_see_are_one_line_and_change_nothing() -> None:
+    res = _res([_obj("v", NO_DIFFERENCE)], policies_unseen="SELECT 1 FROM sys.dba_audit_policies")
+    signoff.finish(res, runner.Settings())
+    text_ = "\n".join(report._signoff(res))
+    assert res["exit_code"] == 0 and res["signoff"]["clean"] and text_.count("cannot see the audit policies") == 1 and "dba_audit_policies" in text_

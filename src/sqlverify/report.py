@@ -267,8 +267,8 @@ def markdown(res: dict) -> str:
     if st.get("acceptance"):
         acc = [o for o in objs if o.get("accepted")]
         L += ["## Accepted differences (%d)" % len(acc), "",
-              "Objects that differ and that an entry of the acceptance file accepts: they do not count towards the "
-              "exit code. Each keeps its evidence.", ""]
+              "Objects that differ, or of which every statement was refused, and that an entry of the acceptance file accepts: they do "
+              "not count towards the exit code. Each keeps its evidence.", ""]
         for o in acc:
             L += _object(o)
         L += _no_fit(res)
@@ -711,6 +711,11 @@ def _trigger_lines(o: dict) -> list[str]:
             if o.get("statements_varied") else "", (
             "; %d more not run: %s (outcome %s)" % (o[STOPPED]["calls"], o[STOPPED]["why"], NOT_MADE))
             if o.get(STOPPED) else ""))
+    if o.get("every_statement_failed") or o.get("compared_on"):
+        L.append("Not compared%s: %s." % (" here" if o.get("compared_on") else "", o["reason"]))
+    if o.get("same_on_partitions"):
+        L.append("The same triggers stand on %d of its partitions, where every statement failed: %s." % (
+            len(o["same_on_partitions"]), ", ".join(o["same_on_partitions"][:20])))
     return L
 
 
@@ -902,6 +907,9 @@ def _signoff(res: dict) -> list[str]:
     L = ["## Sign-off summary", "",
          "**%s.**%s" % (signoff.headline(res),
                         (" " + "; ".join(so["why_not_clean"]) + ".") if so["why_not_clean"] else ""), "",
+         *([signoff.no_code(res), ""] if signoff.no_code(res) else []),
+         *(["This account cannot see the %s of the source; the handler of one runs when its table is read. "
+            "Look for them as a user who can: `%s`" % ("row policies" if "dba_policies" in res["policies_unseen"] else "audit policies", res["policies_unseen"]), ""] if res.get("policies_unseen") else []),
          "| | |", "|---|---|",
          "| differences not accepted | %d%s |" % (so["differences_not_accepted"], (": " + _cell(", ".join(
              "%s (%s, %s%s%s)" % (x["name"], x["kind"], x["verdict"],

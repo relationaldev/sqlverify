@@ -73,10 +73,11 @@ class Stopper:
 
 def not_made_text(rec: dict, noun: str = "calls") -> str:
     """'; n more were not made: 3 calls ran out of time (--call-timeout 30 s), so no further call was made' for a
-    stopped routine's reason, else ''."""
+    stopped routine's reason; the constants not tried (`functions.constants_not_tried`) for any other; else ''."""
     f = rec.get(FIELD)
     if not f:
-        return ""
+        return "".join("; of the %d constants of the texts for %s %d were tried" % (x["of"], x["parameter"], x["tried"])
+                       for x in rec.get("constants_not_tried") or [])
     s = "; %d more %s not made: %s" % (f["calls"], "was" if f["calls"] == 1 else "were", f["why"])
     if f.get("repeats_not_made"):
         s += "; the second runs of %d made once were not made either" % f["repeats_not_made"]
