@@ -503,8 +503,13 @@ run a version before 0.4.2 against a server with `standard_conforming_strings` o
   `ORDER BY` as long as the table was filled in that order; after one `UPDATE` of a row it can give another. Reproduced with
   0.4.1 between two PostgreSQL 17 databases: such a function, a second one and such a view, each without its `ORDER BY` on the
   target: "no difference", "same", "Clean for sign-off", exit code 0. By the way the tool works it is the same from the other
-  engines. Until this is repaired, compare the `ORDER BY`s of both sides yourself wherever code takes one row, numbers
-  rows or puts rows together into one value. **Open in 0.4.2.**
+  engines. It is the same where the port's statement has no place for an `ORDER BY` at all: `UPDATE w SET v = t.note FROM t
+  WHERE t.x = w.k` in place of a subquery with `ORDER BY id LIMIT 1` (with several matching rows PostgreSQL takes any one
+  of them), and `INSERT INTO log (note) TABLE s` in place of `INSERT ... SELECT note FROM s ORDER BY note` where an
+  identity column numbers the rows (both reproduced with 0.4.2 between two PostgreSQL 18 databases, 2027-01-01: clean, exit
+  code 0, and different results after the same `UPDATE` of a row on both sides). Until this is repaired, compare the
+  `ORDER BY`s of both sides yourself wherever code takes one row, numbers rows or puts rows together into one value, and
+  look at every `UPDATE ... FROM` that can find more than one row. **Open in 0.4.2.**
 - **Added 2026-12-31: a fixed date in the port where the source reads today's date is not told while both give the same
   today.** With `age(current_date, born)`, or `age(born)`, which reads the date by itself, on the source and the day of the
   run written as a constant on the target, two views and two functions gave the same rows: "same", "no difference", "Clean
